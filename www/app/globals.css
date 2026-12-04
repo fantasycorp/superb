@@ -283,7 +283,8 @@ a {
   margin: 0;
   font-size: 11px;
   letter-spacing: 0.04em;
-  color: var(--muted);
+  color: #fff;
+  background: #000;
 }
 
 @media (prefers-reduced-motion: reduce) {
