@@ -27,6 +27,7 @@ fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
     let block = 256;
     let folder = std::env::temp_dir().join("record_take.superb");
+    let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
     let mut session = session::create(&folder, rate, block)?;
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let _bed = track::add(&mut session, "bed", TrackKind::Audio)?;

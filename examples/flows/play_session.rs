@@ -28,7 +28,9 @@ use superb::{clip, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let mut session = session::create(std::env::temp_dir().join("play_session.superb"), rate, 256)?;
+    let folder = std::env::temp_dir().join("play_session.superb");
+    let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
+    let mut session = session::create(&folder, rate, 256)?;
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 
     // 0.5 s of 330 Hz sine at 0.5, decaying e^(-6t).

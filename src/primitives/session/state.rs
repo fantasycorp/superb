@@ -249,9 +249,7 @@ impl Memory {
         let path = path.as_ref();
         let json = serde_json::to_string_pretty(&self.state_snapshot())
             .map_err(|e| SuperbError::Message(format!("serialise state: {e}")))?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json).map_err(|e| SuperbError::io("write", &tmp, &e))?;
-        std::fs::rename(&tmp, path).map_err(|e| SuperbError::io("write", path, &e))
+        crate::primitives::io::atomic::write(path, json.as_bytes())
     }
 
     /// Reads a state file.

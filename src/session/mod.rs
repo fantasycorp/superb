@@ -415,19 +415,33 @@ impl InsertParams {
 /// [`Root`] that is `session::create(Root::default().folder("My Show"),
 /// ..)`, which makes `~/superb/My Show/`.
 ///
-/// Made of: `create_dir_all` per folder of the [`Layout`] → `Memory::new` →
-/// `Session::new` → `Memory::save`.
+/// Never overwrites: a folder that already holds a session (a `memory.json`)
+/// is refused, before anything is made or written, with a
+/// [`SuperbError::Io`] of kind `AlreadyExists` naming that file. Open the
+/// session with [`open`] or choose another folder.
+///
+/// Made of: `Layout::memory` checked first → `create_dir_all` per folder of
+/// the [`Layout`] → `Memory::new` → `Session::new` → `Memory::save`.
 pub fn create(
     folder: impl AsRef<Path>,
     sample_rate: SampleRate,
     block_size: usize,
 ) -> Result<Session> {
     let folder = folder.as_ref();
+    let layout = Layout::new(folder);
+    if layout.memory().exists() {
+        return Err(SuperbError::Io {
+            action: "create",
+            path: Some(layout.memory()),
+            kind: std::io::ErrorKind::AlreadyExists,
+            reason: "a session is already here; create never overwrites one, so open it or choose another folder"
+                .into(),
+        });
+    }
     let name = folder
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "session".into());
-    let layout = Layout::new(folder);
     for dir in [
         layout.audio(),
         layout.plugins(),
@@ -970,6 +984,92 @@ mod tests {
         let before = session.history.undo_len();
         assert!(clip::add(&mut session, bus, notes, TimePosition::ZERO).is_err());
         assert_eq!(session.history.undo_len(), before);
+    }
+
+    #[test]
+    fn create_refuses_a_folder_that_already_holds_a_session() {
+        let dir = scratch("exists");
+        let mut first = create(&dir, R, 64).unwrap();
+        track::add(&mut first, "vox", TrackKind::Audio).unwrap();
+        save(&mut first).unwrap();
+        let before = std::fs::read(dir.join("memory.json")).unwrap();
+
+        let error = create(&dir, SampleRate::CD, 128).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                SuperbError::Io { action: "create", path: Some(path), kind: std::io::ErrorKind::AlreadyExists, .. }
+                    if path == &dir.join("memory.json")
+            ),
+            "{error:?}"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("memory.json")).unwrap(),
+            before,
+            "the saved memory is untouched"
+        );
+        // And what was saved still opens, with its track.
+        let again = open(&dir, 64).unwrap();
+        assert_eq!(again.memory.track_count(), 1);
+        assert_eq!(again.memory.sample_rate(), R);
+
+        // A folder that exists without a session is fine: only a memory.json blocks.
+        let empty = scratch("exists-empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(create(&empty, R, 64).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&empty);
+    }
+
+    #[test]
+    fn save_replaces_memory_json_whole_and_leaves_no_temporary_file() {
+        let dir = scratch("atomic-save");
+        let mut session = create(&dir, R, 64).unwrap();
+        let listing = |dir: &Path| {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let created = std::fs::read_to_string(dir.join("memory.json")).unwrap();
+        assert!(
+            Memory::from_json(&created).is_ok(),
+            "create wrote a whole file"
+        );
+        assert!(
+            !listing(&dir).iter().any(|n| n.ends_with(".tmp")),
+            "{:?}",
+            listing(&dir)
+        );
+
+        track::add(&mut session, "vox", TrackKind::Audio).unwrap();
+        track::add(&mut session, "keys", TrackKind::Midi).unwrap();
+        save(&mut session).unwrap();
+        let saved = std::fs::read_to_string(dir.join("memory.json")).unwrap();
+        assert_ne!(saved, created, "the existing file was updated");
+        assert_eq!(Memory::from_json(&saved).unwrap().track_count(), 2);
+
+        // Saving again changes nothing and leaves only the session's own files.
+        save(&mut session).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("memory.json")).unwrap(),
+            saved
+        );
+        for folder in [dir.clone(), dir.join("plugins"), dir.join("audio")] {
+            let listing = listing(&folder);
+            assert!(
+                !listing.iter().any(|n| n.ends_with(".tmp")),
+                "{}: {listing:?}",
+                folder.display()
+            );
+        }
+        assert_eq!(
+            listing(&dir),
+            ["audio", "bounces", "memory.json", "plugins", "stems"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

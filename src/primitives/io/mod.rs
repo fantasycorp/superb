@@ -54,6 +54,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub(crate) mod atomic;
 pub mod cache;
 pub mod capture;
 #[cfg(feature = "devices")]

@@ -12,7 +12,9 @@ use superb::{clip, session, track};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let mut session = session::create(std::env::temp_dir().join("clips"), rate, 256)?;
+    let folder = std::env::temp_dir().join("clips");
+    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
+    let mut session = session::create(&folder, rate, 256)?;
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let keys = track::add(&mut session, "keys", TrackKind::Midi)?;
 

@@ -27,6 +27,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::primitives::buffers::PlanarBuffer;
+use crate::primitives::io::atomic;
 use crate::primitives::io::wav::{self, WavFormat};
 use crate::primitives::session::{ClipSource, Effect};
 use crate::primitives::{InsertId, RawId, Result, SampleRate, SuperbError};
@@ -307,14 +308,14 @@ pub(crate) fn write_memory(session: &Session, folder: &Path) -> Result<()> {
             let dir = layout.plugins();
             std::fs::create_dir_all(&dir).map_err(|e| SuperbError::io("create", &dir, &e))?;
             let path = layout.plugin_state_raw(insert.id);
-            std::fs::write(&path, &state).map_err(|e| SuperbError::io("write", &path, &e))?;
+            atomic::write(&path, &state)?;
             kept.push(insert.id);
         }
     }
     let json = serde_json::to_string_pretty(&snapshot)
         .map_err(|e| SuperbError::Message(format!("serialise session: {e}")))?;
     let path = layout.memory();
-    std::fs::write(&path, json).map_err(|e| SuperbError::io("write", &path, &e))?;
+    atomic::write(&path, json.as_bytes())?;
     // Only after the memory is written: until then the old memory.json may
     // still name the inserts these files belong to.
     if let Ok(entries) = std::fs::read_dir(layout.plugins()) {

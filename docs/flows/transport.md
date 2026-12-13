@@ -13,7 +13,9 @@ use superb::{clip, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let mut session = session::create(std::env::temp_dir().join("play"), rate, 256)?;
+    let folder = std::env::temp_dir().join("play");
+    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
+    let mut session = session::create(&folder, rate, 256)?;
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let mut tone = PlanarBuffer::new(2, rate.hz() as usize * 2);
     tone.fill(0.25);

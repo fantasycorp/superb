@@ -36,7 +36,9 @@ fn level(session: &mut Session) -> Result<f32> {
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let mut session = session::create(std::env::temp_dir().join("mix_session.superb"), rate, 128)?;
+    let folder = std::env::temp_dir().join("mix_session.superb");
+    let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
+    let mut session = session::create(&folder, rate, 128)?;
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let gtr = track::add(&mut session, "gtr", TrackKind::Audio)?;
 

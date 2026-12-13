@@ -25,7 +25,9 @@ use superb::{midi, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let mut session = session::create(std::env::temp_dir().join("midi_keys.superb"), rate, 128)?;
+    let folder = std::env::temp_dir().join("midi_keys.superb");
+    let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
+    let mut session = session::create(&folder, rate, 128)?;
     let keys = track::add(&mut session, "keys", TrackKind::Midi)?;
 
     // Monitor: a synth on the keys strip.

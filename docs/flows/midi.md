@@ -12,7 +12,9 @@ use superb::{midi, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let mut session = session::create(std::env::temp_dir().join("keys"), rate, 128)?;
+    let folder = std::env::temp_dir().join("keys");
+    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
+    let mut session = session::create(&folder, rate, 128)?;
     let keys = track::add(&mut session, "keys", TrackKind::Midi)?;
     track::monitor(&mut session, keys, true)?;          // synth on the strip so notes are audible
     transport::start(&mut session)?;
@@ -40,7 +42,9 @@ use superb::primitives::{Result, SampleRate};
 use superb::{devices, midi, session, track, transport};
 
 fn main() -> Result<()> {
-    let mut session = session::create(std::env::temp_dir().join("keyboard"), SampleRate::HZ_48K, 128)?;
+    let folder = std::env::temp_dir().join("keyboard");
+    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
+    let mut session = session::create(&folder, SampleRate::HZ_48K, 128)?;
     let keys = track::add(&mut session, "keys", TrackKind::Midi)?;
     track::monitor(&mut session, keys, true)?;
 

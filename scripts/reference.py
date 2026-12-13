@@ -136,7 +136,7 @@ REB = "; rebuilds the mixer (at once while a device plays, otherwise at the next
 
 # ---- session ----
 note("session::create", returns="the new `Session`, running an offline engine; nothing plays until `devices::output` or `session::steps::render_blocks`",
-     errors="the folder cannot be created or `memory.json` cannot be written; a block size of zero",
+     errors="a `memory.json` is already in the folder (the session there is never overwritten); the folder cannot be created or `memory.json` cannot be written; a block size of zero",
      undo=NONE, example='let mut session = session::create(Root::default().folder("My Show"), SampleRate::HZ_48K, 256)?;   // ~/superb/My Show/',
      folder="where the session lives, usually `Root::folder(name)`; created now with `audio/`, `bounces/` and `stems/` inside; the session is named after it",
      sample_rate="the one sample rate everything in the session runs at", block_size="frames per engine block, the largest block any node sees")

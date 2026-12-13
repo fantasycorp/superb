@@ -28,6 +28,7 @@ use superb::{clip, marker, session, track};
 fn main() -> Result<()> {
     // Folder at 48 kHz, blocks of 256. Tempo 120.
     let folder = std::env::temp_dir().join("My first session");
+    let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
     let mut session = session::create(&folder, SampleRate::HZ_48K, 256)?;
     let rate = session.memory.sample_rate();
 

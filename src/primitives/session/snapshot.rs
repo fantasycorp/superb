@@ -670,10 +670,10 @@ impl Memory {
         Memory::from_snapshot(&snap)
     }
 
-    /// Writes the memory as JSON to `path`.
+    /// Writes the memory as JSON to `path`, whole, through a temporary
+    /// file so a crash mid-write leaves the last good one.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
-        let path = path.as_ref();
-        std::fs::write(path, self.to_json()?).map_err(|e| SuperbError::io("write", path, &e))
+        crate::primitives::io::atomic::write(path.as_ref(), self.to_json()?.as_bytes())
     }
 
     /// Reads a `Memory` written by [`save`](Self::save).

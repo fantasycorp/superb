@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `session::create` refuses a folder that already holds a `memory.json`: it returns a `SuperbError::Io` of kind `AlreadyExists` before making or writing anything, instead of replacing the saved session with an empty one. Open it with `session::open` or choose another folder.
+- `session::save` writes `memory.json` and each plugin's state file whole through a temporary file in the same folder (synced, then renamed over the target), so a crash mid-save leaves the last good file. `Memory::save` and `Memory::save_state` do the same.
 - `session::set_tempo` is `session::tempo`; `session::set_loop` is
   `session::loop_range`.
 - `send::enable` is `send::on`; `metronome::enable` is `metronome::on`.

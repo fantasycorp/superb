@@ -121,6 +121,7 @@ use superb::{clip, session, track, transport};
 
 fn main() -> Result<()> {
     let folder = std::env::temp_dir().join("demo");                    // a session is a folder
+    let _ = std::fs::remove_dir_all(&folder);                          // create never overwrites one
     let mut session = session::create(&folder, SampleRate::HZ_48K, 256)?;
     let lead = track::add(&mut session, "lead", TrackKind::Audio)?;
 

@@ -12,7 +12,9 @@ use superb::{insert, plugin, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let mut session = session::create(std::env::temp_dir().join("plugins"), rate, 256)?;
+    let folder = std::env::temp_dir().join("plugins");
+    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
+    let mut session = session::create(&folder, rate, 256)?;
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 
     let found = plugin::scan();                                     // every CLAP plugin installed

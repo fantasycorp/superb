@@ -18,7 +18,10 @@ with the folders of its `Layout` (`audio/`, `plugins/`, `bounces/`,
 `stems/`) and given its `memory.json` at once, so it can be opened from here
 on. The session is named after the folder. Under the default `Root` that is
 `session::create(Root::default().folder("My Show"), ..)`, which makes
-`~/superb/My Show/`.
+`~/superb/My Show/`.  Never overwrites: a folder that already holds a
+session (a `memory.json`) is refused, before anything is made or written,
+with a `SuperbError::Io` of kind `AlreadyExists` naming that file. Open the
+session with `open` or choose another folder.
 
 **Takes**
 - `folder: impl AsRef<Path>` — where the session lives, usually `Root::folder(name)`; created now with `audio/`, `bounces/` and `stems/` inside; the session is named after it
@@ -27,11 +30,11 @@ on. The session is named after the folder. Under the default `Root` that is
 
 **Returns** `Result<Session>` — the new `Session`, running an offline engine; nothing plays until `devices::output` or `session::steps::render_blocks`
 
-**Errors** the folder cannot be created or `memory.json` cannot be written; a block size of zero.
+**Errors** a `memory.json` is already in the folder (the session there is never overwritten); the folder cannot be created or `memory.json` cannot be written; a block size of zero.
 
 **Undo** none: not an edit.
 
-**Made of** `create_dir_all` per folder of the `Layout` → `Memory::new` → `Session::new` → `Memory::save`.
+**Made of** `Layout::memory` checked first → `create_dir_all` per folder of the `Layout` → `Memory::new` → `Session::new` → `Memory::save`.
 
 **Example**
 

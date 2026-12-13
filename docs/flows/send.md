@@ -13,7 +13,9 @@ use superb::{clip, send, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let mut session = session::create(std::env::temp_dir().join("sends"), rate, 256)?;
+    let folder = std::env::temp_dir().join("sends");
+    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
+    let mut session = session::create(&folder, rate, 256)?;
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let gtr = track::add(&mut session, "gtr", TrackKind::Audio)?;
     let room = track::add(&mut session, "room", TrackKind::Bus)?;   // the reverb return, minus the reverb

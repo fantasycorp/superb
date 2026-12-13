@@ -10,7 +10,9 @@ use superb::{marker, session};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let mut session = session::create(std::env::temp_dir().join("markers"), rate, 256)?;
+    let folder = std::env::temp_dir().join("markers");
+    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
+    let mut session = session::create(&folder, rate, 256)?;
 
     let verse = marker::add(&mut session, "verse", TimePosition::from_seconds(8.0, rate))?;
     let chorus = marker::add(&mut session, "chorus", TimePosition::from_seconds(24.0, rate))?;
