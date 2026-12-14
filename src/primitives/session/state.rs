@@ -201,7 +201,8 @@ impl Memory {
     }
 
     /// Puts saved state back onto the memory. Ids the memory no longer has
-    /// are skipped; a file from a newer version is refused.
+    /// are skipped; a file from a newer version is refused. Moves the
+    /// `state` counter of [`Memory::revisions`] with the rest.
     pub fn apply_state(&mut self, state: &StateSnapshot) -> Result<()> {
         if state.format_version > STATE_FORMAT_VERSION {
             return Err(SuperbError::InvalidArgument {
@@ -240,6 +241,7 @@ impl Memory {
             metronome.count_in = state.count_in;
         }
         self.set_playhead(TimePosition::from_samples(state.playhead));
+        self.touch(Some(crate::primitives::session::Area::State));
         Ok(())
     }
 

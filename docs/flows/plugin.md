@@ -17,7 +17,7 @@ fn main() -> Result<()> {
     let mut session = session::create(&folder, rate, 256)?;
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 
-    let found = plugin::scan();                                     // every CLAP plugin installed
+    let found = plugin::scan(None)?;                                // every CLAP plugin installed
     let Some(reverb) = found.iter().find(|p| p.is_audio_effect()) else {
         println!("no CLAP effect is installed");
         return Ok(());
@@ -56,7 +56,7 @@ fn main() -> Result<()> {
 
 | verb | does | undo |
 |---|---|---|
-| `scan() -> Vec<PluginDescriptor>` | every CLAP plugin installed, and those under `CLAP_PATH` | |
+| `scan(Option<&Progress>) -> Vec<PluginDescriptor>` | every CLAP plugin installed, and those under `CLAP_PATH`; a `Progress` counts bundles and can cancel | |
 | `insert::add(session, track, Effect::Plugin(PluginRef::from(&descriptor)))` | loads the plugin and puts it on the track | one |
 | `params(session, insert) -> Vec<ParamInfo>` | id, name, range and default of each parameter | |
 | `param(session, insert, id, value)` | heard at the plugin's next block | drag |

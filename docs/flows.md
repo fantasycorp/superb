@@ -36,7 +36,7 @@ fn main() -> Result<()> {
     let mut session = session::create(&folder, rate, 256)?;
 
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
-    let vocal = session::import_audio(&mut session, "/music/vocal.wav")?;   // into audio/vocal.wav
+    let vocal = session::import_audio(&mut session, "/music/vocal.wav", None)?;   // into audio/vocal.wav
     clip::add(&mut session, vox, vocal.key, TimePosition::ZERO)?;
     track::volume(&mut session, vox, -6.0)?;
 

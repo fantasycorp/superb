@@ -20,16 +20,7 @@ use crate::primitives::{Result, SuperbError};
 /// sharing a temporary file. On any failure the temporary file is removed
 /// and `path` is left as it was.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = path.with_file_name(format!(
-        ".{name}.{}-{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
+    let tmp = temp_path(path);
     let written = File::create(&tmp)
         .and_then(|mut file| {
             file.write_all(bytes)?;
@@ -45,6 +36,44 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
         return Err(SuperbError::io("write", path, &e));
     }
     Ok(())
+}
+
+/// Like [`write`], with the file written by `write` (a WAV writer, say) at
+/// the temporary path it is handed. The file is synced and renamed over
+/// `path` once `write` returns `Ok`; on any error the temporary file is
+/// removed and `path` is left as it was.
+pub(crate) fn write_with(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let tmp = temp_path(path);
+    let written = write(&tmp).and_then(|()| {
+        File::options()
+            .write(true)
+            .open(&tmp)
+            .and_then(|file| file.sync_all())
+            .map_err(|e| SuperbError::io("write", &tmp, &e))
+    });
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(SuperbError::io("write", path, &e));
+    }
+    Ok(())
+}
+
+/// `.<name>.<pid>-<n>.tmp` beside `path`, never the same twice in a process.
+fn temp_path(path: &Path) -> std::path::PathBuf {
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!(
+        ".{name}.{}-{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 #[cfg(test)]
@@ -84,6 +113,29 @@ mod tests {
             "no tail of the old file"
         );
         assert_eq!(names(&dir), ["memory.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_with_commits_on_ok_and_cleans_up_on_error() {
+        let dir = scratch("with");
+        let file = dir.join("mix.wav");
+        write_with(&file, |tmp| {
+            std::fs::write(tmp, b"whole").map_err(|e| SuperbError::io("write", tmp, &e))
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"whole");
+        let failed = write_with(&file, |tmp| {
+            std::fs::write(tmp, b"half").unwrap();
+            Err(SuperbError::Cancelled)
+        });
+        assert_eq!(failed, Err(SuperbError::Cancelled));
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            b"whole",
+            "the old file stays"
+        );
+        assert_eq!(names(&dir), ["mix.wav"], "no temporary left");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

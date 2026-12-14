@@ -101,6 +101,19 @@ pub fn default_search_paths(format: PluginFormat) -> Vec<PathBuf> {
 /// Fails only if the format cannot be hosted at all (VST3, or CLAP with the
 /// `clap` feature disabled) or `dir` cannot be read.
 pub fn scan_directory(dir: impl AsRef<Path>, format: PluginFormat) -> Result<ScanReport> {
+    let mut report = ScanReport::default();
+    for bundle in bundles(dir, format)? {
+        scan_bundle(&bundle, format, &mut report);
+    }
+    Ok(report)
+}
+
+/// The bundles of `format` under `dir`, found recursively, in path order,
+/// without loading them: what [`scan_directory`] goes through, for a caller
+/// that wants to count them first or stop between them.
+///
+/// Fails like [`scan_directory`].
+pub fn bundles(dir: impl AsRef<Path>, format: PluginFormat) -> Result<Vec<PathBuf>> {
     let dir = dir.as_ref();
     if format == PluginFormat::Vst3 {
         return Err(crate::primitives::plugins::vst3::unsupported());
@@ -110,15 +123,17 @@ pub fn scan_directory(dir: impl AsRef<Path>, format: PluginFormat) -> Result<Sca
             "CLAP hosting is disabled (feature `clap`)".into(),
         ));
     }
-    let mut report = ScanReport::default();
     let mut bundles = Vec::new();
     collect_bundles(dir, format.extension(), &mut bundles)
         .map_err(|e| SuperbError::io("scan", dir, &e))?;
     bundles.sort();
-    for bundle in bundles {
-        load_descriptors(&bundle, format, &mut report);
-    }
-    Ok(report)
+    Ok(bundles)
+}
+
+/// Loads one bundle and adds its plugins to `report`, or the reason it
+/// did not load to `report.failures`.
+pub fn scan_bundle(bundle: impl AsRef<Path>, format: PluginFormat, report: &mut ScanReport) {
+    load_descriptors(bundle.as_ref(), format, report);
 }
 
 /// Scans every existing directory from [`default_search_paths`].

@@ -5,8 +5,13 @@
 //! the machine allows. The running engine is not touched, so you can
 //! bounce while listening. The metronome is never in a bounce.
 //!
+//! Both take an optional [`Progress`] in what they are given: its total is
+//! the frames to render, it advances one block at a time, and cancelling
+//! it stops the render with [`SuperbError::Cancelled`] and leaves no file
+//! behind.
+//!
 //! Made of [`session::steps::build_mixer`]
-//! (the mixer), `superb::primitives::io::offline` (the render loop),
+//! (the mixer), `superb::primitives::io::Engine` (the render loop),
 //! `superb::primitives::io::files` (resampling, feature `files`),
 //! `superb::primitives::io::wav` (the files) and
 //! `superb::primitives::analysis::meter` (what a stem set measures).
@@ -46,12 +51,16 @@ use std::path::Path;
 use crate::primitives::analysis::meter::{self, Loudness, TruePeakMeter};
 use crate::primitives::buffers::gain::linear_to_db;
 use crate::primitives::buffers::PlanarBuffer;
+use crate::primitives::io::atomic;
 use crate::primitives::io::wav::{self, WavFormat};
-use crate::primitives::io::{offline, Engine};
+use crate::primitives::io::Engine;
 use crate::primitives::mixer::StripId;
+use crate::primitives::progress;
 use crate::primitives::session::TrackKind;
 use crate::primitives::transport::Transport;
-use crate::primitives::{NodeId, Result, SampleRate, SuperbError, TimeDuration, TimePosition};
+use crate::primitives::{
+    NodeId, Progress, Result, SampleRate, SuperbError, TimeDuration, TimePosition,
+};
 use crate::session;
 use crate::session::Session;
 
@@ -71,6 +80,9 @@ pub struct Bounce {
     pub sample_rate: Option<SampleRate>,
     /// 16-bit PCM by default.
     pub format: WavFormat,
+    /// Reports frames rendered and lets another thread cancel the bounce.
+    /// `None` by default.
+    pub progress: Option<Progress>,
 }
 
 impl Default for Bounce {
@@ -80,6 +92,7 @@ impl Default for Bounce {
             length: None,
             sample_rate: None,
             format: WavFormat::Pcm16,
+            progress: None,
         }
     }
 }
@@ -89,12 +102,16 @@ impl Default for Bounce {
 /// (`session::layout(&session).bounce("mix")` is `bounces/mix.wav`).
 /// Returns the audio written. The metronome is left out. Fails when there
 /// is nothing to render: no clips after `start` and no `length` given.
+/// The file is written through a temporary file beside it, so `path` is
+/// the whole bounce or what was there before; cancelled through
+/// `what.progress`, it is [`SuperbError::Cancelled`] and nothing is written.
 ///
 /// Made of: `Memory::end_position` for the length when none is given →
 /// [`session::steps::build_mixer`], the click off → a `Transport` on the
 /// session's tempo map, sought to `start` and playing → `Engine::new` →
-/// `offline::render` → `files::resample` when a rate is given →
-/// `create_dir_all` → `wav::write`.
+/// `Engine::prepare` → `Progress::check` and `Engine::render` per block →
+/// `files::resample` when a rate is given → `create_dir_all` →
+/// `wav::write` to a temporary file renamed over `path`.
 pub fn bounce(session: &mut Session, path: impl AsRef<Path>, what: Bounce) -> Result<PlanarBuffer> {
     let length = match what.length {
         Some(length) => length,
@@ -108,14 +125,17 @@ pub fn bounce(session: &mut Session, path: impl AsRef<Path>, what: Bounce) -> Re
             why: "nothing to bounce: no clips after the start, and no length given",
         });
     }
-    let audio = render(session, what.start, length.samples() as usize)?;
+    let progress = what.progress.as_ref();
+    let audio = render(session, what.start, length.samples() as usize, progress)?;
     let session_rate = session.memory.sample_rate();
     let (audio, rate) = match what.sample_rate {
         Some(rate) if rate != session_rate => (resample(&audio, session_rate, rate)?, rate),
         _ => (audio, session_rate),
     };
-    make_parent(path.as_ref())?;
-    wav::write(path, &audio, rate, what.format)?;
+    progress::check(progress)?;
+    let path = path.as_ref();
+    make_parent(path)?;
+    atomic::write_with(path, |tmp| wav::write(tmp, &audio, rate, what.format))?;
     Ok(audio)
 }
 
@@ -130,20 +150,26 @@ fn make_parent(path: &Path) -> Result<()> {
 }
 
 /// Renders `frames` frames of the session starting at `start` into memory
-/// through a fresh offline mixer.
+/// through a fresh offline mixer, one engine block at a time, reporting to
+/// `progress` and stopping when it is cancelled.
 pub(crate) fn render(
     session: &mut Session,
     start: TimePosition,
     frames: usize,
+    progress: Option<&Progress>,
 ) -> Result<PlanarBuffer> {
     let channels = session.channels;
     let (mixer, handles, _) = {
-        let (slots, loader) = (&mut session.plugins, &mut session.plugin_loader);
+        let (slots, loader, warnings) = (
+            &mut session.plugins,
+            &mut session.plugin_loader,
+            &mut session.warnings,
+        );
         session::steps::build_mixer_placing(
             &session.memory,
             &session.audio,
             channels,
-            &mut |insert| session::plugins::place_copy(slots, loader, insert, channels),
+            &mut |insert| session::plugins::place_copy(slots, loader, insert, channels, warnings),
         )?
     };
     handles.click.set_enabled(false);
@@ -151,12 +177,22 @@ pub(crate) fn render(
     transport.seek(start);
     transport.play();
     let mut engine = Engine::new(mixer, transport);
-    offline::render(
-        &mut engine,
-        session.memory.sample_rate(),
-        session.engine.max_frames(),
-        frames,
-    )
+    let block = session.engine.max_frames();
+    engine.prepare(session.memory.sample_rate(), block)?;
+    progress::start(progress, frames as u64);
+    let mut out = PlanarBuffer::new(channels, frames);
+    let mut scratch = PlanarBuffer::new(channels, block);
+    let mut written = 0;
+    while written < frames {
+        progress::check(progress)?;
+        let n = block.min(frames - written);
+        scratch.set_frames(n)?;
+        engine.render(&mut scratch)?;
+        out.copy_block_from(written, &scratch, n)?;
+        written += n;
+        progress::advance(progress, n as u64);
+    }
+    Ok(out)
 }
 
 /// What a stem set holds and how. [`Stems::default()`] is the whole
@@ -171,6 +207,9 @@ pub struct Stems {
     pub length: Option<TimeDuration>,
     /// 24-bit PCM by default.
     pub format: WavFormat,
+    /// Reports frames rendered (the latency of the longest path included)
+    /// and lets another thread cancel the stem set. `None` by default.
+    pub progress: Option<Progress>,
 }
 
 impl Default for Stems {
@@ -179,6 +218,7 @@ impl Default for Stems {
             start: TimePosition::ZERO,
             length: None,
             format: WavFormat::Pcm24,
+            progress: None,
         }
     }
 }
@@ -259,14 +299,17 @@ pub enum StemSource {
 /// muted track or bus gets no stem; solo is a listening aid and is
 /// ignored; the metronome is left out. Nothing is normalised: the stems
 /// must still sum to the mix. A name already used is refused, so a set is
-/// never overwritten; a failed bounce removes the folder it made.
+/// never overwritten; a failed or cancelled bounce
+/// ([`SuperbError::Cancelled`], through `what.progress`) removes the
+/// folder it made.
 ///
 /// Made of: `Memory::end_position` for the length when none is given →
 /// `session::steps::build_mixer` → `Mixer::clear_solo`, the click off → a
 /// `Transport` sought to `start` and playing → `Engine::new` → per block
 /// `Engine::render`, then `AudioGraph::node_output` of every unmuted strip
 /// into a `wav::Writer` and the engine's output into the mix's, each
-/// measured by `analysis::meter` → `wav::Writer::finish` → `manifest.json`.
+/// measured by `analysis::meter`, `Progress::check` before each block →
+/// `wav::Writer::finish` → `manifest.json` through a temporary file.
 pub fn stems(session: &mut Session, name: &str, what: Stems) -> Result<StemSet> {
     let length = match what.length {
         Some(length) => length,
@@ -359,12 +402,16 @@ fn write_stems(
     let channels = session.channels;
     let block = session.engine.max_frames();
     let (mixer, handles, strips) = {
-        let (slots, loader) = (&mut session.plugins, &mut session.plugin_loader);
+        let (slots, loader, warnings) = (
+            &mut session.plugins,
+            &mut session.plugin_loader,
+            &mut session.warnings,
+        );
         session::steps::build_mixer_placing(
             &session.memory,
             &session.audio,
             channels,
-            &mut |insert| session::plugins::place_copy(slots, loader, insert, channels),
+            &mut |insert| session::plugins::place_copy(slots, loader, insert, channels, warnings),
         )?
     };
     mixer.clear_solo();
@@ -443,8 +490,11 @@ fn write_stems(
     let total = frames + files.iter().map(|f| f.latency).max().unwrap_or(0);
     let silence = vec![0.0f32; block];
     let mut out = PlanarBuffer::new(channels, block);
+    let progress = what.progress.as_ref();
+    progress::start(progress, total);
     let mut rendered = 0u64;
     while rendered < total {
+        progress::check(progress)?;
         let n = (block as u64).min(total - rendered) as usize;
         out.set_frames(n)?;
         engine.render(&mut out)?;
@@ -467,6 +517,7 @@ fn write_stems(
             }
         }
         rendered += n as u64;
+        progress::advance(progress, n as u64);
     }
 
     let mut stems = Vec::with_capacity(files.len());
@@ -487,7 +538,7 @@ fn write_stems(
     let json = serde_json::to_string_pretty(&set)
         .map_err(|e| SuperbError::Message(format!("cannot encode the stem manifest: {e}")))?;
     let manifest = folder.join("manifest.json");
-    std::fs::write(&manifest, json).map_err(|e| SuperbError::io("write", &manifest, &e))?;
+    atomic::write(&manifest, json.as_bytes())?;
     Ok(set)
 }
 
@@ -610,6 +661,63 @@ mod tests {
         assert!(path.is_file());
     }
 
+    #[test]
+    fn progress_counts_the_frames_and_a_cancelled_export_writes_nothing() {
+        let mut session = tone_rig();
+        let dir = temp_dir("progress");
+        let progress = Progress::new();
+        let path = dir.join("mix.wav");
+        let with = |progress: &Progress| Bounce {
+            progress: Some(progress.clone()),
+            ..Bounce::default()
+        };
+        bounce(&mut session, &path, with(&progress)).unwrap();
+        assert_eq!((progress.done(), progress.total()), (1_500, 1_500));
+        assert_eq!(progress.fraction(), Some(1.0));
+
+        let cancelled = Progress::new();
+        cancelled.cancel();
+        assert_eq!(
+            bounce(&mut session, &path, with(&cancelled)).err(),
+            Some(SuperbError::Cancelled)
+        );
+        assert_eq!(
+            bounce(&mut session, dir.join("other.wav"), with(&cancelled)).err(),
+            Some(SuperbError::Cancelled)
+        );
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["mix.wav"], "the earlier bounce stays, nothing else");
+        assert_eq!(wav::read(&path).unwrap().0.frames(), 1_500);
+
+        let stopped = stems(
+            &mut session,
+            "stopped",
+            Stems {
+                progress: Some(cancelled),
+                ..Stems::default()
+            },
+        );
+        assert_eq!(stopped, Err(SuperbError::Cancelled));
+        assert!(!session::layout(&session).stem_set("stopped").exists());
+        let progress = Progress::new();
+        stems(
+            &mut session,
+            "whole",
+            Stems {
+                progress: Some(progress.clone()),
+                ..Stems::default()
+            },
+        )
+        .unwrap();
+        assert!(progress.total() >= 1_500);
+        assert_eq!(progress.done(), progress.total());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&session.folder);
+    }
+
     /// vox (0.5 from 500) and gtr (0.25 from 0, into the bus "group") feed
     /// the master; "spare" is muted.
     fn stem_rig() -> (Session, crate::primitives::TrackId) {
@@ -711,6 +819,7 @@ mod tests {
                 start: TimePosition::from_samples(400),
                 length: Some(TimeDuration::from_samples(300)),
                 format: WavFormat::Float32,
+                ..Stems::default()
             },
         )
         .unwrap();

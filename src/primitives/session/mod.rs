@@ -58,7 +58,8 @@ mod track;
 
 pub use insert::{Effect, EffectParam, Insert, InsertState, PluginRef};
 pub use marker::Marker;
-pub use memory::{Memory, MetronomeState};
+pub(crate) use memory::Area;
+pub use memory::{Memory, MetronomeState, Revisions};
 pub use snapshot::{
     ClipSnapshot, InsertSnapshot, MarkerSnapshot, MemorySnapshot, MeterSnapshot, MetronomeSnapshot,
     SendSnapshot, TempoPointSnapshot, TempoSnapshot, TrackSnapshot, FORMAT_VERSION,

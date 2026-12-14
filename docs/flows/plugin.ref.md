@@ -10,26 +10,31 @@ Every function of the `plugin` flow: what it takes, what it returns, what it ref
 ### `scan`
 
 ```rust
-pub fn scan() -> Vec<PluginDescriptor>
+pub fn scan(progress: Option<&Progress>) -> Result<Vec<PluginDescriptor>>
 ```
 
 Every plugin installed where plugins are conventionally kept on this
-machine, plus the folders `CLAP_PATH` names. A bundle that does not load is
-skipped. Turn a result into an insert with
-`Effect::Plugin(PluginRef::from(&descriptor))`.
+machine, plus the folders `CLAP_PATH` names. A bundle that does not load,
+and a folder that cannot be read, is skipped. Turn a result into an insert
+with `Effect::Plugin(PluginRef::from(&descriptor))`.  With a `Progress`, the
+bundles found are its total and each one loaded is a step; cancelled, the
+scan stops before the next bundle with `SuperbError::Cancelled`.
 
-**Returns** `Vec<PluginDescriptor>` — a descriptor per plugin found: name, vendor, id, features and the bundle's path. Empty when none is installed
+**Takes**
+- `progress: Option<&Progress>` — `None`, or a `Progress` whose total is the bundles found and which advances one per bundle loaded
 
-**Errors** never; a bundle that does not load is skipped.
+**Returns** `Result<Vec<PluginDescriptor>>` — a descriptor per plugin found: name, vendor, id, features and the bundle's path. Empty when none is installed
+
+**Errors** `SuperbError::Cancelled` when `progress` is cancelled; otherwise never: a bundle that does not load, or a folder that cannot be read, is skipped.
 
 **Undo** none.
 
-**Made of** `plugins::scan::scan_default(PluginFormat::Clap)`.
+**Made of** `plugins::scan::default_search_paths(PluginFormat::Clap)` → `plugins::scan::bundles` per folder → `Progress::check` and `plugins::scan::scan_bundle` per bundle.
 
 **Example**
 
 ```rust
-for p in plugin::scan() {
+for p in plugin::scan(None)? {
     println!("{} ({})", p.name, p.vendor);
 }
 ```

@@ -175,7 +175,7 @@ pub fn unfinished(session: &Session) -> Vec<PathBuf>
 Recordings a crash left unfinished in the session folder: files that still
 have their `.recording` tag beside them, as keys (`audio/vox 1.wav`).
 `recover` places them; until then they are not clips and `session::open`
-only notes them in the log.
+only notes them, in the log and as a `Warning::UnfinishedRecordings`.
 
 **Takes**
 - `session: &Session` — the open session, borrowed
@@ -205,8 +205,9 @@ remembers, lined up as if the capture began where the transport rolled (the
 device clock that would say otherwise is gone with the crash). The tags are
 removed; the files stay, and the placement is one undo step called "Recover"
 whose undo removes the clips but deletes nothing. A tag whose track is gone,
-or whose file cannot be read, is left where it is and noted in the log.
-Refused while a recording runs.
+or whose file cannot be read, is left where it is and noted in the log and
+as a `Warning::RecordingNotRecovered` (`session::warnings`). Refused while a
+recording runs.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably

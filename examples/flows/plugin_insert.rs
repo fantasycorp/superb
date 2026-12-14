@@ -6,7 +6,7 @@
 //! ```
 //!
 //! ```text
-//! let found = plugin::scan();
+//! let found = plugin::scan(None)?;
 //! let verb = insert::add(&mut session, vox, Effect::Plugin(PluginRef::from(&found[0])))?;
 //! plugin::param(&mut session, verb, id, 0.3)?;
 //! ```
@@ -40,7 +40,7 @@ fn main() -> Result<()> {
     session.audio.insert("audio/tone.wav", tone);
     clip::add(&mut session, vox, "audio/tone.wav", TimePosition::ZERO)?;
 
-    let found = plugin::scan();
+    let found = plugin::scan(None)?;
     println!("{} CLAP plugin(s) installed", found.len());
     // The first effect that loads and fits a stereo track.
     let mut placed = None;

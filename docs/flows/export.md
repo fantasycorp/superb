@@ -9,7 +9,7 @@ use superb::export::{self, Bounce, Stems};
 use superb::primitives::buffers::PlanarBuffer;
 use superb::primitives::io::wav::WavFormat;
 use superb::primitives::session::TrackKind;
-use superb::primitives::{Result, SampleRate, TimeDuration, TimePosition};
+use superb::primitives::{Progress, Result, SampleRate, TimeDuration, TimePosition};
 use superb::{clip, session, track};
 
 fn main() -> Result<()> {
@@ -34,7 +34,17 @@ fn main() -> Result<()> {
         length: Some(TimeDuration::from_seconds(0.5, rate)),
         sample_rate: Some(SampleRate::CD),
         format: WavFormat::Float32,
+        ..Bounce::default()
     })?;
+
+    // How far a long bounce has got; `progress.cancel()` from another
+    // thread stops it with `SuperbError::Cancelled` and writes nothing.
+    let progress = Progress::new();
+    export::bounce(&mut session, layout.bounce("mix 2"), Bounce {
+        progress: Some(progress.clone()),
+        ..Bounce::default()
+    })?;
+    println!("{:?} done", progress.fraction());              // Some(1.0)
 
     // Every strip and the mix into stems/final/, with manifest.json.
     let set = export::stems(&mut session, "final", Stems::default())?;
@@ -61,8 +71,9 @@ fn main() -> Result<()> {
 | `length` | to the end of the last clip | how much |
 | `sample_rate` | the session's | convert on the way out (feature `files`) |
 | `format` | `WavFormat::Pcm16` | or `Pcm24`, `Float32` |
+| `progress` | `None` | a `Progress`: frames done of the total, and a cancel any thread can press |
 
-`Stems` has `start`, `length` and `format` (24-bit by default); stems stay
+`Stems` has `start`, `length`, `format` (24-bit by default) and `progress`; stems stay
 at the session's rate. `StemSet` and `manifest.json` list each file's
 source, output bus, peak, true peak and loudness.
 
@@ -78,3 +89,8 @@ Every signature, argument, error and undo step: [export reference](export.ref.md
 * A stem is a strip's output before the master. Muted tracks get no stem;
   solo is ignored. Stems are never normalised, so they sum to the mix.
 * A stem set's name is used once; a second `stems("final")` is refused.
+* A bounce is written through a temporary file beside `path` and renamed
+  over it, so `path` holds the whole bounce or what was there before.
+  Cancelled, a bounce writes nothing and a stem set removes its folder;
+  both return `SuperbError::Cancelled`. The render checks between blocks,
+  so a cancel lands within one block.

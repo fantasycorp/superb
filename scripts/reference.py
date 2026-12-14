@@ -13,7 +13,7 @@ import pathlib, re, textwrap
 
 ROOT = pathlib.Path(".")
 FLOWS = [
-    ("session", ["src/session/mod.rs", "src/session/folder.rs"]), ("track", "src/track.rs"), ("clip", "src/clip.rs"),
+    ("session", ["src/session/mod.rs", "src/session/folder.rs", "src/session/warnings.rs"]), ("track", "src/track.rs"), ("clip", "src/clip.rs"),
     ("marker", "src/marker.rs"), ("transport", "src/transport.rs"), ("send", "src/send.rs"),
     ("midi", "src/midi.rs"), ("record", ["src/record/mod.rs", "src/record/recovery.rs", "src/record/capture.rs"]), ("metronome", "src/metronome.rs"),
     ("export", "src/export.rs"), ("devices", "src/devices.rs"), ("insert", "src/insert.rs"), ("plugin", "src/plugin.rs"),
@@ -149,9 +149,12 @@ note("session::save", returns="nothing; `session.history.is_clean()` is `true` a
 note("session::layout", returns="the session folder's `Layout`: `memory()`, `state()`, `audio()`, `bounces()`, `bounce(name)`, `stems()`, `stem_set(name)`", errors="never; a query", undo="none",
      example='let layout = session::layout(&session);\nexport::bounce(&mut session, layout.bounce("rough mix"), Bounce::default())?;   // bounces/rough mix.wav\nsession::state_file(&mut session, Some(layout.state()))?;')
 note("session::import_audio", returns="an `Imported`: the key (`audio/<name>.wav`) a clip refers to the audio by, the file's own sample rate and bit depth, channels, frames, and whether it was resampled",
-     errors="the file cannot be read or decoded; without the `files` feature, anything but a WAV at the session's rate",
-     undo=NONE + "; placing the clip with `clip::add` is the undo step", example='let vox = session::import_audio(&mut session, "/music/vox.flac")?;\nprintln!("{vox}");   // audio/vox.wav: 44100 Hz, 24-bit, 2 channel(s), resampled to 48000 Hz, stored as 32-bit float\nclip::add(&mut session, vox, take.key, TimePosition::ZERO)?;',
-     file="the audio file to bring in; WAV, AIFF, FLAC, ALAC, MP3, AAC (MP4/M4A), Ogg Vorbis, CAF or Matroska with the `files` feature")
+     errors="the file cannot be read or decoded; without the `files` feature, anything but a WAV at the session's rate; `SuperbError::Cancelled` when `progress` was cancelled before the write (nothing is written)",
+     undo=NONE + "; placing the clip with `clip::add` is the undo step", example='let vox = session::import_audio(&mut session, "/music/vox.flac", None)?;\nprintln!("{vox}");   // audio/vox.wav: 44100 Hz, 24-bit, 2 channel(s), resampled to 48000 Hz, stored as 32-bit float\nclip::add(&mut session, vox, take.key, TimePosition::ZERO)?;',
+     file="the audio file to bring in; WAV, AIFF, FLAC, ALAC, MP3, AAC (MP4/M4A), Ogg Vorbis, CAF or Matroska with the `files` feature",
+     progress="`None`, or a `Progress` that counts two steps (read, then write) and can cancel the import from another thread")
+note("session::warnings", returns="every warning since the last call, oldest first; `Warning::Dropped` first when more than 64 (`WARNINGS_KEPT`) arrived in between. Each is also in the log", errors="never", undo="none",
+     example='for warning in session::warnings(&mut session) {\n    match warning {\n        Warning::MissingAudio { key, .. } => println!("{} is missing", key.display()),\n        other => println!("{other}"),\n    }\n}')
 note("session::state_file", returns="nothing", errors="the file exists but cannot be read, is malformed or was written by a newer version; the file cannot be written",
      undo=NONE, example='session::state_file(&mut session, Some(session.folder.join("state.json")))?;   // read now, written from here on\nsession::state_file(&mut session, None)?;                                            // stop writing; the file stays',
      path="`Some(path)`: keep state there, reading it now if it exists; `None`: stop keeping state")
@@ -195,7 +198,7 @@ note("track::peak", returns="`Some([left, right])` as linear amplitude since the
 
 # ---- clip ----
 note("clip::add", returns="the new clip's id", errors="audio not in `session.audio` under that key; no notes; a bus", undo=ONE + REB,
-     example='let lead = session::import_audio(&mut session, "/music/lead.wav")?;\nlet c = clip::add(&mut session, vox, lead.key, TimePosition::from_seconds(4.0, rate))?;\nlet m = clip::add(&mut session, keys, vec![MidiNote { beat: 0.0, length: 1.0, note: 60, velocity: 100, channel: 0 }], TimePosition::ZERO)?;',
+     example='let lead = session::import_audio(&mut session, "/music/lead.wav", None)?;\nlet c = clip::add(&mut session, vox, lead.key, TimePosition::from_seconds(4.0, rate))?;\nlet m = clip::add(&mut session, keys, vec![MidiNote { beat: 0.0, length: 1.0, note: 60, velocity: 100, channel: 0 }], TimePosition::ZERO)?;',
      content="audio: the key the audio is held under in `session.audio` (`&str`, `String`, `PathBuf`), from `session::import_audio` or a recording; MIDI: a `Vec<MidiNote>` with beats from the clip start")
 note("clip::move_to", returns="nothing", errors="an unknown clip or track; a bus", undo=DRAG + REB, example="clip::move_to(&mut session, c, vox, TimePosition::from_seconds(8.0, rate))?;   // same track, later\nclip::move_to(&mut session, c, gtr, TimePosition::from_seconds(8.0, rate))?;   // another track",
      track="the track to put it on; its own to move in time only")
@@ -259,8 +262,9 @@ note("insert::reduction", returns="dB taken off at the end of the last block (ze
      example="if let Some(db) = insert::reduction(&session, comp) {\n    println!(\"-{db:.1} dB\");\n}")
 
 # ---- plugin ----
-note("plugin::scan", returns="a descriptor per plugin found: name, vendor, id, features and the bundle's path. Empty when none is installed", errors="never; a bundle that does not load is skipped", undo="none",
-     example="for p in plugin::scan() {\n    println!(\"{} ({})\", p.name, p.vendor);\n}")
+note("plugin::scan", returns="a descriptor per plugin found: name, vendor, id, features and the bundle's path. Empty when none is installed", errors="`SuperbError::Cancelled` when `progress` is cancelled; otherwise never: a bundle that does not load, or a folder that cannot be read, is skipped", undo="none",
+     example="for p in plugin::scan(None)? {\n    println!(\"{} ({})\", p.name, p.vendor);\n}",
+     progress="`None`, or a `Progress` whose total is the bundles found and which advances one per bundle loaded")
 note("plugin::params", returns="one `ParamInfo` per parameter, in the plugin's order: `id`, `name`, `min`, `max`, `default`", errors="an unknown insert; an insert that is not a plugin; a plugin that could not be loaded (the error says why)", undo=NONE,
      example="for p in plugin::params(&mut session, verb)? {\n    println!(\"{} {}\", p.id, p.name);\n}")
 note("plugin::param", returns="nothing", errors="an unknown insert or parameter; a value outside the parameter's `min..=max` or not finite; a plugin that could not be loaded", undo=DRAG + "; the running plugin gets the value at its next block, and an undo sends the old one",
@@ -303,14 +307,14 @@ note("metronome::level", returns="nothing", errors="never", undo=DRAG + "; heard
 note("metronome::count_in", returns="nothing", errors="never", undo=STATE, example="metronome::count_in(&mut session, 2)?;   // two bars of click before a recording at the playhead", bars="bars of click before a recording that starts at the playhead; `0` for none")
 
 # ---- export ----
-note("export::bounce", returns="the rendered audio, also written to `path`", errors="nothing to bounce (no clips after `start` and no length given); the file cannot be written; resampling fails",
-     undo=NONE, example='let audio = export::bounce(&mut session, "mix.wav", export::Bounce::default())?;                 // the whole session, 16-bit, session rate\nlet range = export::bounce(&mut session, "verse.wav", export::Bounce { start: TimePosition::from_seconds(8.0, rate), length: Some(TimeDuration::from_seconds(16.0, rate)), sample_rate: Some(SampleRate::CD), format: WavFormat::Float32 })?;',
-     path="the WAV file to write", what="a `Bounce`: where to start, how long (or to the end), which sample rate (or the session's), 16-bit PCM or 32-bit float")
+note("export::bounce", returns="the rendered audio, also written to `path`", errors="nothing to bounce (no clips after `start` and no length given); the file cannot be written; resampling fails; `SuperbError::Cancelled` when its `progress` is cancelled (nothing is written)",
+     undo=NONE, example='let audio = export::bounce(&mut session, "mix.wav", export::Bounce::default())?;                 // the whole session, 16-bit, session rate\nlet range = export::bounce(&mut session, "verse.wav", export::Bounce { start: TimePosition::from_seconds(8.0, rate), length: Some(TimeDuration::from_seconds(16.0, rate)), sample_rate: Some(SampleRate::CD), format: WavFormat::Float32, progress: None })?;',
+     path="the WAV file to write; written through a temporary file beside it, so it is whole or untouched", what="a `Bounce`: where to start, how long (or to the end), which sample rate (or the session's), 16-bit PCM or 32-bit float, and an optional `Progress` (frames) to watch or cancel it")
 
 # ---- devices ----
-note("export::stems", returns="the `StemSet`: name, rate, bit depth, start, frames, and per file its source, output, peak, true peak and loudness; the same as `manifest.json` beside the files", errors="nothing to bounce (no clips after `start` and no length given); the name is already used; a file cannot be written",
+note("export::stems", returns="the `StemSet`: name, rate, bit depth, start, frames, and per file its source, output, peak, true peak and loudness; the same as `manifest.json` beside the files", errors="nothing to bounce (no clips after `start` and no length given); the name is already used; a file cannot be written; `SuperbError::Cancelled` when its `progress` is cancelled (the folder is removed)",
      undo=NONE, example='let set = export::stems(&mut session, "final", Stems::default())?;   // stems/final/: one file per strip, mix.wav, manifest.json\nfor stem in &set.stems { println!("{} {:?} LUFS", stem.file, stem.loudness_lufs); }',
-     name="the set's name and folder under `stems/`; characters a file name cannot hold become `-`", what="a `Stems`: where to start, how long (or to the end of the last clip), 24-bit PCM by default")
+     name="the set's name and folder under `stems/`; characters a file name cannot hold become `-`", what="a `Stems`: where to start, how long (or to the end of the last clip), 24-bit PCM by default, and an optional `Progress` (frames) to watch or cancel it")
 note("devices::outputs", returns="every audio output device: name, whether it is the default, channels when known", errors="the audio host cannot be reached", undo="none", example="for d in devices::outputs()? { println!(\"{}{}\", d.name, if d.is_default { \" (default)\" } else { \"\" }); }")
 note("devices::inputs", returns="every audio input device, the same way", errors="the audio host cannot be reached", undo="none", example="let inputs = devices::inputs()?;")
 note("devices::output", returns="nothing; `session.output` holds the stream and the audio thread inside it", errors="the audio thread is already on a device (`close_output` first); the device refuses the session's rate, block size or channel count; the mixer cannot be built",

@@ -17,7 +17,7 @@ fn main() -> Result<()> {
     let mut session = session::create(&folder, rate, 256)?;
 
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
-    let vocal = session::import_audio(&mut session, "/music/vocal.wav")?;   // audio/vocal.wav
+    let vocal = session::import_audio(&mut session, "/music/vocal.wav", None)?;   // audio/vocal.wav
     clip::add(&mut session, vox, vocal.key, TimePosition::ZERO)?;
 
     session::tempo(&mut session, 100.0)?;
@@ -36,7 +36,10 @@ fn main() -> Result<()> {
     session::state_file(&mut session, Some(layout.state()))?;   // keep mute, solo, arm, the playhead
     session::save(&mut session)?;
 
-    let again = session::open(&folder, 256)?;
+    let mut again = session::open(&folder, 256)?;
+    for warning in session::warnings(&mut again) {
+        println!("{warning}");                                 // a missing audio file, say
+    }
     println!("{}: {} tracks", again.memory.name(), again.memory.track_count());
     Ok(())
 }
@@ -52,7 +55,8 @@ Run `cargo run --example new_session` for the same thing without a file on disk.
 | `open(folder, block_size) -> Session` | read it back, audio and plugin state included | — |
 | `save(session)` | write `memory.json`, any audio not on disk yet, and each plugin's state | — |
 | `layout(session) -> Layout` | paths in the folder: `memory()`, `state()`, `audio()`, `plugin_state(insert)`, `bounce(name)`, `stem_set(name)` | — |
-| `import_audio(session, file) -> Imported` | decode a file into `audio/<name>.wav`; `clip::add` takes `.key` | — |
+| `import_audio(session, file, Option<&Progress>) -> Imported` | decode a file into `audio/<name>.wav`; `clip::add` takes `.key`. A `Progress` counts its two steps and can cancel it | — |
+| `warnings(session) -> Vec<Warning>` | what to tell a person since last asked, oldest first: a missing audio file, unfinished recordings, a plugin that did not load, state that will not be saved | — |
 | `state_file(session, Option<path>)` | where mute, solo, arm and the playhead are kept; unset, they are not saved | — |
 | `tempo(session, bpm)` | the tempo at the start | drag |
 | `tempo_change(session, beat, Option<TempoChange>)` | add or remove a tempo change: `Step(bpm)` holds, `Ramp(bpm)` glides to the next change | one |
@@ -100,6 +104,23 @@ Every signature, argument, error and undo step: [session reference](session.ref.
   `files` feature it reads WAV, AIFF, FLAC, ALAC, MP3, AAC, Ogg Vorbis, CAF
   and Matroska; without it, a WAV at the session's rate.
 * A missing audio file on `open` leaves its clip silent; nothing fails.
+  `warnings` hands it over as `Warning::MissingAudio`.
+* A cancelled import (`Progress::cancel`, from any thread) stops with
+  `SuperbError::Cancelled` before it writes. The file goes into `audio/`
+  through a temporary file, so the folder holds all of it or none.
+* `session.memory.revision()` moves at every change. For a view that
+  redraws only what changed, `session.memory.revisions()` has a counter
+  per area: `session` (name, rate), `tracks` (tracks, routing, sends,
+  inserts), `clips`, `markers`, `timeline` (tempo, meter, loop, punch,
+  metronome) and `state` (anything `state_file` keeps). Undo and redo move
+  the counters of what they change; a state change moves `state` and the
+  area it lands in (muting a track moves `tracks` too).
 * Undoing a recording is the only thing that deletes a file.
-* Warnings (a session opened without a state file, a state change that
-  will not be saved) go through the `log` facade.
+* Warnings go through the `log` facade and are kept as `Warning`s for
+  `session::warnings`: audio that did not load, recordings a crash left
+  unfinished, a state change with no state file, a plugin that did not
+  load, refused its saved state or was left out of a bounce, a recording
+  `record::recover` left where it was. Ask on the UI's timer, as for
+  `plugin::changes`. The session keeps the last 64 (`WARNINGS_KEPT`);
+  when more arrive, `Warning::Dropped` comes first saying how many older
+  ones went.

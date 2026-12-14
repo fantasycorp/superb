@@ -136,7 +136,7 @@ session::save(&mut session)?;
 ### `import_audio`
 
 ```rust
-pub fn import_audio(session: &mut Session, file: impl AsRef<Path>) -> Result<Imported>
+pub fn import_audio( session: &mut Session, file: impl AsRef<Path>, progress: Option<&Progress>, ) -> Result<Imported>
 ```
 
 Brings an audio file into the session and says what it was. With the `files`
@@ -146,24 +146,29 @@ rate when it differs; without it, a WAV already at the session's rate. The
 audio is written into the folder as 32-bit float at the session's rate,
 `audio/<name>.wav` (`<name> 2.wav` when that is taken), and kept in memory;
 `clip::add` places it by the returned key. Not an edit: the file joins the
-folder and stays, placing it is the undo step.
+folder and stays, placing it is the undo step.  With a `Progress`, an import
+counts two steps (reading the file, decoded and resampled; writing it into
+the folder) and stops with `SuperbError::Cancelled` when cancelled before it
+writes. The file is written through a temporary file beside it, so the
+folder holds the whole import or nothing of it.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `file: impl AsRef<Path>` — the audio file to bring in; WAV, AIFF, FLAC, ALAC, MP3, AAC (MP4/M4A), Ogg Vorbis, CAF or Matroska with the `files` feature
+- `progress: Option<&Progress>` — `None`, or a `Progress` that counts two steps (read, then write) and can cancel the import from another thread
 
 **Returns** `Result<Imported>` — an `Imported`: the key (`audio/<name>.wav`) a clip refers to the audio by, the file's own sample rate and bit depth, channels, frames, and whether it was resampled
 
-**Errors** the file cannot be read or decoded; without the `files` feature, anything but a WAV at the session's rate.
+**Errors** the file cannot be read or decoded; without the `files` feature, anything but a WAV at the session's rate; `SuperbError::Cancelled` when `progress` was cancelled before the write (nothing is written).
 
 **Undo** none: not an edit; placing the clip with `clip::add` is the undo step.
 
-**Made of** `io::files::decode` → `AudioFile::resampled_to` (or `io::wav::read_with_format`) → `folder::free_key` → `folder::write_audio` → `AudioCache::insert`.
+**Made of** `io::files::decode` → `AudioFile::resampled_to` (or `io::wav::read_with_format`) → `Progress::check` → `folder::free_key` → `folder::write_audio` → `AudioCache::insert`.
 
 **Example**
 
 ```rust
-let vox = session::import_audio(&mut session, "/music/vox.flac")?;
+let vox = session::import_audio(&mut session, "/music/vox.flac", None)?;
 println!("{vox}");   // audio/vox.wav: 44100 Hz, 24-bit, 2 channel(s), resampled to 48000 Hz, stored as 32-bit float
 clip::add(&mut session, vox, take.key, TimePosition::ZERO)?;
 ```
@@ -199,6 +204,42 @@ mixer and the engine) and rewritten after every state change and every
 ```rust
 session::state_file(&mut session, Some(session.folder.join("state.json")))?;   // read now, written from here on
 session::state_file(&mut session, None)?;                                            // stop writing; the file stays
+```
+
+### `warnings`
+
+```rust
+pub fn warnings(session: &mut Session) -> Vec<Warning>
+```
+
+What the session wants the application to know, oldest first, since this was
+last asked: a clip's audio that did not load on `open`, recordings a crash
+left unfinished, state changed with no state file named, a plugin that did
+not load or refused its saved state, a recording `record::recover` left
+where it was. Each is also written to the log. The session keeps the last
+`WARNINGS_KEPT` (64); when more arrive before they are asked for, the oldest
+go and a `Warning::Dropped` comes first saying how many.
+
+**Takes**
+- `session: &mut Session` — the open session, borrowed mutably
+
+**Returns** `Vec<Warning>` — every warning since the last call, oldest first; `Warning::Dropped` first when more than 64 (`WARNINGS_KEPT`) arrived in between. Each is also in the log
+
+**Errors** never.
+
+**Undo** none.
+
+**Made of** draining the session's warning queue.
+
+**Example**
+
+```rust
+for warning in session::warnings(&mut session) {
+    match warning {
+        Warning::MissingAudio { key, .. } => println!("{} is missing", key.display()),
+        other => println!("{other}"),
+    }
+}
 ```
 
 ### `tempo`
@@ -512,3 +553,18 @@ Path::new("/music/My Show/stems/final") ); ```
 - `fn bounce(&self, name: &str) -> PathBuf` — `bounces/<name>.wav`: a bounce called `name`, for `export::bounce`.
 - `fn stems(&self) -> PathBuf` — `stems/`: stem sets, one folder each.
 - `fn stem_set(&self, name: &str) -> PathBuf` — `stems/<name>/`: the stem set called `name`, as `export::stems` writes it.
+
+### `Warning`
+
+Something the application should tell a person about. The call that noticed
+it carried on; each one is also written to the log.
+
+**Variants**
+- `MissingAudio { key: PathBuf, error: SuperbError }` — A clip's audio could not be loaded when the session was opened: the file is missing, unreadable, or at another sample rate. Its clips play as silence.
+- `UnfinishedRecordings { keys: Vec<PathBuf> }` — Recordings a crash left unfinished, found when the session was opened. `record::recover` places them.
+- `StateNotSaved` — State changed while no state file is named, so it will not survive reopening the session (`session::state_file`). Said once per session.
+- `PluginMissing { insert: InsertId, error: SuperbError }` — A plugin insert's plugin could not be loaded. The insert stays in the session, is saved as it was and is left out of the mixer; it is also in `plugin::missing`.
+- `PluginStateRefused { insert: InsertId, error: SuperbError }` — A plugin refused the state saved for it and starts from its defaults.
+- `PluginLeftOutOfBounce { insert: InsertId, error: SuperbError }` — A plugin could not be loaded a second time for a bounce, so the bounce was rendered without it.
+- `RecordingNotRecovered { key: PathBuf, error: SuperbError }` — `record::recover` left an unfinished recording where it is: its track is gone, or its file cannot be repaired, read, or is at another sample rate.
+- `Dropped { count: usize }` — More warnings arrived than the session keeps (`WARNINGS_KEPT`) before they were asked for; this many of the oldest were dropped. Comes first when it comes.

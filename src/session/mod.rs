@@ -62,17 +62,22 @@
 pub(crate) mod folder;
 pub mod plugins;
 pub mod steps;
+pub(crate) mod warnings;
 
 pub use folder::{Layout, Root};
+pub use warnings::{Warning, WARNINGS_KEPT};
 
 use std::path::{Path, PathBuf};
 
 use crate::primitives::io::EngineCommand;
+use crate::primitives::progress;
 use crate::primitives::session::commands::{RemoveTempo, SetLoopRange, SetMeter, SetTempo};
 use crate::primitives::session::Memory;
 use crate::primitives::transport::{LoopRange, TempoChange};
 use crate::primitives::undo::Command;
-use crate::primitives::{BeatPosition, Result, SampleRate, SuperbError, TimeSignature, TrackId};
+use crate::primitives::{
+    BeatPosition, Progress, Result, SampleRate, SuperbError, TimeSignature, TrackId,
+};
 
 use std::sync::Arc;
 
@@ -146,6 +151,8 @@ pub struct Session {
     pub state_file: Option<PathBuf>,
     /// Whether the log has been told that state is not being saved.
     pub(crate) state_warned: bool,
+    /// What the application has not yet been told; [`warnings`] hands it over.
+    pub(crate) warnings: warnings::Warnings,
     /// The plugin inserts that have been asked for: each loaded, or the
     /// reason it is missing. A plugin is loaded when its insert is added,
     /// or at the first rebuild after the session is opened.
@@ -196,6 +203,7 @@ impl Session {
             midi_inputs: Vec::new(),
             state_file: None,
             state_warned: false,
+            warnings: warnings::Warnings::default(),
             plugins: Vec::new(),
             plugin_loader: plugins::default_loader(),
         })
@@ -492,6 +500,9 @@ pub fn open(folder: impl AsRef<Path>, block_size: usize) -> Result<Session> {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+        session
+            .warnings
+            .push(Warning::UnfinishedRecordings { keys: unfinished });
     }
     Ok(session)
 }
@@ -580,13 +591,27 @@ impl core::fmt::Display for Imported {
 /// Not an edit: the file joins the folder and stays, placing it is the
 /// undo step.
 ///
+/// With a [`Progress`], an import counts two steps (reading the file,
+/// decoded and resampled; writing it into the folder) and stops with
+/// [`SuperbError::Cancelled`] when cancelled before it writes. The file is
+/// written through a temporary file beside it, so the folder holds the
+/// whole import or nothing of it.
+///
 /// Made of: `io::files::decode` → `AudioFile::resampled_to` (or
-/// `io::wav::read_with_format`) → `folder::free_key` → `folder::write_audio`
-/// → `AudioCache::insert`.
-pub fn import_audio(session: &mut Session, file: impl AsRef<Path>) -> Result<Imported> {
+/// `io::wav::read_with_format`) → `Progress::check` → `folder::free_key` →
+/// `folder::write_audio` → `AudioCache::insert`.
+pub fn import_audio(
+    session: &mut Session,
+    file: impl AsRef<Path>,
+    progress: Option<&Progress>,
+) -> Result<Imported> {
     let file = file.as_ref();
+    progress::start(progress, 2);
+    progress::check(progress)?;
     let rate = session.memory.sample_rate();
     let (audio, source_rate, source_bits) = read_audio(file, rate)?;
+    progress::advance(progress, 1);
+    progress::check(progress)?;
     let resampled = source_rate != rate;
     if resampled {
         log::info!(
@@ -602,6 +627,7 @@ pub fn import_audio(session: &mut Session, file: impl AsRef<Path>) -> Result<Imp
         .unwrap_or_else(|| "audio".into());
     let key = folder::free_key(session, &stem);
     folder::write_audio(&session.folder, &key, &audio, rate)?;
+    progress::advance(progress, 1);
     let (channels, frames) = (audio.channels(), audio.frames());
     session.audio.insert(key.clone(), audio);
     Ok(Imported {
@@ -685,6 +711,20 @@ pub fn state_file(session: &mut Session, path: Option<PathBuf>) -> Result<()> {
         Some(_) => write_state(session),
         None => Ok(()),
     }
+}
+
+/// What the session wants the application to know, oldest first, since
+/// this was last asked: a clip's audio that did not load on [`open`],
+/// recordings a crash left unfinished, state changed with no state file
+/// named, a plugin that did not load or refused its saved state, a
+/// recording [`record::recover`](crate::record::recover) left where it was.
+/// Each is also written to the log. The session keeps the last
+/// [`WARNINGS_KEPT`] (64); when more arrive before they are asked for, the
+/// oldest go and a [`Warning::Dropped`] comes first saying how many.
+///
+/// Made of: draining the session's warning queue.
+pub fn warnings(session: &mut Session) -> Vec<Warning> {
+    session.warnings.take()
 }
 
 /// Writes the state file, if one is named, with where the playhead is.
@@ -833,12 +873,16 @@ pub(crate) fn set_state(
     flip: impl FnOnce(&mut Memory) -> Result<()>,
 ) -> Result<()> {
     flip(&mut session.memory)?;
+    session
+        .memory
+        .touch(Some(crate::primitives::session::Area::State));
     if session.state_file.is_none() && !session.state_warned {
         session.state_warned = true;
         log::warn!(
             "{}: state changed with no state file named; it will not survive reopening the session (session::state_file)",
             session.folder.display()
         );
+        session.warnings.push(Warning::StateNotSaved);
     }
     write_state(session)
 }
@@ -848,6 +892,7 @@ mod tests {
     use super::*;
     use crate::primitives::buffers::PlanarBuffer;
     use crate::primitives::session::commands;
+    use crate::primitives::session::Revisions;
     use crate::primitives::session::{ClipSource, MidiNote, TrackKind};
     use crate::primitives::{TimeDuration, TimePosition};
     use crate::{clip, track};
@@ -1129,6 +1174,11 @@ mod tests {
         std::fs::remove_file(dir.join("audio/tone.wav")).unwrap();
         let mut silent = open(&dir, 128).unwrap();
         assert!(silent.audio.get("audio/tone.wav".as_ref()).is_none());
+        assert!(matches!(
+            warnings(&mut silent).as_slice(),
+            [Warning::MissingAudio { key, error: SuperbError::Io { .. } }]
+                if key == Path::new("audio/tone.wav")
+        ));
         assert!(silent.memory.clip(clip).is_ok());
         crate::transport::start(&mut silent).unwrap();
         assert!(steps::render_blocks(&mut silent, 2).unwrap().is_silent());
@@ -1286,7 +1336,7 @@ mod tests {
         )
         .unwrap();
         let steps = session.history.undo_len();
-        let imported = import_audio(&mut session, &file).unwrap();
+        let imported = import_audio(&mut session, &file, None).unwrap();
         let key = imported.key.clone();
         assert_eq!(key, PathBuf::from("audio/tone.wav"));
         assert_eq!(imported.source_rate, R);
@@ -1306,9 +1356,9 @@ mod tests {
             session.memory.clip(clip).unwrap().length(),
             TimeDuration::from_samples(4_800)
         );
-        let again = import_audio(&mut session, &file).unwrap();
+        let again = import_audio(&mut session, &file, None).unwrap();
         assert_eq!(again.key, PathBuf::from("audio/tone 2.wav"), "a free name");
-        assert!(import_audio(&mut session, folder.join("missing.wav")).is_err());
+        assert!(import_audio(&mut session, folder.join("missing.wav"), None).is_err());
 
         // A file at another rate: resampled with `files`, refused without.
         let other = file.with_file_name("slow.wav");
@@ -1319,7 +1369,7 @@ mod tests {
             crate::primitives::io::wav::WavFormat::Float32,
         )
         .unwrap();
-        let slow = import_audio(&mut session, &other);
+        let slow = import_audio(&mut session, &other, None);
         if cfg!(feature = "files") {
             let slow = slow.unwrap();
             assert!(
@@ -1334,6 +1384,108 @@ mod tests {
         } else {
             assert!(slow.is_err());
         }
+    }
+
+    #[test]
+    fn a_cancelled_import_writes_nothing_and_progress_counts_its_steps() {
+        let folder = scratch("import-cancel");
+        let mut session = create(&folder, R, 64).unwrap();
+        let mut tone = PlanarBuffer::new(1, 480);
+        tone.fill(0.25);
+        let file = scratch("import-cancel-src").join("tone.wav");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        crate::primitives::io::wav::write(
+            &file,
+            &tone,
+            R,
+            crate::primitives::io::wav::WavFormat::Float32,
+        )
+        .unwrap();
+        let cancelled = Progress::new();
+        cancelled.cancel();
+        assert_eq!(
+            import_audio(&mut session, &file, Some(&cancelled)),
+            Err(SuperbError::Cancelled)
+        );
+        let audio = folder.join("audio");
+        assert!(
+            !audio.exists() || std::fs::read_dir(&audio).unwrap().next().is_none(),
+            "nothing written"
+        );
+        assert_eq!(session.audio.len(), 0);
+
+        let progress = Progress::new();
+        let imported = import_audio(&mut session, &file, Some(&progress)).unwrap();
+        assert_eq!((progress.done(), progress.total()), (2, 2));
+        let names: Vec<_> = std::fs::read_dir(&audio)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [imported.key.file_name().unwrap()], "no temporary");
+        let _ = std::fs::remove_dir_all(&folder);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// Which of the per-scope revisions differ between two readings.
+    fn moved(before: Revisions, after: Revisions) -> Vec<&'static str> {
+        [
+            ("session", before.session, after.session),
+            ("tracks", before.tracks, after.tracks),
+            ("clips", before.clips, after.clips),
+            ("markers", before.markers, after.markers),
+            ("timeline", before.timeline, after.timeline),
+            ("state", before.state, after.state),
+        ]
+        .into_iter()
+        .filter(|(_, a, b)| a != b)
+        .map(|(name, _, _)| name)
+        .collect()
+    }
+
+    #[test]
+    fn each_revision_moves_for_its_own_edits_only() {
+        let folder = scratch("revisions");
+        let mut session = create(&folder, R, 64).unwrap();
+        let mut last = (session.memory.revision(), session.memory.revisions());
+        let mut check = |session: &Session, expect: &[&str], what: &str| {
+            let now = (session.memory.revision(), session.memory.revisions());
+            assert!(now.0 > last.0, "{what}: the whole revision moves too");
+            assert_eq!(moved(last.1, now.1), expect, "{what}");
+            last = now;
+        };
+        let vox = track::add(&mut session, "vox", TrackKind::Audio).unwrap();
+        check(&session, &["tracks"], "track::add");
+        let mut tone = PlanarBuffer::new(2, 480);
+        tone.fill(0.5);
+        session.audio.insert("tone.wav", tone);
+        clip::add(&mut session, vox, "tone.wav", TimePosition::ZERO).unwrap();
+        check(&session, &["clips"], "clip::add");
+        crate::marker::add(&mut session, "verse", TimePosition::from_samples(100)).unwrap();
+        check(&session, &["markers"], "marker::add");
+        tempo(&mut session, 100.0).unwrap();
+        check(&session, &["timeline"], "session::tempo");
+        track::mute(&mut session, vox, true).unwrap();
+        check(&session, &["tracks", "state"], "track::mute");
+        assert!(undo(&mut session).unwrap());
+        check(&session, &["timeline"], "undo of the tempo");
+        assert!(undo(&mut session).unwrap());
+        check(&session, &["markers"], "undo of the marker");
+        assert!(redo(&mut session).unwrap());
+        check(&session, &["markers"], "redo of the marker");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn state_with_no_state_file_is_a_warning_once() {
+        let folder = scratch("state-warning");
+        let mut session = create(&folder, R, 64).unwrap();
+        let vox = track::add(&mut session, "vox", TrackKind::Audio).unwrap();
+        assert!(warnings(&mut session).is_empty());
+        track::mute(&mut session, vox, true).unwrap();
+        track::mute(&mut session, vox, false).unwrap();
+        assert_eq!(warnings(&mut session), [Warning::StateNotSaved]);
+        assert!(warnings(&mut session).is_empty(), "handed over once");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

@@ -12,6 +12,8 @@
 //!     format: WavFormat::Float32,
 //!     ..Bounce::default()
 //! })?;
+//! let progress = Progress::new();   // cancel() from any thread
+//! export::bounce(&mut session, &path, Bounce { progress: Some(progress.clone()), ..Bounce::default() })?;
 //! ```
 //!
 //! ```text
@@ -23,7 +25,7 @@ use superb::export::{self, Bounce};
 use superb::primitives::buffers::PlanarBuffer;
 use superb::primitives::io::wav::{self, WavFormat};
 use superb::primitives::session::TrackKind;
-use superb::primitives::{Result, SampleRate, TimeDuration, TimePosition};
+use superb::primitives::{Progress, Result, SampleRate, SuperbError, TimeDuration, TimePosition};
 use superb::{clip, session, track, transport};
 
 fn main() -> Result<()> {
@@ -95,6 +97,39 @@ fn main() -> Result<()> {
         },
     )?;
     println!("0.5 s .. 1.0 s as float: peak {:.3}", overlap.peak());
+
+    // A Progress reports how far a bounce has got and can cancel it from
+    // another thread; cancelled, it returns Cancelled and writes nothing.
+    let progress = Progress::new();
+    let tracked = dir.join("export_progress.wav");
+    export::bounce(
+        &mut session,
+        &tracked,
+        Bounce {
+            progress: Some(progress.clone()),
+            ..Bounce::default()
+        },
+    )?;
+    println!(
+        "with progress: {} of {} frames",
+        progress.done(),
+        progress.total()
+    );
+    let cancelled = Progress::new();
+    cancelled.cancel();
+    let stopped = dir.join("export_cancelled.wav");
+    let _ = std::fs::remove_file(&stopped);
+    let result = export::bounce(
+        &mut session,
+        &stopped,
+        Bounce {
+            progress: Some(cancelled),
+            ..Bounce::default()
+        },
+    );
+    assert_eq!(result.err(), Some(SuperbError::Cancelled));
+    assert!(!stopped.exists());
+    println!("cancelled: nothing written");
 
     #[cfg(feature = "files")]
     {

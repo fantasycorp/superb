@@ -30,6 +30,12 @@ no scheduling, buffering or I/O itself.
   `MarkerId`, `ParamId`, `InsertId` — monotonic `u64` newtype IDs, `0`
   reserved as "invalid". `RawId` is that `u64`.
 * `SuperbError` / `Result<T>` — the shared error enum used across the SDK.
+  `SuperbError::Cancelled` is what a long operation returns when its
+  `Progress` was cancelled.
+* `Progress` — a cloneable handle a long operation (a bounce, a stem set,
+  an import, a plugin scan) reports to and any thread can cancel through:
+  `done()` of `total()` in the operation's own units, `fraction()`,
+  `cancel()`. Clones share one operation.
 
 ## Usage
 

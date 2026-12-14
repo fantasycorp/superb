@@ -17,26 +17,29 @@ Renders part or all of the session offline and writes it as a WAV file at
 `path`, making its folder if needed
 (`session::layout(&session).bounce("mix")` is `bounces/mix.wav`). Returns
 the audio written. The metronome is left out. Fails when there is nothing to
-render: no clips after `start` and no `length` given.
+render: no clips after `start` and no `length` given. The file is written
+through a temporary file beside it, so `path` is the whole bounce or what
+was there before; cancelled through `what.progress`, it is
+`SuperbError::Cancelled` and nothing is written.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
-- `path: impl AsRef<Path>` — the WAV file to write
-- `what: Bounce` — a `Bounce`: where to start, how long (or to the end), which sample rate (or the session's), 16-bit PCM or 32-bit float
+- `path: impl AsRef<Path>` — the WAV file to write; written through a temporary file beside it, so it is whole or untouched
+- `what: Bounce` — a `Bounce`: where to start, how long (or to the end), which sample rate (or the session's), 16-bit PCM or 32-bit float, and an optional `Progress` (frames) to watch or cancel it
 
 **Returns** `Result<PlanarBuffer>` — the rendered audio, also written to `path`
 
-**Errors** nothing to bounce (no clips after `start` and no length given); the file cannot be written; resampling fails.
+**Errors** nothing to bounce (no clips after `start` and no length given); the file cannot be written; resampling fails; `SuperbError::Cancelled` when its `progress` is cancelled (nothing is written).
 
 **Undo** none: not an edit.
 
-**Made of** `Memory::end_position` for the length when none is given → `session::steps::build_mixer`, the click off → a `Transport` on the session's tempo map, sought to `start` and playing → `Engine::new` → `offline::render` → `files::resample` when a rate is given → `create_dir_all` → `wav::write`.
+**Made of** `Memory::end_position` for the length when none is given → `session::steps::build_mixer`, the click off → a `Transport` on the session's tempo map, sought to `start` and playing → `Engine::new` → `Engine::prepare` → `Progress::check` and `Engine::render` per block → `files::resample` when a rate is given → `create_dir_all` → `wav::write` to a temporary file renamed over `path`.
 
 **Example**
 
 ```rust
 let audio = export::bounce(&mut session, "mix.wav", export::Bounce::default())?;                 // the whole session, 16-bit, session rate
-let range = export::bounce(&mut session, "verse.wav", export::Bounce { start: TimePosition::from_seconds(8.0, rate), length: Some(TimeDuration::from_seconds(16.0, rate)), sample_rate: Some(SampleRate::CD), format: WavFormat::Float32 })?;
+let range = export::bounce(&mut session, "verse.wav", export::Bounce { start: TimePosition::from_seconds(8.0, rate), length: Some(TimeDuration::from_seconds(16.0, rate)), sample_rate: Some(SampleRate::CD), format: WavFormat::Float32, progress: None })?;
 ```
 
 ### `stems`
@@ -55,21 +58,22 @@ sum to the mix before the master (a track routed into a bus is in that bus's
 stem as well as its own). A muted track or bus gets no stem; solo is a
 listening aid and is ignored; the metronome is left out. Nothing is
 normalised: the stems must still sum to the mix. A name already used is
-refused, so a set is never overwritten; a failed bounce removes the folder
-it made.
+refused, so a set is never overwritten; a failed or cancelled bounce
+(`SuperbError::Cancelled`, through `what.progress`) removes the folder it
+made.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `name: &str` — the set's name and folder under `stems/`; characters a file name cannot hold become `-`
-- `what: Stems` — a `Stems`: where to start, how long (or to the end of the last clip), 24-bit PCM by default
+- `what: Stems` — a `Stems`: where to start, how long (or to the end of the last clip), 24-bit PCM by default, and an optional `Progress` (frames) to watch or cancel it
 
 **Returns** `Result<StemSet>` — the `StemSet`: name, rate, bit depth, start, frames, and per file its source, output, peak, true peak and loudness; the same as `manifest.json` beside the files
 
-**Errors** nothing to bounce (no clips after `start` and no length given); the name is already used; a file cannot be written.
+**Errors** nothing to bounce (no clips after `start` and no length given); the name is already used; a file cannot be written; `SuperbError::Cancelled` when its `progress` is cancelled (the folder is removed).
 
 **Undo** none: not an edit.
 
-**Made of** `Memory::end_position` for the length when none is given → `session::steps::build_mixer` → `Mixer::clear_solo`, the click off → a `Transport` sought to `start` and playing → `Engine::new` → per block `Engine::render`, then `AudioGraph::node_output` of every unmuted strip into a `wav::Writer` and the engine's output into the mix's, each measured by `analysis::meter` → `wav::Writer::finish` → `manifest.json`.
+**Made of** `Memory::end_position` for the length when none is given → `session::steps::build_mixer` → `Mixer::clear_solo`, the click off → a `Transport` sought to `start` and playing → `Engine::new` → per block `Engine::render`, then `AudioGraph::node_output` of every unmuted strip into a `wav::Writer` and the engine's output into the mix's, each measured by `analysis::meter`, `Progress::check` before each block → `wav::Writer::finish` → `manifest.json` through a temporary file.
 
 **Example**
 
@@ -90,6 +94,7 @@ to the end of the last clip, at the session's sample rate as 16-bit PCM.
 - `length: Option<TimeDuration>` — How much to render. `None` (the default) runs to the end of the last clip.
 - `sample_rate: Option<SampleRate>` — Convert to this sample rate before writing. `None` (the default) keeps the session's rate. Converting needs the `files` feature; without it any other rate is an error.
 - `format: WavFormat` — 16-bit PCM by default.
+- `progress: Option<Progress>` — Reports frames rendered and lets another thread cancel the bounce. `None` by default.
 
 ### `Stems`
 
@@ -101,6 +106,7 @@ rate.
 - `start: TimePosition` — Where every file starts on the timeline. Zero by default.
 - `length: Option<TimeDuration>` — How much to render. `None` (the default) runs to the end of the last clip.
 - `format: WavFormat` — 24-bit PCM by default.
+- `progress: Option<Progress>` — Reports frames rendered (the latency of the longest path included) and lets another thread cancel the stem set. `None` by default.
 
 ### `StemSet`
 

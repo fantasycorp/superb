@@ -85,9 +85,13 @@ pub fn rebuild(session: &mut Session) -> Result<()> {
     plugins::begin_build(&mut session.plugins);
     let channels = session.channels;
     let (mixer, mut handles, _) = {
-        let (slots, loader) = (&mut session.plugins, &mut session.plugin_loader);
+        let (slots, loader, warnings) = (
+            &mut session.plugins,
+            &mut session.plugin_loader,
+            &mut session.warnings,
+        );
         build_mixer_placing(&session.memory, &session.audio, channels, &mut |insert| {
-            plugins::place(slots, loader, insert, channels)
+            plugins::place(slots, loader, insert, channels, warnings)
         })?
     };
     plugins::finish_build(session, &mut handles);

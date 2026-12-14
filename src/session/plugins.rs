@@ -22,6 +22,7 @@ use crate::primitives::plugins::{
 use crate::primitives::realtime::spsc::Consumer;
 use crate::primitives::session::{commands, Effect, Insert, PluginRef};
 use crate::primitives::{InsertId, Result, SuperbError};
+use crate::session::warnings::{Warning, Warnings};
 use crate::session::{MixerHandles, Session};
 
 /// Turns a plugin reference into a loaded instance. A session starts with
@@ -120,7 +121,12 @@ impl LoadedPlugin {
 
 /// Loads the plugin an insert names and brings it to where the memory left
 /// it: the saved bytes first, then the stored parameter values.
-fn load(loader: &mut PluginLoader, insert: &Insert, channels: usize) -> Result<LoadedPlugin> {
+fn load(
+    loader: &mut PluginLoader,
+    insert: &Insert,
+    channels: usize,
+    warnings: &mut Warnings,
+) -> Result<LoadedPlugin> {
     let Effect::Plugin(plugin) = &insert.effect else {
         return Err(SuperbError::InvalidArgument {
             what: "the insert is not a plugin",
@@ -142,6 +148,10 @@ fn load(loader: &mut PluginLoader, insert: &Insert, channels: usize) -> Result<L
                 "{}: its saved state was refused ({error}); it starts from its defaults",
                 instance.descriptor().name
             );
+            warnings.push(Warning::PluginStateRefused {
+                insert: insert.id(),
+                error,
+            });
         }
     }
     for (param, value) in &insert.state.params {
@@ -168,14 +178,19 @@ pub(crate) fn ensure(
     loader: &mut PluginLoader,
     insert: &Insert,
     channels: usize,
+    warnings: &mut Warnings,
 ) -> usize {
     if let Some(at) = plugins.iter().position(|(id, _)| *id == insert.id()) {
         return at;
     }
-    let slot = match load(loader, insert, channels) {
+    let slot = match load(loader, insert, channels, warnings) {
         Ok(loaded) => PluginSlot::Loaded(Box::new(loaded)),
         Err(error) => {
             log::warn!("a plugin insert is left out of the mixer: {error}");
+            warnings.push(Warning::PluginMissing {
+                insert: insert.id(),
+                error: error.clone(),
+            });
             PluginSlot::Missing(error)
         }
     };
@@ -186,7 +201,12 @@ pub(crate) fn ensure(
 /// Loads a plugin for an insert that is about to be added, so a plugin
 /// that cannot be loaded is refused there and then.
 pub(crate) fn load_new(session: &mut Session, insert: &Insert) -> Result<()> {
-    let loaded = load(&mut session.plugin_loader, insert, session.channels)?;
+    let loaded = load(
+        &mut session.plugin_loader,
+        insert,
+        session.channels,
+        &mut session.warnings,
+    )?;
     session
         .plugins
         .push((insert.id(), PluginSlot::Loaded(Box::new(loaded))));
@@ -202,8 +222,9 @@ pub(crate) fn place(
     loader: &mut PluginLoader,
     insert: &Insert,
     channels: usize,
+    warnings: &mut Warnings,
 ) -> Option<PluginNode> {
-    let at = ensure(plugins, loader, insert, channels);
+    let at = ensure(plugins, loader, insert, channels, warnings);
     let PluginSlot::Loaded(plugin) = &mut plugins[at].1 else {
         return None;
     };
@@ -237,11 +258,12 @@ pub(crate) fn place_copy(
     loader: &mut PluginLoader,
     insert: &Insert,
     channels: usize,
+    warnings: &mut Warnings,
 ) -> Option<PluginNode> {
     let Effect::Plugin(plugin) = &insert.effect else {
         return None;
     };
-    let at = ensure(plugins, loader, insert, channels);
+    let at = ensure(plugins, loader, insert, channels, warnings);
     let PluginSlot::Loaded(running) = &mut plugins[at].1 else {
         return None;
     };
@@ -253,6 +275,10 @@ pub(crate) fn place_copy(
                 "{} is left out of the bounce: {error}",
                 running.descriptor.name
             );
+            warnings.push(Warning::PluginLeftOutOfBounce {
+                insert: insert.id(),
+                error,
+            });
             return None;
         }
     };

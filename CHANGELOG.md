@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `session::warnings` and `Warning`: what a call noticed and carried on
+  past (audio that did not load on `open`, recordings a crash left
+  unfinished, a state change with no state file, a plugin that did not
+  load, refused its saved state or was left out of a bounce, a recording
+  `record::recover` left where it was) as data the application drains.
+  Every `log` call stays. The session keeps the last 64
+  (`WARNINGS_KEPT`) and says how many older ones it dropped
+  (`Warning::Dropped`).
+- `Memory::revisions` and `Revisions`: a revision counter per area
+  (`session`, `tracks`, `clips`, `markers`, `timeline`, `state`) beside
+  `Memory::revision`, moved by the memory's own mutators, so undo, redo
+  and state changes move the right ones.
+- `Progress`: a cloneable handle a long operation reports to and any
+  thread can cancel (`done`, `total`, `fraction`, `cancel`).
+  `export::Bounce::progress`, `export::Stems::progress`, and a `progress`
+  argument on `session::import_audio` and `plugin::scan` take one.
+- `SuperbError::Cancelled`, returned by an operation whose `Progress`
+  was cancelled. A cancelled bounce or import writes nothing; a cancelled
+  stem set removes its folder.
+- `plugins::scan::bundles` and `scan_bundle`: the plugin bundles in a
+  folder, and loading one, the two halves of `scan_directory`.
+
 - `plugin::changes`: what a plugin changed itself (a control turned in
   its own view), as `PluginChange::Touched`, `Value` and `Released`. A
   reported value goes into the memory as an edit. Underneath,
@@ -46,6 +68,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MissingAudio`, `InvalidState` and `Unsupported`.
 
 ### Changed
+
+- `session::import_audio(session, file)` is
+  `import_audio(session, file, progress)`; pass `None` for the old
+  behaviour.
+- `plugin::scan()` is `plugin::scan(progress) -> Result<Vec<_>>`; pass
+  `None` and add `?`. It fails only when cancelled.
+- `export::Bounce` and `export::Stems` have a `progress` field; a struct
+  literal without `..Default::default()` needs `progress: None`.
+- `export::bounce` writes its file through a temporary file renamed over
+  `path`, and `export::stems` its `manifest.json`; `session::import_audio`
+  and `session::save` write audio into the folder the same way.
+- `session::open` no longer loads the same missing audio file once per
+  clip that refers to it.
 
 - `session::create` refuses a folder that already holds a `memory.json`: it returns a `SuperbError::Io` of kind `AlreadyExists` before making or writing anything, instead of replacing the saved session with an empty one. Open it with `session::open` or choose another folder.
 - `session::save` writes `memory.json` and each plugin's state file whole through a temporary file in the same folder (synced, then renamed over the target), so a crash mid-save leaves the last good file. `Memory::save` and `Memory::save_state` do the same.

@@ -27,7 +27,7 @@
 //! let mut session = session::create(&folder, SampleRate::HZ_48K, 64)?;
 //! let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 //! // Whatever CLAP plugins this machine has; none is fine.
-//! for found in plugin::scan() {
+//! for found in plugin::scan(None)? {
 //!     let placed = insert::add(&mut session, vox, Effect::Plugin(PluginRef::from(&found)));
 //!     if let Ok(id) = placed {
 //!         for info in plugin::params(&mut session, id)? {
@@ -43,21 +43,40 @@
 
 use crate::primitives::plugins::{scan as host_scan, ParamChange, ParamInfo};
 use crate::primitives::plugins::{PluginChange, PluginDescriptor, PluginFormat};
+use crate::primitives::progress;
 use crate::primitives::session::commands;
-use crate::primitives::{InsertId, Result, SuperbError};
+use crate::primitives::{InsertId, Progress, Result, SuperbError};
 use crate::session::plugins::{self, PluginSlot};
 use crate::session::Session;
 
 /// Every plugin installed where plugins are conventionally kept on this
 /// machine, plus the folders `CLAP_PATH` names. A bundle that does not
-/// load is skipped. Turn a result into an insert with
-/// `Effect::Plugin(PluginRef::from(&descriptor))`.
+/// load, and a folder that cannot be read, is skipped. Turn a result into
+/// an insert with `Effect::Plugin(PluginRef::from(&descriptor))`.
 ///
-/// Made of: `plugins::scan::scan_default(PluginFormat::Clap)`.
-pub fn scan() -> Vec<PluginDescriptor> {
-    host_scan::scan_default(PluginFormat::Clap)
-        .map(|report| report.plugins)
-        .unwrap_or_default()
+/// With a [`Progress`], the bundles found are its total and each one
+/// loaded is a step; cancelled, the scan stops before the next bundle
+/// with [`SuperbError::Cancelled`].
+///
+/// Made of: `plugins::scan::default_search_paths(PluginFormat::Clap)` →
+/// `plugins::scan::bundles` per folder → `Progress::check` and
+/// `plugins::scan::scan_bundle` per bundle.
+pub fn scan(progress: Option<&Progress>) -> Result<Vec<PluginDescriptor>> {
+    let format = PluginFormat::Clap;
+    let mut bundles = Vec::new();
+    for dir in host_scan::default_search_paths(format) {
+        if dir.is_dir() {
+            bundles.extend(host_scan::bundles(&dir, format).unwrap_or_default());
+        }
+    }
+    progress::start(progress, bundles.len() as u64);
+    let mut report = host_scan::ScanReport::default();
+    for bundle in bundles {
+        progress::check(progress)?;
+        host_scan::scan_bundle(&bundle, format, &mut report);
+        progress::advance(progress, 1);
+    }
+    Ok(report.plugins)
 }
 
 /// Loads the plugin of an insert if the session has not yet (a session
@@ -69,6 +88,7 @@ fn ensure(session: &mut Session, insert: InsertId) -> Result<()> {
         &mut session.plugin_loader,
         &stored,
         session.channels,
+        &mut session.warnings,
     );
     Ok(())
 }
@@ -347,6 +367,18 @@ mod tests {
     }
 
     #[test]
+    fn a_scan_already_cancelled_loads_nothing() {
+        let cancelled = Progress::new();
+        cancelled.cancel();
+        match scan(Some(&cancelled)) {
+            Err(error) => assert_eq!(error, SuperbError::Cancelled),
+            // No bundle installed: nothing to stop before.
+            Ok(found) => assert!(found.is_empty() && cancelled.total() == 0),
+        }
+        assert_eq!(cancelled.done(), 0);
+    }
+
+    #[test]
     fn a_plugin_insert_is_heard_and_follows_its_parameters_and_undo() {
         let (mut session, vox, counters) = rig("plugin-heard");
         let dry = level(&mut session);
@@ -561,6 +593,10 @@ mod tests {
         let gone = missing(&session);
         assert_eq!(gone.len(), 1);
         assert_eq!(gone[0].0, id);
+        assert!(matches!(
+            session::warnings(&mut session).as_slice(),
+            [session::Warning::PluginMissing { insert, .. }] if *insert == id
+        ));
         assert!(params(&mut session, id).is_err());
         assert!(param(&mut session, id, GAIN, 0.5).is_err());
         // Saved as it was, and not asked for again at every rebuild.

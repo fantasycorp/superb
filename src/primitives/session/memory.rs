@@ -46,7 +46,8 @@ impl Default for MetronomeState {
 /// removing a bus detaches everything routed into it.
 ///
 /// Every mutating method bumps [`revision`](Memory::revision), so views can
-/// cheaply detect "something changed".
+/// cheaply detect "something changed", and the counter of the part it
+/// changed in [`revisions`](Memory::revisions), so they can tell what.
 ///
 /// ```
 /// use superb::primitives::session::Memory;
@@ -92,6 +93,51 @@ pub struct Memory {
     markers: Vec<Marker>,
     next_id: RawId,
     revision: u64,
+    revisions: Revisions,
+}
+
+/// One revision counter per part of the memory, so a view can tell what
+/// changed without comparing the memory itself: keep the last
+/// [`Revisions`] it drew from and redraw the parts whose counter moved.
+/// Every counter only goes up. Undo and redo move the counters of what
+/// they change, like the edit did.
+///
+/// The global [`Memory::revision`] moves with each of them, and also for
+/// the playhead the memory remembers (`Memory::set_playhead`), which has
+/// no counter of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Revisions {
+    /// The session's own properties: its name and sample rate.
+    pub session: u64,
+    /// Tracks and the master: added, removed, moved, renamed, their volume,
+    /// pan and state, routing, sends and inserts.
+    pub tracks: u64,
+    /// Clips and the notes in them: added, moved, trimmed, split, faded,
+    /// renamed, muted, archived.
+    pub clips: u64,
+    /// Markers.
+    pub markers: u64,
+    /// The timeline's settings: the tempo and meter map, the loop range and
+    /// looping, punch points and the metronome.
+    pub timeline: u64,
+    /// State (a track's mute, solo, arm, monitor, input and MIDI channel,
+    /// a clip's mute, a send's on/off, an insert's bypass, looping, the
+    /// click and its count-in), as the flows change it and as
+    /// `Memory::apply_state` restores it. The part the state belongs to
+    /// moves as well. A primitive that sets a state field directly moves
+    /// only that part.
+    pub state: u64,
+}
+
+/// The parts [`Revisions`] counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Area {
+    Session,
+    Tracks,
+    Clips,
+    Markers,
+    Timeline,
+    State,
 }
 
 impl Memory {
@@ -112,6 +158,7 @@ impl Memory {
             markers: Vec::new(),
             next_id: 2,
             revision: 0,
+            revisions: Revisions::default(),
         }
     }
 
@@ -127,7 +174,7 @@ impl Memory {
     /// Renames the memory.
     pub fn set_name(&mut self, name: impl Into<String>) {
         self.name = name.into();
-        self.touch();
+        self.touch(Some(Area::Session));
     }
 
     /// Memory sample rate.
@@ -140,7 +187,7 @@ impl Memory {
     pub fn set_sample_rate(&mut self, rate: SampleRate) {
         self.sample_rate = rate;
         self.tempo_map.set_sample_rate(rate);
-        self.touch();
+        self.touch(Some(Area::Session));
     }
 
     /// The tempo/meter map.
@@ -150,7 +197,7 @@ impl Memory {
 
     /// Mutable tempo map (bumps the revision).
     pub fn tempo_map_mut(&mut self) -> &mut TempoMap {
-        self.touch();
+        self.touch(Some(Area::Timeline));
         &mut self.tempo_map
     }
 
@@ -162,7 +209,7 @@ impl Memory {
     /// Sets or clears the loop range.
     pub fn set_loop_range(&mut self, range: Option<LoopRange>) {
         self.loop_range = range;
-        self.touch();
+        self.touch(Some(Area::Timeline));
     }
 
     /// Whether playback loops over the loop range. Saved state, like a
@@ -174,7 +221,7 @@ impl Memory {
     /// Turns looping on or off.
     pub fn set_looping(&mut self, on: bool) {
         self.looping = on;
-        self.touch();
+        self.touch(Some(Area::Timeline));
     }
 
     /// Where a recording drops in, if a punch-in point is set.
@@ -185,7 +232,7 @@ impl Memory {
     /// Sets or clears the punch-in point.
     pub fn set_punch_in(&mut self, at: Option<TimePosition>) {
         self.punch_in = at;
-        self.touch();
+        self.touch(Some(Area::Timeline));
     }
 
     /// Where a recording drops out, if a punch-out point is set.
@@ -196,7 +243,7 @@ impl Memory {
     /// Sets or clears the punch-out point.
     pub fn set_punch_out(&mut self, at: Option<TimePosition>) {
         self.punch_out = at;
-        self.touch();
+        self.touch(Some(Area::Timeline));
     }
 
     /// Where the playhead was when the session was last saved; `save`
@@ -208,7 +255,7 @@ impl Memory {
     /// Remembers the playhead for the next open.
     pub fn set_playhead(&mut self, at: TimePosition) {
         self.playhead = at;
-        self.touch();
+        self.touch(None);
     }
 
     /// The master bus: the track every other track ends up in. Volume,
@@ -221,7 +268,7 @@ impl Memory {
 
     /// Mutable master access (bumps the revision).
     pub fn master_mut(&mut self) -> &mut Track {
-        self.touch();
+        self.touch(Some(Area::Tracks));
         &mut self.master
     }
 
@@ -237,13 +284,18 @@ impl Memory {
 
     /// Mutable metronome state (bumps the revision).
     pub fn metronome_mut(&mut self) -> &mut MetronomeState {
-        self.touch();
+        self.touch(Some(Area::Timeline));
         &mut self.metronome
     }
 
     /// Monotonic counter bumped by every mutation.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// The revision of each part of the memory, to tell which part changed.
+    pub fn revisions(&self) -> Revisions {
+        self.revisions
     }
 
     /// End of the last clip on any track (zero for an empty memory).
@@ -307,8 +359,19 @@ impl Memory {
         }
     }
 
-    fn touch(&mut self) {
+    /// Bumps the global revision and the counter of `area`, if any.
+    pub(crate) fn touch(&mut self, area: Option<Area>) {
         self.revision += 1;
+        let r = &mut self.revisions;
+        match area {
+            Some(Area::Session) => r.session += 1,
+            Some(Area::Tracks) => r.tracks += 1,
+            Some(Area::Clips) => r.clips += 1,
+            Some(Area::Markers) => r.markers += 1,
+            Some(Area::Timeline) => r.timeline += 1,
+            Some(Area::State) => r.state += 1,
+            None => {}
+        }
     }
 
     // ------------------------------------------------------------------
@@ -415,7 +478,7 @@ impl Memory {
         track.sort_clips();
         let id = track.id;
         self.tracks.insert(index, track);
-        self.touch();
+        self.touch(Some(Area::Tracks));
         Ok(id)
     }
 
@@ -435,7 +498,7 @@ impl Memory {
             }
             t.sends.retain(|s| s.bus != id);
         }
-        self.touch();
+        self.touch(Some(Area::Tracks));
         Ok(self.tracks.remove(idx))
     }
 
@@ -450,7 +513,7 @@ impl Memory {
         if from != index {
             let t = self.tracks.remove(from);
             self.tracks.insert(index, t);
-            self.touch();
+            self.touch(Some(Area::Tracks));
         }
         Ok(())
     }
@@ -481,7 +544,7 @@ impl Memory {
             return Ok(self.master_mut());
         }
         let i = self.track_index(id)?;
-        self.touch();
+        self.touch(Some(Area::Tracks));
         Ok(&mut self.tracks[i])
     }
 
@@ -522,7 +585,7 @@ impl Memory {
         }
         if self.tracks[idx].output != bus {
             self.tracks[idx].output = bus;
-            self.touch();
+            self.touch(Some(Area::Tracks));
         }
         Ok(())
     }
@@ -594,7 +657,7 @@ impl Memory {
         }
         let id = send.id;
         self.tracks[ti].sends.push(send);
-        self.touch();
+        self.touch(Some(Area::Tracks));
         Ok(id)
     }
 
@@ -606,7 +669,7 @@ impl Memory {
         })?;
         let track = self.tracks[ti].id;
         let send = self.tracks[ti].sends.remove(si);
-        self.touch();
+        self.touch(Some(Area::Tracks));
         Ok((track, send))
     }
 
@@ -626,7 +689,7 @@ impl Memory {
             kind: "send",
             id: id.raw(),
         })?;
-        self.touch();
+        self.touch(Some(Area::Tracks));
         Ok(&mut self.tracks[ti].sends[si])
     }
 
@@ -807,7 +870,7 @@ impl Memory {
         let t = &mut self.tracks[ti];
         t.clips.push(clip);
         t.sort_clips();
-        self.touch();
+        self.touch(Some(Area::Clips));
         Ok(id)
     }
 
@@ -819,7 +882,7 @@ impl Memory {
         })?;
         let track = self.tracks[ti].id;
         let clip = self.tracks[ti].clips.remove(ii);
-        self.touch();
+        self.touch(Some(Area::Clips));
         Ok((track, clip))
     }
 
@@ -833,7 +896,7 @@ impl Memory {
         if t.clips[ii].start != start {
             t.clips[ii].start = start;
             t.sort_clips();
-            self.touch();
+            self.touch(Some(Area::Clips));
         }
         Ok(())
     }
@@ -857,7 +920,7 @@ impl Memory {
         let t = &mut self.tracks[dest];
         t.clips.push(clip);
         t.sort_clips();
-        self.touch();
+        self.touch(Some(Area::Clips));
         Ok(())
     }
 
@@ -882,7 +945,7 @@ impl Memory {
             kind: "clip",
             id: id.raw(),
         })?;
-        self.touch();
+        self.touch(Some(Area::Clips));
         Ok(&mut self.tracks[ti].clips[ii])
     }
 
@@ -928,14 +991,14 @@ impl Memory {
         let id = marker.id;
         self.markers.push(marker);
         self.sort_markers();
-        self.touch();
+        self.touch(Some(Area::Markers));
         Ok(id)
     }
 
     /// Removes a marker and returns it.
     pub fn remove_marker(&mut self, id: MarkerId) -> Result<Marker> {
         let i = self.marker_index(id)?;
-        self.touch();
+        self.touch(Some(Area::Markers));
         Ok(self.markers.remove(i))
     }
 
@@ -945,7 +1008,7 @@ impl Memory {
         if self.markers[i].position != position {
             self.markers[i].position = position;
             self.sort_markers();
-            self.touch();
+            self.touch(Some(Area::Markers));
         }
         Ok(())
     }
@@ -960,7 +1023,7 @@ impl Memory {
     /// [`move_marker`](Self::move_marker) to change the position.
     pub fn marker_mut(&mut self, id: MarkerId) -> Result<&mut Marker> {
         let i = self.marker_index(id)?;
-        self.touch();
+        self.touch(Some(Area::Markers));
         Ok(&mut self.markers[i])
     }
 

@@ -126,6 +126,9 @@ pub enum SuperbError {
     /// Anything else, with a human readable message: a thread that
     /// panicked, a plugin's own error.
     Message(String),
+    /// The operation was cancelled through its [`Progress`](crate::primitives::Progress)
+    /// handle. Nothing it was writing is left behind.
+    Cancelled,
 }
 
 impl fmt::Display for SuperbError {
@@ -166,6 +169,7 @@ impl fmt::Display for SuperbError {
                 write!(f, "no audio named {:?} is in memory", key.display())
             }
             SuperbError::InvalidState { why } => f.write_str(why),
+            SuperbError::Cancelled => f.write_str("cancelled"),
             SuperbError::Device(msg)
             | SuperbError::Unsupported(msg)
             | SuperbError::Message(msg) => f.write_str(msg),
@@ -230,6 +234,7 @@ mod tests {
         assert_eq!(e.to_string(), "node with id 7 not found");
         let e: SuperbError = "device vanished".into();
         assert_eq!(e.to_string(), "device vanished");
+        assert_eq!(SuperbError::Cancelled.to_string(), "cancelled");
     }
 
     #[test]

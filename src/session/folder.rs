@@ -240,7 +240,8 @@ pub(crate) fn file_name(name: &str) -> String {
 }
 
 /// Writes `audio` as a 32-bit float WAV at `key` inside `folder`, making
-/// the folders on the way.
+/// the folders on the way, through a temporary file so it is whole or
+/// absent.
 pub(crate) fn write_audio(
     folder: &Path,
     key: &Path,
@@ -251,7 +252,9 @@ pub(crate) fn write_audio(
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| SuperbError::io("create", parent, &e))?;
     }
-    wav::write(&path, audio, rate, WavFormat::Float32)
+    atomic::write_with(&path, |tmp| {
+        wav::write(tmp, audio, rate, WavFormat::Float32)
+    })
 }
 
 /// Writes every buffer a clip refers to that is not yet a file in `folder`.
@@ -362,7 +365,8 @@ pub(crate) fn load_plugin_state(session: &mut Session, folder: &Path) {
 
 /// Loads every WAV file a clip refers to from `folder` into the session's
 /// audio. A file that is missing, unreadable or at another sample rate is
-/// left out: its clip plays as silence.
+/// left out, noted in the log and as a `Warning::MissingAudio`: its clip
+/// plays as silence.
 pub(crate) fn load_audio(session: &mut Session, folder: &Path) {
     let rate = session.memory.sample_rate();
     let keys: Vec<PathBuf> = session
@@ -375,15 +379,36 @@ pub(crate) fn load_audio(session: &mut Session, folder: &Path) {
             _ => None,
         })
         .collect();
+    let mut keys = keys;
+    keys.sort();
+    keys.dedup();
     for key in keys {
         if session.audio.get(&key).is_some() {
             continue;
         }
-        if let Ok((audio, file_rate)) = wav::read(folder.join(&key)) {
-            if file_rate == rate {
+        let path = folder.join(&key);
+        let error = match wav::read(&path) {
+            Ok((audio, file_rate)) if file_rate == rate => {
                 session.audio.insert(key, audio);
+                continue;
             }
-        }
+            Ok((_, file_rate)) => SuperbError::format(
+                Some(&path),
+                format!(
+                    "at {} Hz; the session is at {} Hz",
+                    file_rate.hz(),
+                    rate.hz()
+                ),
+            ),
+            Err(error) => error,
+        };
+        log::warn!(
+            "{}: not loaded ({error}); its clips play silence",
+            key.display()
+        );
+        session
+            .warnings
+            .push(crate::session::Warning::MissingAudio { key, error });
     }
 }
 
