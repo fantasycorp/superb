@@ -818,12 +818,19 @@ pub(crate) fn write_state(session: &mut Session) -> Result<()> {
 pub fn new() -> Result<Session> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
-    let folder = std::env::temp_dir().join("superb").join(format!(
-        "Untitled-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    create(folder, SampleRate::HZ_48K, 256)
+    let root = std::env::temp_dir().join("superb");
+    loop {
+        let folder = root.join(format!(
+            "Untitled-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        // Process ids come round again: a sketch an earlier process with
+        // this id left behind keeps its folder, and this one takes the next.
+        if !folder.exists() {
+            return create(folder, SampleRate::HZ_48K, 256);
+        }
+    }
 }
 
 /// A fresh folder under the system temp directory for a test session.
@@ -1000,6 +1007,25 @@ mod tests {
     use core::time::Duration;
 
     const R: SampleRate = SampleRate::HZ_48K;
+
+    #[test]
+    fn a_new_session_passes_over_a_folder_left_behind() {
+        let first = new().unwrap();
+        let name = first.folder.file_name().unwrap().to_str().unwrap();
+        let (stem, n) = name.rsplit_once('-').unwrap();
+        let n: usize = n.parse().unwrap();
+        // What an earlier process with this id would have left: other tests
+        // may take numbers meanwhile, so leave a run of them.
+        let left: Vec<_> = (n + 1..n + 200)
+            .map(|k| first.folder.with_file_name(format!("{stem}-{k}")))
+            .filter(|dir| std::fs::create_dir(dir).is_ok())
+            .collect();
+        let second = new().unwrap();
+        assert!(!left.contains(&second.folder));
+        for dir in left.iter().chain([&first.folder, &second.folder]) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 
     #[test]
     fn create_edit_undo_redo() {

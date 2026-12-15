@@ -80,6 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `session::new` no longer fails when an earlier process with the same id
+  left its scratch folder behind; it takes the next free one.
 - In the browser, React's commands (a Transport press, a fader drag) went
   nowhere: `mountBrowser` listened on `__superbCommand` while the
   components send on `__superbSend`.
