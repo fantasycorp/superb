@@ -907,3 +907,48 @@ bulk; the session side is small because the trait already exists.
 - **Crashes in third-party plugins** take the host down; out-of-process hosting
   is out of scope.
 - **The `vst3` crate is pre-1.0**; pin `=0.3.0`.
+
+### Status (2026-12-14): implemented, with these changes to the plan
+
+Step 1 is in `src/primitives/plugins/vst3/` behind the `vst3` feature. Where
+the plan above turned out wrong or vague, the code does this instead:
+
+- **Layout:** `vst3` stays one always-compiled module (`vst3/mod.rs`), which
+  is the old stub without the feature and may use `unsafe` only with it
+  (`cfg_attr`). Module entry and exit, and the factory, live in `module.rs`;
+  `bundle.rs` only finds the binary. The feature also pulls `libloading`
+  (ISC), as CLAP does.
+- **`setComponentState` is called at load**, with the processor's
+  `getState`, so the controller shows the processor's values (the SDK's
+  AGain Sample Accurate starts its processor's gain at 0 while the
+  controller's default is 1; real hosts sync it the same way).
+- **Plain-unit conversion on the audio thread:** `set_param_at`, the
+  plugin's output parameter changes and controller edits convert on the
+  audio thread, because `PluginInstance` has no main-thread step before
+  `process`. The SDK's mappings are pure, so this works with every plugin
+  tried; a per-parameter cache filled on the main thread is the fix if a
+  plugin needs it.
+- **Controller edits** (`performEdit` with its `beginEdit`/`endEdit`) go
+  through a bounded queue, become `PluginChange`s, and are sent to the
+  processor at the start of the next block.
+- **State format:** `SV3S`, then the processor's bytes, then the
+  controller's, each with a 64-bit length; bytes without the header load as
+  processor state alone.
+- **The host makes `IMessage` / `IAttributeList`** (`IHostApplication::createInstance`),
+  which processor–controller connections need.
+- **`reset`** is `setProcessing(false)` then `(true)`; **`restartComponent`**
+  flags are recorded (`take_restart_flags`) and not acted on.
+- **Tests** are unit tests inside the crate (`vst3/mod.rs`, `scan.rs`,
+  `plugin.rs`), so the no-alloc check reuses the test binary's
+  `CountingAllocator`; the fixture is built by the tests into
+  `target/vst3-test-plugin`.
+- **Manual check (macOS, SDK 3.8.1):** ADelay and AGain Sample Accurate,
+  built with `SMTG_ENABLE_VSTGUI_SUPPORT=OFF`, load, process, take a
+  sample-accurate change and round-trip state. Plain AGain needs VSTGUI and
+  was not built. The SDK's "Advanced Tutorial" class in the AGain Sample
+  Accurate bundle refuses its own saved state (its `getState` writes a double,
+  its `setState` first reads a count); that is the sample's bug.
+- **Not yet:** a parameter set while inactive reaches the processor at its
+  first block (a save before any block misses it); extra buses get silence;
+  a component with no controller is refused; Linux and Windows paths are
+  written from the spec but not yet compiled or run.

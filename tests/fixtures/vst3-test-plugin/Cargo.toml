@@ -1,0 +1,17 @@
+[package]
+name = "superb-vst3-test-plugin"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A VST3 effect written for Superb's own tests: stereo gain, one parameter, fixed latency, small state."
+license = "Apache-2.0 OR MIT"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+vst3 = "=0.3.0"
+
+# Built on its own by the tests, never as part of the superb crate.
+[workspace]

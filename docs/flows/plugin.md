@@ -1,6 +1,6 @@
 # plugin
 
-Find the plugins on this machine, and work the ones on your tracks. CLAP today.
+Find the plugins on this machine, and work the ones on your tracks. CLAP, and VST3 effects with the `vst3` feature.
 
 ## Example
 
@@ -17,9 +17,9 @@ fn main() -> Result<()> {
     let mut session = session::create(&folder, rate, 256)?;
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 
-    let found = plugin::scan(None)?;                                // every CLAP plugin installed
+    let found = plugin::scan(None)?;                                // every plugin installed
     let Some(reverb) = found.iter().find(|p| p.is_audio_effect()) else {
-        println!("no CLAP effect is installed");
+        println!("no effect is installed");
         return Ok(());
     };
     println!("{} by {}", reverb.name, reverb.vendor);
@@ -56,7 +56,7 @@ fn main() -> Result<()> {
 
 | verb | does | undo |
 |---|---|---|
-| `scan(Option<&Progress>) -> Vec<PluginDescriptor>` | every CLAP plugin installed, and those under `CLAP_PATH`; a `Progress` counts bundles and can cancel | |
+| `scan(Option<&Progress>) -> Vec<PluginDescriptor>` | every CLAP plugin installed, and those under `CLAP_PATH`; with the `vst3` feature also every VST3 plugin, and those under `VST3_PATH`; a `Progress` counts bundles and can cancel | |
 | `insert::add(session, track, Effect::Plugin(PluginRef::from(&descriptor)))` | loads the plugin and puts it on the track | one |
 | `params(session, insert) -> Vec<ParamInfo>` | id, name, range and default of each parameter | |
 | `param(session, insert, id, value)` | heard at the plugin's next block | drag |

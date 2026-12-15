@@ -12,3 +12,13 @@ ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=0.2" \
 ```
 
 WAV fixtures are written at test time with `superb::primitives::io::wav::write`.
+
+`vst3-test-plugin/` — a VST3 effect written for Superb's tests (stereo gain,
+one parameter whose plain value is twice its normalised one, 32 frames of
+reported latency, 12 bytes of state, a separate controller class), using
+the `vst3` crate. It is a crate of its own (its own `[workspace]` and
+`Cargo.lock`). The `vst3`-feature tests build it with
+`cargo build --manifest-path tests/fixtures/vst3-test-plugin/Cargo.toml`
+into `target/vst3-test-plugin` and lay it out as a `.vst3` bundle there
+(`src/primitives/plugins/vst3/test_bundle.rs`); nothing is downloaded
+beyond the crate itself.

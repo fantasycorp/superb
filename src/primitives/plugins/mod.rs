@@ -15,10 +15,13 @@
 //!   list descriptors, instantiate, and drive the plugin through the
 //!   standard extensions (`params`, `state`, `latency`, `audio-ports`).
 //! * [`scan`] — default search paths and directory scanning.
-//! * [`vst3`] — a stub. VST3 hosting is not implemented; every entry point
-//!   reports that instead of failing silently.
+//! * [`vst3`] — VST3 effect hosting with the `vst3` feature (off by
+//!   default), built on the `vst3` bindings: load a `.vst3` bundle, list its
+//!   audio classes, instantiate one; parameters in plain units. Without the
+//!   feature, a stub whose entry points report that instead of failing
+//!   silently.
 //!
-//! Only `clap` contains `unsafe` code (FFI); the crate is
+//! Only `clap` and `vst3` (with its feature) contain `unsafe` code (FFI); the crate is
 //! `deny(unsafe_op_in_unsafe_fn)` and every unsafe block states its
 //! invariant.
 //!
@@ -73,6 +76,7 @@ pub mod clap;
 mod model;
 mod node;
 pub mod scan;
+#[cfg_attr(feature = "vst3", allow(unsafe_code))]
 pub mod vst3;
 
 pub use model::{

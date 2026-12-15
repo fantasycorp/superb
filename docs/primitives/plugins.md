@@ -1,19 +1,22 @@
 # primitives::plugins
 
 Plugin hosting: a format-agnostic instance model, a graph node adapter, a
-CLAP host, and a VST3 stub.
+CLAP host, and a VST3 effect host (feature `vst3`; a stub without it).
 
 ## Purpose
 
 `primitives::plugins` is built on `primitives::graph`. It turns an
 external plugin into a `superb::primitives::graph::Node`, so a hosted effect or
 instrument takes part in scheduling, silence propagation, MIDI routing and
-latency compensation like any built-in node. CLAP is the only backend;
-VST3 is a stub (see the `vst3` module).
+latency compensation like any built-in node. CLAP is the default backend;
+VST3 effects are hosted with the `vst3` feature (see the `vst3` module),
+which is a stub without it.
 
 Third-party deps (all behind the default `clap` feature): `clap-sys` 0.5
 (MIT/Apache-2.0, plain FFI bindings to the CLAP ABI) and `libloading` 0.7
-(ISC).
+(ISC). Behind `vst3`: the `vst3` crate pinned `=0.3.0` (MIT OR Apache-2.0,
+bindings generated from the VST 3 SDK headers, which are MIT from 3.8.0;
+no SDK download needed) and the same `libloading`.
 
 ## Key types
 
@@ -59,7 +62,16 @@ Third-party deps (all behind the default `clap` feature): `clap-sys` 0.5
 * `scan::{default_search_paths, scan_directory, scan_default, ScanReport}`
   — platform paths plus `CLAP_PATH`/`VST3_PATH`; broken bundles are
   reported in `failures`, not fatal.
-* `vst3::{AVAILABLE, unsupported, load}` — the stub.
+* `vst3::Vst3Module` (feature `vst3`) — `load(path)` (a `.vst3` bundle:
+  `Contents/MacOS`, `Contents/<arch>-win` or `Contents/<arch>-linux`, or an
+  old single-file `.vst3`), `descriptors()` (audio classes only, `id` = the
+  class id as 32 hex digits, `features` from the sub-categories: `Fx` →
+  `audio-effect`), `instantiate(id)`.
+* `vst3::Vst3Plugin` — the `PluginInstance`; also `take_restart_flags()`
+  (`restartComponent` bits, recorded only), `edits_dropped()`,
+  `process_errors()`. `vst3::Vst3Control` is its `PluginControl`.
+* `vst3::{load_class, descriptors, load}` — the short ways in;
+  `AVAILABLE` is `cfg!(feature = "vst3")`, `unsupported()` the stub's error.
 
 ## Usage
 
@@ -131,6 +143,48 @@ request flags, state round trips, drop/destroy accounting, and a
 real `.clap` from disk is exercised only for the failure paths (missing
 file, non-library file, empty bundle directory) because CI has no plugins.
 
+## How the VST3 host drives a plugin
+
+1. **Load**: `libloading` maps the bundle's binary; the module entry is
+   called (`bundleEntry` with a real `CFBundleRef` on macOS, `ModuleEntry`
+   on Linux, `InitDll` on Windows) and `GetPluginFactory` read. The exit
+   call runs when the last `Arc<Vst3Module>` drops; instances hold one.
+2. **Instantiate**: the component is created and `initialize`d with the
+   host's `IHostApplication` (which also makes `IMessage` /
+   `IAttributeList` objects for processor–controller messages). The
+   controller is the same object or its own class (`getControllerClassId`),
+   then initialised and connected through `IConnectionPoint` both ways; it
+   gets the processor's state (`setComponentState`) and an
+   `IComponentHandler`. Main audio buses (and the first event bus) are
+   activated; parameters are read in plain units.
+3. **Activate**: `canProcessSampleSize(32)`, `setupProcessing` (realtime,
+   max block), the bus pointer tables and silent / spill buffers are
+   allocated, `setActive(true)`, then `getLatencySamples`.
+   `setProcessing(true)` is deferred to the first `process` call.
+4. **Process** (allocation-free): queued parameter changes go in a
+   preallocated `IParameterChanges` (one queue per parameter, points in
+   offset order, a change past the block on its last frame); note on/off
+   go in an `IEventList` when the plugin has an event input; a
+   `ProcessContext` comes from `BlockTime`. The plugin's output
+   parameter changes and the controller's `performEdit` / `beginEdit` /
+   `endEdit` become `PluginChange`s for `drain_changes`; an edit made in
+   the controller is also sent to the processor at the next block.
+5. **State**: one blob, `SV3S` + the processor's `getState` bytes + the
+   controller's. Loading calls `setState`, then `setComponentState` with the
+   same processor bytes, then the controller's `setState`. Bytes without the
+   `SV3S` header are taken as processor state alone.
+6. **Teardown**: deactivate, unset the handler, disconnect, `terminate`
+   the controller and the component, release; then the module.
+
+The tests use **Superb's own VST3 plugin**
+(`tests/fixtures/vst3-test-plugin`, a stereo gain with one parameter whose
+plain value is twice its normalised one, 32 frames of reported latency, 12
+bytes of state, and a separate controller class). The tests build it with
+cargo, lay it out as a bundle and cover scan, descriptors, plain
+parameters, a change landing on its frame, state round trips (also through
+`Vst3Control`), no allocation in `process`, handover across graph swaps,
+and the session flow through `default_loader`.
+
 ## Real-time notes
 
 `ClapPlugin::process` does not allocate: the event `Vec` (capacity
@@ -140,6 +194,12 @@ returns `CapacityExceeded`). `PluginNode::process` pops from an SPSC queue
 and forwards. What the *plugin* does inside its `process` is its own
 business — CLAP requires it to be RT-safe too.
 
+`Vst3Plugin::process` does not allocate either: parameter queues, event
+lists, bus tables and the change list are sized at instantiation or in
+`activate`. VST3 calls `normalizedParamToPlain` / `plainParamToNormalized`
+main-thread functions; the VST3 host also calls them from `set_param_at`
+and `process` (they are pure mappings in SDK-based plugins).
+
 Threading follows CLAP: `load`/`instantiate`/`activate`/`deactivate`/
 `param_value`/`save_state`/`load_state`/`refresh_params` on the main
 thread; `process`/`reset`/`set_param` on the audio thread once active.
@@ -147,8 +207,14 @@ thread; `process`/`reset`/`set_param` on the audio thread once active.
 
 ## Limitations / next
 
-* **VST3 is a stub** (`vst3::AVAILABLE == false`); every call returns
-  `vst3::unsupported()`.
+* **VST3 needs the `vst3` feature**; without it `vst3::AVAILABLE == false`
+  and every call returns `vst3::unsupported()`. With it: effects only (an
+  instrument is refused as an insert), main buses only (side chains get
+  silence), no editor, `restartComponent` recorded but not acted on, 32-bit
+  float only. A parameter set while the plugin is inactive reaches the
+  processor at its first block, so a save before any block holds the
+  processor's old value. The Linux and Windows paths are written but not
+  yet compiled or run (macOS only so far).
 * **No host extensions** yet: the plugin cannot ask for `params.rescan`
   notifications, thread checks, timers, GUI, or logging — `get_extension`
   returns null. Request flags (`restart`/`process`/`callback`) are recorded

@@ -15,10 +15,12 @@
 //! assert!(vst3_paths
 //!     .iter()
 //!     .any(|path| path.to_string_lossy().to_ascii_lowercase().contains("vst3")));
-//! assert_eq!(
-//!     scan_directory(std::env::temp_dir(), PluginFormat::Vst3).unwrap_err(),
-//!     vst3::unsupported()
-//! );
+//! if !vst3::AVAILABLE {
+//!     assert_eq!(
+//!         scan_directory(std::env::temp_dir(), PluginFormat::Vst3).unwrap_err(),
+//!         vst3::unsupported()
+//!     );
+//! }
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -98,8 +100,9 @@ pub fn default_search_paths(format: PluginFormat) -> Vec<PathBuf> {
 /// Scans `dir` recursively for bundles of `format` and loads each one to
 /// read its descriptors. Bundles that fail to load are reported, not fatal.
 ///
-/// Fails only if the format cannot be hosted at all (VST3, or CLAP with the
-/// `clap` feature disabled) or `dir` cannot be read.
+/// Fails only if the format cannot be hosted at all (VST3 without the
+/// `vst3` feature, or CLAP without the `clap` feature) or `dir` cannot be
+/// read.
 pub fn scan_directory(dir: impl AsRef<Path>, format: PluginFormat) -> Result<ScanReport> {
     let mut report = ScanReport::default();
     for bundle in bundles(dir, format)? {
@@ -115,10 +118,10 @@ pub fn scan_directory(dir: impl AsRef<Path>, format: PluginFormat) -> Result<Sca
 /// Fails like [`scan_directory`].
 pub fn bundles(dir: impl AsRef<Path>, format: PluginFormat) -> Result<Vec<PathBuf>> {
     let dir = dir.as_ref();
-    if format == PluginFormat::Vst3 {
+    if format == PluginFormat::Vst3 && !crate::primitives::plugins::vst3::AVAILABLE {
         return Err(crate::primitives::plugins::vst3::unsupported());
     }
-    if !cfg!(feature = "clap") {
+    if format == PluginFormat::Clap && !cfg!(feature = "clap") {
         return Err(SuperbError::Unsupported(
             "CLAP hosting is disabled (feature `clap`)".into(),
         ));
@@ -157,7 +160,8 @@ fn collect_bundles(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) -> std::io::Re
             .is_some_and(|e| e.eq_ignore_ascii_case(ext))
         {
             // A `.clap` is a shared library on Linux/Windows and a directory
-            // bundle on macOS; either way we stop descending here.
+            // bundle on macOS, a `.vst3` a directory bundle (or, in old
+            // Windows builds, a single file); either way we stop here.
             out.push(path);
         } else if path.is_dir() {
             collect_bundles(&path, ext, out)?;
@@ -166,20 +170,37 @@ fn collect_bundles(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) -> std::io::Re
     Ok(())
 }
 
-#[cfg(feature = "clap")]
-fn load_descriptors(bundle: &Path, _format: PluginFormat, report: &mut ScanReport) {
-    match crate::primitives::plugins::clap::ClapBundle::load(bundle) {
-        Ok(b) => report.plugins.extend(b.descriptors()),
-        Err(e) => report.failures.push((bundle.to_path_buf(), e.to_string())),
+fn load_descriptors(bundle: &Path, format: PluginFormat, report: &mut ScanReport) {
+    let found = match format {
+        PluginFormat::Clap => clap_descriptors(bundle),
+        PluginFormat::Vst3 => vst3_descriptors(bundle),
+    };
+    match found {
+        Ok(plugins) => report.plugins.extend(plugins),
+        Err(why) => report.failures.push((bundle.to_path_buf(), why)),
     }
 }
 
+#[cfg(feature = "clap")]
+fn clap_descriptors(bundle: &Path) -> std::result::Result<Vec<PluginDescriptor>, String> {
+    crate::primitives::plugins::clap::ClapBundle::load(bundle)
+        .map(|b| b.descriptors())
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(not(feature = "clap"))]
-fn load_descriptors(bundle: &Path, _format: PluginFormat, report: &mut ScanReport) {
-    report.failures.push((
-        bundle.to_path_buf(),
-        "CLAP hosting is disabled (feature `clap`)".into(),
-    ));
+fn clap_descriptors(_bundle: &Path) -> std::result::Result<Vec<PluginDescriptor>, String> {
+    Err("CLAP hosting is disabled (feature `clap`)".into())
+}
+
+#[cfg(feature = "vst3")]
+fn vst3_descriptors(bundle: &Path) -> std::result::Result<Vec<PluginDescriptor>, String> {
+    crate::primitives::plugins::vst3::descriptors(bundle).map_err(|e| e.to_string())
+}
+
+#[cfg(not(feature = "vst3"))]
+fn vst3_descriptors(_bundle: &Path) -> std::result::Result<Vec<PluginDescriptor>, String> {
+    Err(crate::primitives::plugins::vst3::unsupported().to_string())
 }
 
 #[cfg(test)]
@@ -204,6 +225,7 @@ mod tests {
             .any(|p| p.to_string_lossy().to_ascii_lowercase().contains("vst3")));
     }
 
+    #[cfg(not(feature = "vst3"))]
     #[test]
     fn vst3_scanning_is_unsupported() {
         let dir = std::env::temp_dir();
@@ -238,5 +260,23 @@ mod tests {
         // scan_default only visits directories that exist; never fails on CLAP.
         std::env::set_var("CLAP_PATH", dir.to_string_lossy().to_string());
         assert!(scan_default(PluginFormat::Clap).is_ok());
+    }
+
+    #[cfg(feature = "vst3")]
+    #[test]
+    fn broken_vst3_bundles_are_reported_not_fatal() {
+        let dir = std::env::temp_dir().join(format!("superb-vst3-scan-{}", std::process::id()));
+        let empty = dir.join("Empty.vst3");
+        std::fs::create_dir_all(empty.join("Contents")).unwrap();
+        std::fs::write(dir.join("Bogus.vst3"), b"not a library").unwrap();
+        let report = scan_directory(&dir, PluginFormat::Vst3).unwrap();
+        assert!(report.plugins.is_empty());
+        assert_eq!(report.failures.len(), 2, "{:?}", report.failures);
+        assert!(
+            report.failures[1].1.contains("no binary"),
+            "{:?}",
+            report.failures
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

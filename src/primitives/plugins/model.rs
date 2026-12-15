@@ -13,7 +13,8 @@ use crate::primitives::{Result, SampleRate};
 pub enum PluginFormat {
     /// CLAP (`.clap` bundles).
     Clap,
-    /// VST3 — stubbed, see [`crate::primitives::plugins::vst3`].
+    /// VST3 (`.vst3` bundles), hosted with the `vst3` feature; see
+    /// [`crate::primitives::plugins::vst3`].
     Vst3,
 }
 

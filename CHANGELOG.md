@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- VST3 effect hosting behind the new `vst3` feature (off by default),
+  through the same `PluginInstance` / `PluginLoader` path as CLAP:
+  `primitives::plugins::vst3::{Vst3Module, Vst3Plugin, Vst3Control,
+  load_class, descriptors}`. A `.vst3` bundle is scanned
+  (`scan::scan_directory`, `plugin::scan` with `VST3_PATH`), loaded by the
+  session's `default_loader` by class id (32 hex digits in
+  `PluginRef::id`), placed as an insert, processed with sample-accurate
+  parameter changes, saved and reopened with its state (the processor's
+  and the controller's; `setComponentState` after a load), and kept across
+  rebuilds. Parameters are exposed and stored in the plugin's plain units
+  (`normalizedParamToPlain` / `plainParamToNormalized`). `process` does
+  not allocate. Bindings: the `vst3` crate, pinned `=0.3.0` (MIT OR
+  Apache-2.0, generated from the VST 3 SDK headers, MIT from 3.8.0).
+  Tested against Superb's own VST3 test plugin
+  (`tests/fixtures/vst3-test-plugin`, built by the tests) and by hand with
+  the SDK's ADelay and AGain Sample Accurate. Instruments, editors, side
+  chains and acting on `restartComponent` are not in this step.
 - `AudioKey` (`primitives::AudioKey`): the name audio is held under in
   `session.audio` and a clip refers to it by. Reads as a `Path`
   (`as_path`, `Display`, `Deref<Target = Path>`), converts from `&str`,
@@ -87,6 +104,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `primitives::plugins::vst3` is a module directory; without the `vst3`
+  feature it is the same stub as before (`AVAILABLE == false`, the same
+  `unsupported()` message). With it, `AVAILABLE` is `true` and `load`
+  loads a bundle's first effect class.
+- `plugin::scan` also lists VST3 plugins when the `vst3` feature is on;
+  `scan::bundles` / `scan_directory` accept `PluginFormat::Vst3` then.
 - `ClipSource::Audio { path: PathBuf, .. }` is `ClipSource::Audio { key:
   AudioKey, .. }`; it is still saved as `"path"`. `Imported::key`,
   `record::unfinished`, `Recording::files`, `SuperbError::MissingAudio`

@@ -26,6 +26,9 @@ hardware = ["devices", "midi-io"]
 files = ["dep:symphonia", "dep:rubato"]
 # CLAP plugin hosting through the clap-sys bindings (MIT/Apache-2.0) and libloading (ISC).
 clap = ["dep:clap-sys", "dep:libloading"]
+# VST3 effect hosting through the vst3 bindings (MIT OR Apache-2.0) and
+# libloading (ISC). The VST 3 SDK itself is MIT from 3.8.
+vst3 = ["dep:vst3", "dep:libloading"]
 
 # Every default-feature dependency is Apache-2.0, MIT or ISC. The one MPL-2.0
 # crate (symphonia) is opt-in and imported from exactly one source file.
@@ -42,6 +45,7 @@ symphonia = { version = "0.6", default-features = false, features = ["all-codecs
 rubato = { version = "4", optional = true }
 clap-sys = { version = "0.5", optional = true }
 libloading = { version = "0.7", optional = true }
+vst3 = { version = "=0.3.0", optional = true }
 
 # Examples are grouped by tier. Run one with `cargo run --example <name>`.
 [[example]]

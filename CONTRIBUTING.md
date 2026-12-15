@@ -166,10 +166,12 @@ enforces this with a contract rather than a convention:
 
 ## Unsafe code
 
-The crate is `#![deny(unsafe_code)]`. Exactly three modules opt out
+The crate is `#![deny(unsafe_code)]`. Exactly four modules opt out
 because they cannot avoid it: the wait-free queue and the counting
-allocator in `primitives::realtime`, and the CLAP foreign-function
-interface in `primitives::plugins::clap`. All three use
+allocator in `primitives::realtime`, the CLAP foreign-function
+interface in `primitives::plugins::clap`, and the VST3 one in
+`primitives::plugins::vst3` (only with the `vst3` feature; without it the
+module is a safe stub). All four use
 `deny(unsafe_op_in_unsafe_fn)`, and every unsafe block carries a `SAFETY:`
 comment stating the invariant it relies on. Keep it that way; a pull
 request that adds unsafe elsewhere needs a very good reason.

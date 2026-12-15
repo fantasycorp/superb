@@ -11,8 +11,9 @@
 //! `session::save` stores its state in the session folder
 //! (`plugins/<insert id>.state`).
 //!
-//! CLAP is the format hosted today. A plugin with no audio input (an
-//! instrument) is refused for now.
+//! CLAP is hosted by default and VST3 effects with the `vst3` feature
+//! (parameters in the plugin's plain units). A plugin with no audio input
+//! (an instrument) is refused for now.
 //!
 //! Made of `superb::primitives::plugins` (the host and `PluginNode`),
 //! [`session::plugins`](crate::session::plugins) (what the session keeps
@@ -26,7 +27,7 @@
 //! let folder = std::env::temp_dir().join(format!("superb-plugin-example-{}", std::process::id()));
 //! let mut session = session::create(&folder, SampleRate::HZ_48K, 64)?;
 //! let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
-//! // Whatever CLAP plugins this machine has; none is fine.
+//! // Whatever plugins this machine has; none is fine.
 //! for found in plugin::scan(None)? {
 //!     let placed = insert::add(&mut session, vox, Effect::Plugin(PluginRef::from(&found)));
 //!     if let Ok(id) = placed {
@@ -50,7 +51,8 @@ use crate::session::plugins::{self, PluginSlot};
 use crate::session::Session;
 
 /// Every plugin installed where plugins are conventionally kept on this
-/// machine, plus the folders `CLAP_PATH` names. A bundle that does not
+/// machine, plus the folders `CLAP_PATH` (and, with the `vst3` feature,
+/// `VST3_PATH`) names: CLAP plugins, then VST3 ones. A bundle that does not
 /// load, and a folder that cannot be read, is skipped. Turn a result into
 /// an insert with `Effect::Plugin(PluginRef::from(&descriptor))`.
 ///
@@ -58,20 +60,26 @@ use crate::session::Session;
 /// loaded is a step; cancelled, the scan stops before the next bundle
 /// with [`SuperbError::Cancelled`].
 ///
-/// Made of: `plugins::scan::default_search_paths(PluginFormat::Clap)` →
+/// Made of: `plugins::scan::default_search_paths` per format →
 /// `plugins::scan::bundles` per folder → `Progress::check` and
 /// `plugins::scan::scan_bundle` per bundle.
 pub fn scan(progress: Option<&Progress>) -> Result<Vec<PluginDescriptor>> {
-    let format = PluginFormat::Clap;
+    let mut formats = vec![PluginFormat::Clap];
+    if crate::primitives::plugins::vst3::AVAILABLE {
+        formats.push(PluginFormat::Vst3);
+    }
     let mut bundles = Vec::new();
-    for dir in host_scan::default_search_paths(format) {
-        if dir.is_dir() {
-            bundles.extend(host_scan::bundles(&dir, format).unwrap_or_default());
+    for format in formats {
+        for dir in host_scan::default_search_paths(format) {
+            if dir.is_dir() {
+                let found = host_scan::bundles(&dir, format).unwrap_or_default();
+                bundles.extend(found.into_iter().map(|bundle| (bundle, format)));
+            }
         }
     }
     progress::start(progress, bundles.len() as u64);
     let mut report = host_scan::ScanReport::default();
-    for bundle in bundles {
+    for (bundle, format) in bundles {
         progress::check(progress)?;
         host_scan::scan_bundle(&bundle, format, &mut report);
         progress::advance(progress, 1);
@@ -679,6 +687,50 @@ mod tests {
         assert!(close(level(&mut again), dry * 0.5));
         drop(again);
         assert_eq!(test_plugin::live_instances(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A VST3 effect through the session's default loader: Superb's own
+    /// test plugin, built from `tests/fixtures/vst3-test-plugin`.
+    #[cfg(feature = "vst3")]
+    #[test]
+    fn a_vst3_effect_runs_in_the_session_and_comes_back_with_its_state() {
+        use crate::primitives::plugins::vst3::{descriptors, test_bundle};
+        let (mut session, vox, _) = rig("plugin-vst3");
+        session.plugin_loader = plugins::default_loader();
+        let dry = level(&mut session);
+        let found = descriptors(test_bundle::bundle()).unwrap();
+        let gain = insert::add(
+            &mut session,
+            vox,
+            Effect::Plugin(PluginRef::from(&found[0])),
+        )
+        .unwrap();
+        let infos = params(&mut session, gain).unwrap();
+        assert_eq!(
+            (infos[0].name.as_str(), infos[0].max),
+            ("Gain", 2.0),
+            "plain units"
+        );
+        assert!(close(level(&mut session), dry), "unity by default");
+        param(&mut session, gain, PluginParamId::new(0), 0.5).unwrap();
+        assert!(close(level(&mut session), dry * 0.5));
+        assert_eq!(
+            value(&mut session, gain, PluginParamId::new(0)).unwrap(),
+            0.5
+        );
+        session::save(&mut session).unwrap();
+        assert!(!session.memory.insert(gain).unwrap().preset.is_empty());
+        // Rebuilds keep the one instance, and what it holds.
+        track::add(&mut session, "other", TrackKind::Audio).unwrap();
+        assert!(close(level(&mut session), dry * 0.5));
+        // Opened again with the default loader, it comes back from its state.
+        let dir = session.folder.clone();
+        drop(session);
+        let mut again = session::open(&dir, 64).unwrap();
+        assert!(close(level(&mut again), dry * 0.5));
+        assert_eq!(value(&mut again, gain, PluginParamId::new(0)).unwrap(), 0.5);
+        drop(again);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

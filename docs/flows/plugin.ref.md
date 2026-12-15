@@ -14,11 +14,13 @@ pub fn scan(progress: Option<&Progress>) -> Result<Vec<PluginDescriptor>>
 ```
 
 Every plugin installed where plugins are conventionally kept on this
-machine, plus the folders `CLAP_PATH` names. A bundle that does not load,
-and a folder that cannot be read, is skipped. Turn a result into an insert
-with `Effect::Plugin(PluginRef::from(&descriptor))`.  With a `Progress`, the
-bundles found are its total and each one loaded is a step; cancelled, the
-scan stops before the next bundle with `SuperbError::Cancelled`.
+machine, plus the folders `CLAP_PATH` (and, with the `vst3` feature,
+`VST3_PATH`) names: CLAP plugins, then VST3 ones. A bundle that does not
+load, and a folder that cannot be read, is skipped. Turn a result into an
+insert with `Effect::Plugin(PluginRef::from(&descriptor))`.  With a
+`Progress`, the bundles found are its total and each one loaded is a step;
+cancelled, the scan stops before the next bundle with
+`SuperbError::Cancelled`.
 
 **Takes**
 - `progress: Option<&Progress>` — `None`, or a `Progress` whose total is the bundles found and which advances one per bundle loaded
@@ -29,7 +31,7 @@ scan stops before the next bundle with `SuperbError::Cancelled`.
 
 **Undo** none.
 
-**Made of** `plugins::scan::default_search_paths(PluginFormat::Clap)` → `plugins::scan::bundles` per folder → `Progress::check` and `plugins::scan::scan_bundle` per bundle.
+**Made of** `plugins::scan::default_search_paths` per format → `plugins::scan::bundles` per folder → `Progress::check` and `plugins::scan::scan_bundle` per bundle.
 
 **Example**
 
