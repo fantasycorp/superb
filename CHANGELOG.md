@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `MidiNote::new(beat, length, note)`: velocity 100, channel 0.
+- `superb dev` follows the Rust too: a change builds the plugin again,
+  writes `params.gen.ts` from its `PARAMS` and opens the window anew. A
+  build that fails leaves the window as it was.
 - `superb::ui::app(app_js!()).title("My DAW").size(1100, 720).run(session)`:
   a session in a native window drawn by a React app. It runs the app in
   Hermes, connects it to the session through `superb::bridge`, draws the
@@ -82,6 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `session::new` no longer fails when an earlier process with the same id
   left its scratch folder behind; it takes the next free one.
+- The editor watcher `superb dev` starts (`bun run dev`) ends with it. It
+  used to stay running after the window closed.
 - In the browser, React's commands (a Transport press, a fader drag) went
   nowhere: `mountBrowser` listened on `__superbCommand` while the
   components send on `__superbSend`.

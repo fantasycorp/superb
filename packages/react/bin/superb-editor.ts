@@ -125,6 +125,12 @@ if (!production) {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => void build(), 40);
   });
+  // `superb dev` holds the other end of stdin: when it ends, however it
+  // ends, so does this. Stopping `bun run` alone would leave this running.
+  if (process.env.SUPERB_DEV_PIPE) {
+    process.stdin.on("end", () => process.exit(0));
+    process.stdin.resume();
+  }
   console.log(`superb-editor: watching ${relative(process.cwd(), root) || "."}`);
 } else if (!ok) {
   process.exit(1);

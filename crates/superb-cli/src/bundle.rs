@@ -783,7 +783,10 @@ pub fn install(made: &[Made]) -> Result<()> {
 /// it is now, builds the editor, keeps rebuilding it as files in `ui/`
 /// change, and runs the crate's `dev` example (a window around the editor)
 /// with `SUPERB_EDITOR_JS` pointing at the build, which the editor reloads
-/// whenever it changes. With `--ableton`, [`dev_in_ableton`] instead.
+/// whenever it changes. When the Rust changes it builds again, writes the
+/// parameter table and opens the window anew; a build that fails leaves
+/// the window as it was. Ends when the window is closed. With
+/// `--ableton`, [`dev_in_ableton`] instead.
 pub fn dev(opts: &Options) -> Result<()> {
     if opts.flag("--ableton") {
         return dev_in_ableton(opts);
@@ -792,14 +795,103 @@ pub fn dev(opts: &Options) -> Result<()> {
     let ui = krate
         .ui()
         .ok_or("superb dev needs a React editor in ui/ (superb plugin new NAME makes one)")?;
+    let mut stamp = rust_stamp(krate.dir());
+    // The editor first: a debug build embeds it, so a crate whose editor
+    // was never built does not compile. The watcher is up before the
+    // parameter table is written, so it picks up a new one.
+    build_ui(&ui)?;
+    let _watch = Killed(watch_ui(&ui)?);
+    let mut program = build_dev(&krate, &ui)?;
+    let js = ui.join("dist/editor.js").canonicalize()?;
+    let mut window = open_dev(&krate, &program, &js)?;
+    println!("Saving a file in ui/ reloads the editor; changing the Rust opens it again.");
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if let Some(status) = window.0.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err("the dev window failed".into())
+            };
+        }
+        let now = rust_stamp(krate.dir());
+        if now == stamp {
+            continue;
+        }
+        // Taken before building: a save while it builds builds once more.
+        stamp = now;
+        println!("The Rust changed: building again");
+        // Windows does not let a running program be replaced.
+        if cfg!(windows) {
+            drop(window);
+            program = loop {
+                match build_dev(&krate, &ui) {
+                    Ok(program) => break program,
+                    Err(e) => eprintln!("superb dev: {e}; save a change to try again"),
+                }
+                while rust_stamp(krate.dir()) == stamp {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                stamp = rust_stamp(krate.dir());
+            };
+        } else {
+            match build_dev(&krate, &ui) {
+                Ok(new) => program = new,
+                Err(e) => {
+                    eprintln!("superb dev: {e}; the window still runs the last build");
+                    continue;
+                }
+            }
+            drop(window);
+        }
+        window = open_dev(&krate, &program, &js)?;
+    }
+}
+
+/// Builds the plugin and its `dev` example, and writes `params.gen.ts`
+/// from the plugin. Returns the example's program.
+fn build_dev(krate: &Crate, ui: &Path) -> Result<PathBuf> {
     let info = Info::read(
         &krate.library(false, false)?,
         &krate.target_dir.join("superb-probe"),
     )?;
-    write_params(&ui, &info)?;
-    build_ui(&ui)?;
-    let mut watch = watch_ui(&ui)?;
-    let js = ui.join("dist/editor.js").canonicalize()?;
+    let out = cargo(&krate.manifest)
+        .args(["build", "--example", "dev", "--manifest-path"])
+        .arg(&krate.manifest)
+        .arg("--message-format=json-render-diagnostics")
+        .stderr(std::process::Stdio::inherit())
+        .output()?;
+    if !out.status.success() {
+        return Err("building the dev window failed (does the crate have examples/dev.rs?)".into());
+    }
+    let program = built_example(&String::from_utf8_lossy(&out.stdout), "dev")
+        .ok_or("cargo built no dev example")?;
+    // Last: a build that fails leaves the editor's table alone.
+    write_params(ui, &info)?;
+    Ok(program)
+}
+
+/// The program of example `name` in what `cargo build
+/// --message-format=json` printed.
+fn built_example(messages: &str, name: &str) -> Option<PathBuf> {
+    #[derive(Deserialize)]
+    struct Message {
+        target: Option<Target>,
+        executable: Option<PathBuf>,
+    }
+    messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Message>(line).ok())
+        .find(|m| {
+            m.target
+                .as_ref()
+                .is_some_and(|t| t.name == name && t.kind.iter().any(|k| k == "example"))
+        })?
+        .executable
+}
+
+/// Runs the `dev` example's window, drawing the editor built at `js`.
+fn open_dev(krate: &Crate, program: &Path, js: &Path) -> Result<Killed> {
     // The dev window links Hermes from where `superb setup` built it.
     let build = hermes_build();
     let var = if cfg!(target_os = "macos") {
@@ -813,26 +905,24 @@ pub fn dev(opts: &Options) -> Result<()> {
     if let Some(old) = std::env::var_os(var) {
         paths.extend(std::env::split_paths(&old));
     }
-    let status = cargo(&krate.manifest)
-        .args(["run", "--example", "dev", "--manifest-path"])
-        .arg(&krate.manifest)
-        .env("SUPERB_EDITOR_JS", &js)
+    Command::new(program)
+        .current_dir(krate.dir())
+        .env("SUPERB_EDITOR_JS", js)
         .env(var, std::env::join_paths(paths)?)
-        .status();
-    let _ = watch.kill();
-    let _ = watch.wait();
-    match status {
-        Ok(s) if s.success() => Ok(()),
-        Ok(_) => Err("the dev window failed (does the crate have examples/dev.rs?)".into()),
-        Err(e) => Err(e.into()),
-    }
+        .spawn()
+        .map(Killed)
+        .map_err(|e| format!("{}: {e}", program.display()).into())
 }
 
-/// `bun run dev` in `ui/`: rebuilds `ui/dist/editor.js` on every save.
+/// `bun run dev` in `ui/`: rebuilds `ui/dist/editor.js` on every save. It
+/// reads a pipe from here and stops when that closes, so it never outlives
+/// this process.
 fn watch_ui(ui: &Path) -> Result<std::process::Child> {
     Command::new("bun")
         .args(["run", "dev"])
         .current_dir(ui)
+        .env("SUPERB_DEV_PIPE", "1")
+        .stdin(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("bun run dev: {e}").into())
 }
@@ -894,19 +984,24 @@ fn dev_in_ableton(opts: &Options) -> Result<()> {
     let mut stamp = rust_stamp(krate.dir());
     loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
-        if rust_stamp(krate.dir()) == stamp {
+        let now = rust_stamp(krate.dir());
+        if now == stamp {
             continue;
         }
+        // Taken before building: a save while it builds builds once more.
+        stamp = now;
         println!("The Rust changed: building {name} again");
-        match run(&debug).and_then(|made| install(&made)) {
+        // In a process of its own: this one has the first build loaded, and
+        // macOS would check that again instead of the new one.
+        let mut again = Command::new(std::env::current_exe()?);
+        again.arg("install").args(debug.args_without("--ableton"));
+        match run_checked(&mut again, "building the plugin") {
             Ok(()) => println!(
                 "{name} is installed. Live keeps the build it loaded: remove {name} from \
                  the track and add it again (or reopen Live)."
             ),
             Err(e) => eprintln!("superb dev: {e}"),
         }
-        // Changes made while building are in this build.
-        stamp = rust_stamp(krate.dir());
     }
 }
 
@@ -921,7 +1016,7 @@ impl Drop for Killed {
 }
 
 /// When the crate's Rust last changed: the newest of `Cargo.toml`,
-/// `build.rs` and everything under `src/`.
+/// `build.rs` and everything under `src/` and `examples/`.
 fn rust_stamp(dir: &Path) -> Option<std::time::SystemTime> {
     fn newest(path: &Path, best: &mut Option<std::time::SystemTime>) {
         let Ok(meta) = std::fs::metadata(path) else {
@@ -936,7 +1031,7 @@ fn rust_stamp(dir: &Path) -> Option<std::time::SystemTime> {
         }
     }
     let mut best = None;
-    for part in ["Cargo.toml", "build.rs", "src"] {
+    for part in ["Cargo.toml", "build.rs", "src", "examples"] {
         newest(&dir.join(part), &mut best);
     }
     best
@@ -956,6 +1051,20 @@ mod tests {
         std::fs::write(dir.join("src/deep/lib.rs"), "// new").unwrap();
         assert!(rust_stamp(&dir) > before);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_dev_example_is_found_in_what_cargo_printed() {
+        let messages = concat!(
+            r#"{"reason":"compiler-artifact","target":{"name":"dev","kind":["lib"]},"executable":null}"#,
+            "\nnot json\n",
+            r#"{"reason":"compiler-artifact","target":{"name":"dev","kind":["example"]},"executable":"/t/examples/dev"}"#,
+            "\n",
+            r#"{"reason":"build-finished","success":true}"#,
+        );
+        let found = built_example(messages, "dev");
+        assert_eq!(found, Some(PathBuf::from("/t/examples/dev")));
+        assert_eq!(built_example(messages, "other"), None);
     }
 
     /// A universal library lists its rpath once per architecture, and the
