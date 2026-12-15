@@ -72,12 +72,12 @@ pub fn add(
 ) -> Result<ClipId> {
     let source = content.into();
     let (name, length) = match &source {
-        ClipSource::Audio { path, offset } => {
+        ClipSource::Audio { key, offset } => {
             let audio = session
                 .audio
-                .get(path)
-                .ok_or_else(|| SuperbError::MissingAudio { key: path.clone() })?;
-            let name = path
+                .get(key)
+                .ok_or_else(|| SuperbError::MissingAudio { key: key.clone() })?;
+            let name = key
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "clip".into());

@@ -86,7 +86,7 @@ fn main() -> Result<()> {
     println!("ports: {:?}", plugin.ports());
     println!("{} parameter(s):", plugin.params().len());
     for p in plugin.params() {
-        let value = plugin.param_value(p.id).unwrap_or(f64::NAN);
+        let value = plugin.param_value(p.id.raw()).unwrap_or(f64::NAN);
         let flags = [
             (p.automatable, "auto"),
             (p.stepped, "stepped"),

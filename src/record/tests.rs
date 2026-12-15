@@ -453,8 +453,8 @@ fn a_recording_is_written_into_the_session_folder_as_it_stops() {
     assert_eq!(clip.name, "vox 1");
     assert!(matches!(
         &clip.source,
-        crate::primitives::session::ClipSource::Audio { path, .. }
-            if path == std::path::Path::new("audio/vox 1.wav")
+        crate::primitives::session::ClipSource::Audio { key, .. }
+            if *key == "audio/vox 1.wav"
     ));
 
     // Undoing the recording deletes its file; redo writes it again. After
@@ -799,11 +799,28 @@ fn a_midi_take_becomes_a_clip_on_the_armed_midi_track() {
         0,
         "no audio track armed, no audio captured"
     );
-    crate::midi::play_note(&mut session, 0, 60, 100).unwrap();
+    crate::midi::play_note(
+        &mut session,
+        crate::primitives::midi::MidiChannel::new(0).unwrap(),
+        crate::primitives::midi::Pitch::new(60).unwrap(),
+        crate::primitives::midi::Velocity::new(100).unwrap(),
+    )
+    .unwrap();
     session::steps::render_blocks(&mut session, 10).unwrap();
-    crate::midi::release_note(&mut session, 0, 60).unwrap();
+    crate::midi::release_note(
+        &mut session,
+        crate::primitives::midi::MidiChannel::new(0).unwrap(),
+        crate::primitives::midi::Pitch::new(60).unwrap(),
+    )
+    .unwrap();
     session::steps::render_blocks(&mut session, 10).unwrap();
-    crate::midi::play_note(&mut session, 0, 64, 90).unwrap(); // left down
+    crate::midi::play_note(
+        &mut session,
+        crate::primitives::midi::MidiChannel::new(0).unwrap(),
+        crate::primitives::midi::Pitch::new(64).unwrap(),
+        crate::primitives::midi::Velocity::new(90).unwrap(),
+    )
+    .unwrap(); // left down
     session::steps::render_blocks(&mut session, 5).unwrap();
     assert_eq!(session.recording.as_ref().unwrap().midi_messages(), 3);
 
@@ -854,11 +871,33 @@ fn each_midi_track_keeps_the_channel_it_listens_to() {
         },
     )
     .unwrap();
-    crate::midi::play_note(&mut session, 0, 60, 100).unwrap();
-    crate::midi::play_note(&mut session, 1, 64, 100).unwrap();
+    crate::midi::play_note(
+        &mut session,
+        crate::primitives::midi::MidiChannel::new(0).unwrap(),
+        crate::primitives::midi::Pitch::new(60).unwrap(),
+        crate::primitives::midi::Velocity::new(100).unwrap(),
+    )
+    .unwrap();
+    crate::midi::play_note(
+        &mut session,
+        crate::primitives::midi::MidiChannel::new(1).unwrap(),
+        crate::primitives::midi::Pitch::new(64).unwrap(),
+        crate::primitives::midi::Velocity::new(100).unwrap(),
+    )
+    .unwrap();
     session::steps::render_blocks(&mut session, 10).unwrap();
-    crate::midi::release_note(&mut session, 0, 60).unwrap();
-    crate::midi::release_note(&mut session, 1, 64).unwrap();
+    crate::midi::release_note(
+        &mut session,
+        crate::primitives::midi::MidiChannel::new(0).unwrap(),
+        crate::primitives::midi::Pitch::new(60).unwrap(),
+    )
+    .unwrap();
+    crate::midi::release_note(
+        &mut session,
+        crate::primitives::midi::MidiChannel::new(1).unwrap(),
+        crate::primitives::midi::Pitch::new(64).unwrap(),
+    )
+    .unwrap();
     session::steps::render_blocks(&mut session, 5).unwrap();
     let clips = stop(&mut session).unwrap();
     assert_eq!(clips.len(), 3);

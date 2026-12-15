@@ -30,6 +30,7 @@ use crate::primitives::buffers::PlanarBuffer;
 use crate::primitives::io::atomic;
 use crate::primitives::io::wav::{self, WavFormat};
 use crate::primitives::session::{ClipSource, Effect};
+use crate::primitives::AudioKey;
 use crate::primitives::{InsertId, RawId, Result, SampleRate, SuperbError};
 use crate::session::Session;
 
@@ -260,7 +261,7 @@ pub(crate) fn write_audio(
 /// Writes every buffer a clip refers to that is not yet a file in `folder`.
 /// `audio/<stem>.wav`, or `audio/<stem> 2.wav` and on, that nothing uses
 /// yet in memory or on disk.
-pub(crate) fn free_key(session: &Session, stem: &str) -> PathBuf {
+pub(crate) fn free_key(session: &Session, stem: &str) -> AudioKey {
     let mut n = 1;
     loop {
         let name = if n == 1 {
@@ -268,7 +269,7 @@ pub(crate) fn free_key(session: &Session, stem: &str) -> PathBuf {
         } else {
             format!("{AUDIO_DIR}/{stem} {n}.wav")
         };
-        let key = PathBuf::from(name);
+        let key = AudioKey::from(name);
         if session.audio.get(&key).is_none() && !session.folder.join(&key).exists() {
             return key;
         }
@@ -280,14 +281,14 @@ pub(crate) fn write_missing_audio(session: &Session, folder: &Path) -> Result<()
     let rate = session.memory.sample_rate();
     for track in session.memory.tracks() {
         for clip in track.clips() {
-            let ClipSource::Audio { path, .. } = &clip.source else {
+            let ClipSource::Audio { key, .. } = &clip.source else {
                 continue;
             };
-            if folder.join(path).exists() {
+            if folder.join(key).exists() {
                 continue;
             }
-            if let Some(audio) = session.audio.get(path) {
-                write_audio(folder, path, &audio, rate)?;
+            if let Some(audio) = session.audio.get(key) {
+                write_audio(folder, key, &audio, rate)?;
             }
         }
     }
@@ -369,13 +370,13 @@ pub(crate) fn load_plugin_state(session: &mut Session, folder: &Path) {
 /// plays as silence.
 pub(crate) fn load_audio(session: &mut Session, folder: &Path) {
     let rate = session.memory.sample_rate();
-    let keys: Vec<PathBuf> = session
+    let keys: Vec<AudioKey> = session
         .memory
         .tracks()
         .iter()
         .flat_map(|t| t.clips())
         .filter_map(|c| match &c.source {
-            ClipSource::Audio { path, .. } => Some(path.clone()),
+            ClipSource::Audio { key, .. } => Some(key.clone()),
             _ => None,
         })
         .collect();

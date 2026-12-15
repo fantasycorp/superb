@@ -10,22 +10,23 @@ Every function of the `midi` flow: what it takes, what it returns, what it refus
 ### `play_note`
 
 ```rust
-pub fn play_note(session: &mut Session, channel: u8, note: u8, velocity: u8) -> Result<()>
+pub fn play_note( session: &mut Session, channel: MidiChannel, pitch: Pitch, velocity: Velocity, ) -> Result<()>
 ```
 
 Plays a note on the engine's software input. It sounds at the start of the
-next block on every monitoring track. `channel` is `0..=15`, `note` and
-`velocity` are `0..=127`; a velocity of `0` releases the note.
+next block on every monitoring track. A velocity of `0` releases the note.
+The values are checked when they are made (`MidiChannel::new`, `Pitch::new`,
+`Velocity::new`), so the only error left is a full queue.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
-- `channel: u8` — the MIDI channel, `0..=15`
-- `note: u8` — the MIDI note number, `0..=127` (60 is middle C)
-- `velocity: u8` — `1..=127`; `0` releases the note
+- `channel: MidiChannel` — a `MidiChannel` (`MidiChannel::new(0..=15)`)
+- `pitch: Pitch` — a `Pitch`: `Pitch::new(0..=127)`, `Pitch::MIDDLE_C` (60), `Pitch::A4` (69)
+- `velocity: Velocity` — a `Velocity` (`Velocity::new(0..=127)`); `0` releases the note
 
 **Returns** `Result<()>` — nothing
 
-**Errors** a channel above 15, a note or velocity above 127; the MIDI queue is full.
+**Errors** the MIDI queue is full (out-of-range values are refused where they are made).
 
 **Undo** none: not an edit.
 
@@ -34,25 +35,25 @@ next block on every monitoring track. `channel` is `0..=15`, `note` and
 **Example**
 
 ```rust
-midi::play_note(&mut session, 0, 60, 100)?;   // middle C on channel 1
+midi::play_note(&mut session, MidiChannel::new(0)?, Pitch::MIDDLE_C, Velocity::new(100)?)?;   // middle C on channel 1
 ```
 
 ### `release_note`
 
 ```rust
-pub fn release_note(session: &mut Session, channel: u8, note: u8) -> Result<()>
+pub fn release_note(session: &mut Session, channel: MidiChannel, pitch: Pitch) -> Result<()>
 ```
 
 Releases a note started with `play_note`.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
-- `channel: u8` — the MIDI channel, `0..=15`
-- `note: u8` — the MIDI note number
+- `channel: MidiChannel` — a `MidiChannel`
+- `pitch: Pitch` — the `Pitch` to release
 
 **Returns** `Result<()>` — nothing
 
-**Errors** a channel above 15 or a note above 127; the MIDI queue is full.
+**Errors** the MIDI queue is full.
 
 **Undo** none: not an edit.
 
@@ -61,7 +62,7 @@ Releases a note started with `play_note`.
 **Example**
 
 ```rust
-midi::release_note(&mut session, 0, 60)?;
+midi::release_note(&mut session, MidiChannel::new(0)?, Pitch::MIDDLE_C)?;
 ```
 
 ### `send`
@@ -93,23 +94,25 @@ midi::send(&mut session, MidiMessage::control_change(MidiChannel::new(0)?, 1, 64
 ### `connect_input`
 
 ```rust
-pub fn connect_input(session: &mut Session, port_index: usize) -> Result<()>
+pub fn connect_input(session: &mut Session, port: &MidiInputId) -> Result<()>
 ```
 
 *Feature `midi-io`.*
 
-Connects a hardware MIDI input (an index from `devices::midi_inputs`) to the
+Connects a hardware MIDI input (an id from `devices::midi_inputs`) to the
 engine. Its notes land at the start of the block they arrive in and play on
-every monitoring track. The connection lives in `Session::midi_inputs` and
-closes when removed from there.
+every monitoring track. The id is the system's own, so one saved from an
+earlier run finds the same keyboard. The connection lives in
+`Session::midi_inputs` until `disconnect_input`. A port already connected is
+refused.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
-- `port_index: usize` — the port's `index` from `devices::midi_inputs()`, a snapshot that changes when devices are plugged in
+- `port: &MidiInputId` — a `MidiInputId` from `devices::midi_inputs()`, or one saved from an earlier run (`MidiInputId::from(saved)`)
 
 **Returns** `Result<()>` — nothing
 
-**Errors** no port at that index; the port cannot be opened.
+**Errors** that port is already connected; no port has that id now (`DeviceNotFound`); the port cannot be opened.
 
 **Undo** none: not an edit.
 
@@ -118,6 +121,35 @@ closes when removed from there.
 **Example**
 
 ```rust
-for port in devices::midi_inputs()? { midi::connect_input(&mut session, port.index)?; }
+for port in devices::midi_inputs()? { midi::connect_input(&mut session, &port.id)?; }
+```
+
+### `disconnect_input`
+
+```rust
+pub fn disconnect_input(session: &mut Session, port: &MidiInputId) -> Result<()>
+```
+
+*Feature `midi-io`.*
+
+Disconnects a MIDI input `connect_input` connected: its notes stop at once
+and the engine's place for it is free for the next port.
+
+**Takes**
+- `session: &mut Session` — the open session, borrowed mutably
+- `port: &MidiInputId` — the `MidiInputId` `connect_input` was given
+
+**Returns** `Result<()>` — nothing
+
+**Errors** that port is not connected.
+
+**Undo** none: not an edit.
+
+**Made of** removing the `MidiInputBridge` from `Session::midi_inputs` → `MidiInputBridge::close` (the engine sees the queue abandoned).
+
+**Example**
+
+```rust
+midi::disconnect_input(&mut session, &port.id)?;
 ```
 

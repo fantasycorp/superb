@@ -608,7 +608,7 @@ unsafe extern "C" fn out_events_try_push(
             // SAFETY: the type and the size say this is a parameter value.
             let e = unsafe { &*(event as *const clap_event_param_value) };
             PluginChange::Value {
-                id: e.param_id,
+                id: e.param_id.into(),
                 value: e.value,
             }
         }
@@ -618,9 +618,13 @@ unsafe extern "C" fn out_events_try_push(
             // SAFETY: the type and the size say this is a parameter gesture.
             let e = unsafe { &*(event as *const clap_event_param_gesture) };
             if hdr.type_ == CLAP_EVENT_PARAM_GESTURE_BEGIN {
-                PluginChange::Touched { id: e.param_id }
+                PluginChange::Touched {
+                    id: e.param_id.into(),
+                }
             } else {
-                PluginChange::Released { id: e.param_id }
+                PluginChange::Released {
+                    id: e.param_id.into(),
+                }
             }
         }
         // Anything else (note ends) is accepted and dropped.
@@ -802,7 +806,7 @@ impl ClapPlugin {
                 continue;
             }
             self.params.push(ParamInfo {
-                id: info.id,
+                id: info.id.into(),
                 name: fixed_to_string(&info.name),
                 module: fixed_to_string(&info.module),
                 min: info.min_value,
@@ -926,14 +930,14 @@ impl PluginInstance for ClapPlugin {
     }
 
     fn set_param_at(&mut self, id: u32, value: f64, frame: u32) -> Result<()> {
-        let index = self
-            .params
-            .iter()
-            .position(|p| p.id == id)
-            .ok_or(SuperbError::NotFound {
-                kind: "param",
-                id: id as u64,
-            })?;
+        let index =
+            self.params
+                .iter()
+                .position(|p| p.id.raw() == id)
+                .ok_or(SuperbError::NotFound {
+                    kind: "param",
+                    id: id as u64,
+                })?;
         let event = ClapEvent::Param(clap_event_param_value {
             header: header(
                 size_of::<clap_event_param_value>(),
@@ -1401,7 +1405,7 @@ mod tests {
         let gain = &p.params()[0];
         assert_eq!(
             (
-                gain.id,
+                gain.id.raw(),
                 gain.name.as_str(),
                 gain.min,
                 gain.max,
@@ -1587,9 +1591,12 @@ mod tests {
         assert_eq!(
             seen,
             [
-                PluginChange::Touched { id: 7 },
-                PluginChange::Value { id: 7, value: 0.25 },
-                PluginChange::Released { id: 7 },
+                PluginChange::Touched { id: 7.into() },
+                PluginChange::Value {
+                    id: 7.into(),
+                    value: 0.25
+                },
+                PluginChange::Released { id: 7.into() },
             ]
         );
         seen.clear();

@@ -71,7 +71,7 @@ for p in plugin::params(&mut session, verb)? {
 ### `param`
 
 ```rust
-pub fn param(session: &mut Session, insert: InsertId, param: u32, value: f64) -> Result<()>
+pub fn param( session: &mut Session, insert: InsertId, param: PluginParamId, value: f64, ) -> Result<()>
 ```
 
 Sets one parameter of a plugin, by the id `params` lists, to a plain value
@@ -81,7 +81,7 @@ inside its range. Heard at the plugin's next block. Moves within
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `insert: InsertId` — the insert's id, from `insert::add` or `track.inserts()`
-- `param: u32` — the parameter's id, from `plugin::params`
+- `param: PluginParamId` — a `PluginParamId`: `ParamInfo::id` from `plugin::params`, or `PluginParamId::new(n)` for the plugin's own number
 - `value: f64` — a plain value inside the parameter's range
 
 **Returns** `Result<()>` — nothing
@@ -101,7 +101,7 @@ plugin::param(&mut session, verb, mix.id, 0.3)?;
 ### `value`
 
 ```rust
-pub fn value(session: &mut Session, insert: InsertId, param: u32) -> Result<f64>
+pub fn value(session: &mut Session, insert: InsertId, param: PluginParamId) -> Result<f64>
 ```
 
 The value a parameter has right now, read from the plugin: what `param` set,
@@ -110,7 +110,7 @@ or what the plugin moved it to itself.
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `insert: InsertId` — the insert's id, from `insert::add` or `track.inserts()`
-- `param: u32` — the parameter's id, from `plugin::params`
+- `param: PluginParamId` — a `PluginParamId`, from `plugin::params`
 
 **Returns** `Result<f64>` — the parameter's value as the plugin reports it now
 

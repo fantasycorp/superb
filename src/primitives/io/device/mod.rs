@@ -22,6 +22,7 @@
 
 use crate::primitives::buffers::PlanarBuffer;
 use crate::primitives::{Result, SuperbError};
+use cpal::traits::DeviceTrait;
 use cpal::{FromSample, Sample};
 
 mod input;
@@ -30,11 +31,73 @@ mod output;
 pub use input::{input_devices, run_capture, InputConfig, InputStream};
 pub use output::{output_devices, run_engine, OutputConfig, OutputStream};
 
+/// Which audio device, as the host names it for good: the backend's own
+/// device id (a CoreAudio UID, a WASAPI endpoint id, an ALSA PCM name), not
+/// its display name, which two devices can share and a driver update can
+/// change. Save it (`to_string`, `From<String>`) to open the same device
+/// next time.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DeviceId(String);
+
+impl DeviceId {
+    /// The id as the host wrote it.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for DeviceId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<String> for DeviceId {
+    fn from(id: String) -> Self {
+        Self(id)
+    }
+}
+
+impl From<&str> for DeviceId {
+    fn from(id: &str) -> Self {
+        Self(id.to_owned())
+    }
+}
+
+/// The id of `device`: the host's own, or, for a host that has none, its
+/// name behind `name:`.
+pub(crate) fn device_id(device: &cpal::Device) -> DeviceId {
+    match device.id() {
+        Ok(id) => DeviceId(id.to_string()),
+        Err(_) => DeviceId(format!(
+            "name:{}",
+            device
+                .description()
+                .map(|d| d.name().to_owned())
+                .unwrap_or_default()
+        )),
+    }
+}
+
+/// The device among `devices` whose id is `id`.
+pub(crate) fn find_device(
+    mut devices: impl Iterator<Item = cpal::Device>,
+    id: &DeviceId,
+) -> Result<cpal::Device> {
+    devices
+        .find(|d| device_id(d) == *id)
+        .ok_or_else(|| SuperbError::DeviceNotFound {
+            name: id.to_string(),
+        })
+}
+
 /// Description of an input or output device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceInfo {
-    /// Human readable device name (pass to [`OutputConfig::device_name`] /
-    /// [`InputConfig::device_name`]).
+    /// The device's stable id (pass to [`OutputConfig::device`] /
+    /// [`InputConfig::device`]).
+    pub id: DeviceId,
+    /// Human readable device name, for showing.
     pub name: String,
     /// `true` for the host's default device of that direction.
     pub is_default: bool,

@@ -77,6 +77,6 @@ pub mod vst3;
 
 pub use model::{
     AudioPortLayout, ParamChange, ParamInfo, PluginChange, PluginControl, PluginDescriptor,
-    PluginFormat, PluginInstance,
+    PluginFormat, PluginInstance, PluginParamId,
 };
 pub use node::PluginNode;

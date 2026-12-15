@@ -813,8 +813,8 @@ impl Command<Memory> for TrimClip {
         let before = (clip.start(), clip.length(), clip.source.clone());
         let moved = self.start.samples() - before.0.samples();
         let source = match &clip.source {
-            ClipSource::Audio { path, offset } => ClipSource::Audio {
-                path: path.clone(),
+            ClipSource::Audio { key, offset } => ClipSource::Audio {
+                key: key.clone(),
                 offset: TimeDuration::from_samples((offset.samples() + moved).max(0)),
             },
             ClipSource::Midi { notes } if moved != 0 => {
@@ -905,8 +905,8 @@ impl Command<Memory> for SplitClip {
         let left_length = TimeDuration::from_samples(self.at.samples() - clip.start().samples());
         let right_length = TimeDuration::from_samples(clip.end().samples() - self.at.samples());
         let right_source = match &clip.source {
-            ClipSource::Audio { path, offset } => ClipSource::Audio {
-                path: path.clone(),
+            ClipSource::Audio { key, offset } => ClipSource::Audio {
+                key: key.clone(),
                 offset: TimeDuration::from_samples(offset.samples() + left_length.samples()),
             },
             ClipSource::Midi { notes } => {

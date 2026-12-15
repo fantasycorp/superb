@@ -27,16 +27,45 @@ use midir::{Ignore, MidiInput, MidiInputConnection};
 use crate::primitives::midi::event::TimestampedMessage;
 use crate::primitives::midi::message::MidiMessage;
 
+/// Which MIDI input port, as the system names it for good: the backend's
+/// own port id (a CoreMIDI unique id, an ALSA `client:port`, a Windows
+/// device path), not a place in a list. It survives other ports coming and
+/// going, so an application can save it and connect to the same keyboard
+/// next time; `to_string` and `From<String>` carry it through a settings
+/// file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MidiInputId(String);
+
+impl MidiInputId {
+    /// The id as the backend wrote it.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for MidiInputId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<String> for MidiInputId {
+    fn from(id: String) -> Self {
+        Self(id)
+    }
+}
+
+impl From<&str> for MidiInputId {
+    fn from(id: &str) -> Self {
+        Self(id.to_owned())
+    }
+}
+
 /// Metadata about a MIDI input port visible to the system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MidiPortInfo {
-    /// Index into the list returned by [`list_input_ports`], to be passed to
-    /// [`MidiInputBridge::connect`].
-    ///
-    /// This index is a snapshot: it is not stable across hotplug events, so
-    /// re-list ports before reconnecting if the device topology may have
-    /// changed.
-    pub index: usize,
+    /// The port's stable id, to pass to [`MidiInputBridge::connect`].
+    pub id: MidiInputId,
     /// Human-readable port name (e.g. `"IAC Driver Bus 1"`).
     pub name: String,
 }
@@ -57,7 +86,10 @@ pub fn list_input_ports() -> Result<Vec<MidiPortInfo>> {
         let name = midi_in
             .port_name(port)
             .unwrap_or_else(|_| format!("port {index}"));
-        out.push(MidiPortInfo { index, name });
+        out.push(MidiPortInfo {
+            id: MidiInputId(port.id()),
+            name,
+        });
     }
     Ok(out)
 }
@@ -69,12 +101,13 @@ pub fn list_input_ports() -> Result<Vec<MidiPortInfo>> {
 /// stops the callback thread.
 pub struct MidiInputBridge {
     connection: MidiInputConnection<()>,
+    id: MidiInputId,
     port_name: String,
     dropped: Arc<AtomicUsize>,
 }
 
 impl MidiInputBridge {
-    /// Connects to input port `port_index` (as listed by [`list_input_ports`])
+    /// Connects to the input port `port` (an id from [`list_input_ports`])
     /// and returns the bridge together with the consuming half of a fresh
     /// SPSC queue of capacity `queue_capacity`.
     ///
@@ -87,9 +120,9 @@ impl MidiInputBridge {
     /// # Errors
     /// Returns [`SuperbError::Device`] if the MIDI backend cannot be
     /// initialised or the port cannot be opened, or
-    /// [`SuperbError::NotFound`] if `port_index` is out of range.
+    /// [`SuperbError::DeviceNotFound`] if no port has that id now.
     pub fn connect(
-        port_index: usize,
+        port: &MidiInputId,
         queue_capacity: usize,
     ) -> Result<(MidiInputBridge, Consumer<TimestampedMessage>)> {
         let mut midi_in = MidiInput::new("superb-midi-input").map_err(|e| {
@@ -97,14 +130,14 @@ impl MidiInputBridge {
         })?;
         midi_in.ignore(Ignore::None);
 
-        let ports = midi_in.ports();
-        let port = ports.get(port_index).ok_or(SuperbError::NotFound {
-            kind: "midi_input_port",
-            id: port_index as u64,
-        })?;
-        let port_name = midi_in
-            .port_name(port)
-            .unwrap_or_else(|_| format!("port {port_index}"));
+        let id = port.clone();
+        let port =
+            midi_in
+                .find_port_by_id(id.as_str())
+                .ok_or_else(|| SuperbError::DeviceNotFound {
+                    name: format!("MIDI input {id}"),
+                })?;
+        let port_name = midi_in.port_name(&port).unwrap_or_else(|_| id.to_string());
 
         let (mut producer, consumer) = spsc::channel::<TimestampedMessage>(queue_capacity);
         let dropped = Arc::new(AtomicUsize::new(0));
@@ -112,7 +145,7 @@ impl MidiInputBridge {
 
         let connection = midi_in
             .connect(
-                port,
+                &port,
                 "superb-midi-in",
                 move |timestamp_us, bytes, _data: &mut ()| {
                     if let Ok(message) = MidiMessage::from_bytes(bytes) {
@@ -134,11 +167,17 @@ impl MidiInputBridge {
         Ok((
             MidiInputBridge {
                 connection,
+                id,
                 port_name,
                 dropped,
             },
             consumer,
         ))
+    }
+
+    /// The id of the connected port.
+    pub fn id(&self) -> &MidiInputId {
+        &self.id
     }
 
     /// Name of the connected port.
@@ -179,7 +218,9 @@ mod tests {
     fn connect_to_first_available_port() {
         let ports = list_input_ports().expect("MIDI backend available");
         assert!(!ports.is_empty(), "no MIDI input ports found");
-        let (bridge, _consumer) = MidiInputBridge::connect(0, 64).expect("connect to first port");
+        let (bridge, _consumer) =
+            MidiInputBridge::connect(&ports[0].id, 64).expect("connect to first port");
+        assert_eq!(bridge.id(), &ports[0].id);
         assert_eq!(bridge.dropped(), 0);
         assert!(!bridge.port_name().is_empty());
         bridge.close();
@@ -187,14 +228,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a real MIDI input device and backend, not available in CI"]
-    fn connect_rejects_out_of_range_port_index() {
-        let err = MidiInputBridge::connect(usize::MAX, 8).err().unwrap();
-        assert!(matches!(
-            err,
-            SuperbError::NotFound {
-                kind: "midi_input_port",
-                ..
-            }
-        ));
+    fn connect_rejects_an_unknown_port() {
+        let err = MidiInputBridge::connect(&MidiInputId::from("no such port"), 8)
+            .err()
+            .unwrap();
+        assert!(matches!(err, SuperbError::DeviceNotFound { .. }));
     }
 }

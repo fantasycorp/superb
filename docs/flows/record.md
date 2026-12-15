@@ -79,12 +79,12 @@ fn main() -> Result<()> {
 | `stop(session) -> Vec<ClipId>` | stop, finish the files, place the clips; one undo step |
 | `punch_in` / `punch_out(session, Option<at>)` | where the next recording drops in and out; edits |
 | `collect(session) -> frames` | drain the queue into the files; `render_blocks` calls it, a device recording has its own thread |
-| `unfinished(session) -> Vec<PathBuf>` | files a crash left behind |
+| `unfinished(session) -> Vec<AudioKey>` | files a crash left behind |
 | `recover(session) -> Vec<ClipId>` | finish them and place their clips |
 
 | `Source` | records from |
 |---|---|
-| `Source::Device(Option<name>)` | the audio input (`devices::input`, opened if needed); feature `devices` |
+| `Source::Device(Option<DeviceId>)` | the audio input (`devices::input`, opened if needed); feature `devices` |
 | `Source::Queue { blocks, channels }` | a capture queue you push into (`capture_queue` gives both ends) |
 
 `session.recording` holds the `Recording` while it runs: `frames()`,

@@ -117,7 +117,7 @@ use crate::primitives::plugins::{AudioPortLayout, ParamChange, PluginChange, Plu
 ///     active: false,
 ///     desc: PluginDescriptor::new(PluginFormat::Clap, "superb.mock.gain", "Mock Gain"),
 ///     params: vec![ParamInfo {
-///         id: 1,
+///         id: 1.into(),
 ///         name: "Gain".into(),
 ///         module: String::new(),
 ///         min: 0.0,
@@ -370,7 +370,7 @@ impl Node for PluginNode {
             // reported from the audio thread.
             let _ = held
                 .instance
-                .set_param_at(change.id, change.value, change.frame);
+                .set_param_at(change.id.raw(), change.value, change.frame);
         }
         if bypass {
             return through(output);
@@ -416,7 +416,7 @@ pub(crate) mod tests {
             Self {
                 desc: PluginDescriptor::new(PluginFormat::Clap, "superb.mock.gain", "Mock Gain"),
                 params: vec![ParamInfo {
-                    id: 1,
+                    id: 1.into(),
                     name: "Gain".into(),
                     module: String::new(),
                     min: 0.0,

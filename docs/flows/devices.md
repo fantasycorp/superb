@@ -19,13 +19,13 @@ fn main() -> Result<()> {
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 
     for d in devices::outputs()? {
-        println!("{}{} ({} ch)", d.name, if d.is_default { " *" } else { "" }, d.max_channels);
+        println!("{}{} ({} ch) {}", d.name, if d.is_default { " *" } else { "" }, d.max_channels, d.id);
     }
     for d in devices::inputs()? {
         println!("{}{}", d.name, if d.is_default { " *" } else { "" });
     }
     for p in devices::midi_inputs()? {                    // MIDI ports, feature `midi-io`
-        println!("{}: {}", p.index, p.name);
+        println!("{}: {}", p.id, p.name);
     }
 
     devices::output(&mut session, None)?;                 // the default output drives the engine
@@ -39,7 +39,10 @@ fn main() -> Result<()> {
     record::stop(&mut session)?;
 
     devices::close_output(&mut session)?;                 // the engine keeps its position
-    devices::output(&mut session, Some("Headphones"))?;   // and moves to another device
+    let outputs = devices::outputs()?;
+    if let Some(phones) = outputs.iter().find(|d| d.name.contains("Headphones")) {
+        devices::output(&mut session, Some(&phones.id))?; // and moves to another device
+    }
     devices::close_input(&mut session)?;
     Ok(())
 }
@@ -51,12 +54,12 @@ fn main() -> Result<()> {
 
 | verb | feature | does |
 |---|---|---|
-| `outputs()` / `inputs()` | `devices` | `DeviceInfo` list: `name`, `is_default`, `max_channels` (0 when unknown) |
-| `output(session, Option<name>)` | `devices` | play through that device; `None` for the default |
+| `outputs()` / `inputs()` | `devices` | `DeviceInfo` list: `id`, `name`, `is_default`, `max_channels` (0 when unknown) |
+| `output(session, Option<&DeviceId>)` | `devices` | play through that device; `None` for the default |
 | `close_output(session)` | `devices` | take the audio thread back; refused while recording |
-| `input(session, Option<name>)` | `devices` | open the input monitoring hears and `Source::Device` records from |
+| `input(session, Option<&DeviceId>)` | `devices` | open the input monitoring hears and `Source::Device` records from |
 | `close_input(session)` | `devices` | refused while a device recording runs |
-| `midi_inputs()` | `midi-io` | MIDI input ports: `index`, `name` |
+| `midi_inputs()` | `midi-io` | MIDI input ports: `id` (a `MidiInputId`), `name` |
 
 Every signature, argument, error and undo step: [devices reference](devices.ref.md).
 
@@ -67,4 +70,9 @@ Every signature, argument, error and undo step: [devices reference](devices.ref.
   session keeps its engine, so try another device or carry on without.
 * One input per session. Close it and open again to change device.
 * Device lists are a snapshot; list again after plugging something in.
+* A `DeviceId` or `MidiInputId` is the system's own id for the device, not
+  its place in the list or its display name, so it still finds the same
+  device after others come and go. Save it (`to_string()`) and make it
+  again (`DeviceId::from(saved)`) to open the same device next time; one
+  that is not there is `SuperbError::DeviceNotFound`.
 * While a device drives the engine, `render_blocks` is not available.

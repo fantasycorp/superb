@@ -199,7 +199,7 @@ note("track::peak", returns="`Some([left, right])` as linear amplitude since the
 # ---- clip ----
 note("clip::add", returns="the new clip's id", errors="audio not in `session.audio` under that key; no notes; a bus", undo=ONE + REB,
      example='let lead = session::import_audio(&mut session, "/music/lead.wav", None)?;\nlet c = clip::add(&mut session, vox, lead.key, TimePosition::from_seconds(4.0, rate))?;\nlet m = clip::add(&mut session, keys, vec![MidiNote { beat: 0.0, length: 1.0, note: 60, velocity: 100, channel: 0 }], TimePosition::ZERO)?;',
-     content="audio: the key the audio is held under in `session.audio` (`&str`, `String`, `PathBuf`), from `session::import_audio` or a recording; MIDI: a `Vec<MidiNote>` with beats from the clip start")
+     content="audio: the `AudioKey` the audio is held under in `session.audio` (or a `&str`, `String` or `PathBuf` naming it), from `session::import_audio` or a recording; MIDI: a `Vec<MidiNote>` with beats from the clip start")
 note("clip::move_to", returns="nothing", errors="an unknown clip or track; a bus", undo=DRAG + REB, example="clip::move_to(&mut session, c, vox, TimePosition::from_seconds(8.0, rate))?;   // same track, later\nclip::move_to(&mut session, c, gtr, TimePosition::from_seconds(8.0, rate))?;   // another track",
      track="the track to put it on; its own to move in time only")
 note("clip::split", returns="the id of the right half; the left keeps the clip's id", errors="an unknown clip; a position outside the clip", undo=ONE + REB, example="let right = clip::split(&mut session, c, transport::playhead(&session))?;")
@@ -269,28 +269,30 @@ note("plugin::params", returns="one `ParamInfo` per parameter, in the plugin's o
      example="for p in plugin::params(&mut session, verb)? {\n    println!(\"{} {}\", p.id, p.name);\n}")
 note("plugin::param", returns="nothing", errors="an unknown insert or parameter; a value outside the parameter's `min..=max` or not finite; a plugin that could not be loaded", undo=DRAG + "; the running plugin gets the value at its next block, and an undo sends the old one",
      example="plugin::param(&mut session, verb, mix.id, 0.3)?;",
-     param="the parameter's id, from `plugin::params`", value="a plain value inside the parameter's range")
+     param="a `PluginParamId`: `ParamInfo::id` from `plugin::params`, or `PluginParamId::new(n)` for the plugin's own number", value="a plain value inside the parameter's range")
 note("plugin::value", returns="the parameter's value as the plugin reports it now", errors="an unknown insert or parameter; a plugin that could not be loaded; a format that cannot be read while it runs", undo=NONE,
-     example="let wet = plugin::value(&mut session, verb, mix.id)?;", param="the parameter's id, from `plugin::params`")
+     example="let wet = plugin::value(&mut session, verb, mix.id)?;", param="a `PluginParamId`, from `plugin::params`")
 note("plugin::changes", returns="each `PluginChange` the plugin reported since the last call, in order: `Touched { id }`, `Value { id, value }`, `Released { id }`. Empty when it changed nothing", errors="an unknown insert; an insert that is not a plugin; a plugin that could not be loaded", undo=DRAG + ", for each value the plugin reports; the value is not sent back to the plugin, and an undo sends the one before",
      example="for change in plugin::changes(&mut session, verb)? {\n    if let PluginChange::Value { id, value } = change {\n        println!(\"{id} is now {value}\");\n    }\n}")
 note("plugin::missing", returns="each plugin insert whose plugin is not loaded, with the error the loader gave", errors="never; a query", undo="none",
      example="for (insert, why) in plugin::missing(&session) {\n    println!(\"{insert:?}: {why}\");\n}")
 
 # ---- midi ----
-note("midi::play_note", returns="nothing", errors="a channel above 15, a note or velocity above 127; the MIDI queue is full", undo=NONE, example="midi::play_note(&mut session, 0, 60, 100)?;   // middle C on channel 1",
-     channel="the MIDI channel, `0..=15`", note="the MIDI note number, `0..=127` (60 is middle C)", velocity="`1..=127`; `0` releases the note")
-note("midi::release_note", returns="nothing", errors="a channel above 15 or a note above 127; the MIDI queue is full", undo=NONE, example="midi::release_note(&mut session, 0, 60)?;",
-     channel="the MIDI channel, `0..=15`", note="the MIDI note number")
+note("midi::play_note", returns="nothing", errors="the MIDI queue is full (out-of-range values are refused where they are made)", undo=NONE, example="midi::play_note(&mut session, MidiChannel::new(0)?, Pitch::MIDDLE_C, Velocity::new(100)?)?;   // middle C on channel 1",
+     channel="a `MidiChannel` (`MidiChannel::new(0..=15)`)", pitch="a `Pitch`: `Pitch::new(0..=127)`, `Pitch::MIDDLE_C` (60), `Pitch::A4` (69)", velocity="a `Velocity` (`Velocity::new(0..=127)`); `0` releases the note")
+note("midi::release_note", returns="nothing", errors="the MIDI queue is full", undo=NONE, example="midi::release_note(&mut session, MidiChannel::new(0)?, Pitch::MIDDLE_C)?;",
+     channel="a `MidiChannel`", pitch="the `Pitch` to release")
 note("midi::send", returns="nothing", errors="the MIDI queue is full", undo=NONE, example="midi::send(&mut session, MidiMessage::control_change(MidiChannel::new(0)?, 1, 64)?)?;",
      message="any `MidiMessage`")
-note("midi::connect_input", returns="nothing", errors="no port at that index; the port cannot be opened", undo=NONE, example="for port in devices::midi_inputs()? { midi::connect_input(&mut session, port.index)?; }",
-     port_index="the port's `index` from `devices::midi_inputs()`, a snapshot that changes when devices are plugged in")
+note("midi::connect_input", returns="nothing", errors="that port is already connected; no port has that id now (`DeviceNotFound`); the port cannot be opened", undo=NONE, example="for port in devices::midi_inputs()? { midi::connect_input(&mut session, &port.id)?; }",
+     port="a `MidiInputId` from `devices::midi_inputs()`, or one saved from an earlier run (`MidiInputId::from(saved)`)")
+note("midi::disconnect_input", returns="nothing", errors="that port is not connected", undo=NONE, example="midi::disconnect_input(&mut session, &port.id)?;",
+     port="the `MidiInputId` `connect_input` was given")
 
 # ---- record ----
 note("record::start", returns="nothing; `session.recording` holds the recording until `stop`", errors="a recording already running; no armed track; the device input cannot be opened; the command queue is full", undo=NONE + " until `stop`",
      example="record::start(&mut session, record::Source::Device(None))?;   // the default input\n// ... play ...\nlet clips = record::stop(&mut session)?;",
-     source="`Source::Device(Some(name))` or `Source::Device(None)` for the default input (feature `devices`); `Source::Queue { blocks, channels }` for audio you push yourself")
+     source="`Source::Device(Some(id))` (a `DeviceId` from `devices::inputs()`) or `Source::Device(None)` for the default input (feature `devices`); `Source::Queue { blocks, channels }` for audio you push yourself")
 note("record::punch_in", returns="nothing", errors="never in practice", undo=DRAG, example="record::punch_in(&mut session, Some(TimePosition::from_seconds(16.0, rate)))?;", at="`Some(position)` where the next recording drops in; `None` clears it")
 note("record::punch_out", returns="nothing", errors="never in practice", undo=DRAG, example="record::punch_out(&mut session, Some(TimePosition::from_seconds(24.0, rate)))?;", at="`Some(position)` where the recording drops out; `None` clears it")
 note("record::collect", returns="the audio frames gathered so far, or zero when nothing is recording", errors="never", undo="none", example="let frames = record::collect(&mut session);   // call from a timer while a device drives the engine")
@@ -315,15 +317,15 @@ note("export::bounce", returns="the rendered audio, also written to `path`", err
 note("export::stems", returns="the `StemSet`: name, rate, bit depth, start, frames, and per file its source, output, peak, true peak and loudness; the same as `manifest.json` beside the files", errors="nothing to bounce (no clips after `start` and no length given); the name is already used; a file cannot be written; `SuperbError::Cancelled` when its `progress` is cancelled (the folder is removed)",
      undo=NONE, example='let set = export::stems(&mut session, "final", Stems::default())?;   // stems/final/: one file per strip, mix.wav, manifest.json\nfor stem in &set.stems { println!("{} {:?} LUFS", stem.file, stem.loudness_lufs); }',
      name="the set's name and folder under `stems/`; characters a file name cannot hold become `-`", what="a `Stems`: where to start, how long (or to the end of the last clip), 24-bit PCM by default, and an optional `Progress` (frames) to watch or cancel it")
-note("devices::outputs", returns="every audio output device: name, whether it is the default, channels when known", errors="the audio host cannot be reached", undo="none", example="for d in devices::outputs()? { println!(\"{}{}\", d.name, if d.is_default { \" (default)\" } else { \"\" }); }")
+note("devices::outputs", returns="every audio output device: its stable `id` (a `DeviceId`), name, whether it is the default, channels when known", errors="the audio host cannot be reached", undo="none", example="for d in devices::outputs()? { println!(\"{}{}\", d.name, if d.is_default { \" (default)\" } else { \"\" }); }")
 note("devices::inputs", returns="every audio input device, the same way", errors="the audio host cannot be reached", undo="none", example="let inputs = devices::inputs()?;")
 note("devices::output", returns="nothing; `session.output` holds the stream and the audio thread inside it", errors="the audio thread is already on a device (`close_output` first); the device refuses the session's rate, block size or channel count; the mixer cannot be built",
-     undo="none", example="devices::output(&mut session, None)?;                  // the default output drives the engine from here\ndevices::output(&mut session, Some(\"Scarlett 2i2\"))?;", device="`Some(name)` from `outputs()`, or `None` for the default")
-note("devices::close_output", returns="nothing; `session.audio_thread` has the thread back", errors="no device output open; a recording running", undo="none", example="devices::close_output(&mut session)?;\ndevices::output(&mut session, Some(\"Headphones\"))?;   // move to another device")
+     undo="none", example="devices::output(&mut session, None)?;                  // the default output drives the engine from here\nlet saved = DeviceId::from(settings.output_id);   // an id from outputs(), kept between runs\ndevices::output(&mut session, Some(&saved))?;", device="`Some(&id)` with a `DeviceId` from `outputs()` (or one saved from an earlier run), or `None` for the default")
+note("devices::close_output", returns="nothing; `session.audio_thread` has the thread back", errors="no device output open; a recording running", undo="none", example="devices::close_output(&mut session)?;\ndevices::output(&mut session, Some(&headphones.id))?;   // move to another device")
 note("devices::input", returns="nothing; `session.input` holds the stream", errors="an input already open; the device cannot be opened at the session's rate and block size", undo="none",
-     example="devices::input(&mut session, None)?;\ntrack::monitor(&mut session, vox, true)?;   // hear it", device="`Some(name)` from `inputs()`, or `None` for the default")
+     example="devices::input(&mut session, None)?;\ntrack::monitor(&mut session, vox, true)?;   // hear it", device="`Some(&id)` with a `DeviceId` from `inputs()`, or `None` for the default")
 note("devices::close_input", returns="nothing", errors="no input open; a device recording running", undo="none", example="devices::close_input(&mut session)?;")
-note("devices::midi_inputs", returns="every MIDI input port: index and name", errors="the MIDI backend cannot be reached", undo="none", example="for p in devices::midi_inputs()? { println!(\"{}: {}\", p.index, p.name); }")
+note("devices::midi_inputs", returns="every MIDI input port: its stable `id` (a `MidiInputId`) and name", errors="the MIDI backend cannot be reached", undo="none", example="for p in devices::midi_inputs()? { println!(\"{}: {}\", p.id, p.name); }")
 
 def plain(text):
     """Rustdoc links as plain code: [`x`](crate::a::x) and [`x`] -> `x`."""

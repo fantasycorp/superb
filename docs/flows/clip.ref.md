@@ -23,7 +23,7 @@ not in memory, when there are no notes, or when the track is a bus.
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
-- `content: impl Into<ClipSource>` — audio: the key the audio is held under in `session.audio` (`&str`, `String`, `PathBuf`), from `session::import_audio` or a recording; MIDI: a `Vec<MidiNote>` with beats from the clip start
+- `content: impl Into<ClipSource>` — audio: the `AudioKey` the audio is held under in `session.audio` (or a `&str`, `String` or `PathBuf` naming it), from `session::import_audio` or a recording; MIDI: a `Vec<MidiNote>` with beats from the clip start
 - `at: TimePosition` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
 
 **Returns** `Result<ClipId>` — the new clip's id

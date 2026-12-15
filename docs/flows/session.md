@@ -100,6 +100,11 @@ Every signature, argument, error and undo step: [session reference](session.ref.
   and holds. Beat zero takes a change too, so a session can begin with a
   ramp; `tempo` then moves where it begins. The click, MIDI clips and
   the grid follow; audio stays where it is.
+* The audio a session holds (`session.audio`) is keyed by `AudioKey`, a
+  path relative to the folder such as `audio/vocal.wav`. `import_audio`
+  and recordings hand keys back, `clip::add` takes one, and `&str`,
+  `String` and `PathBuf` convert into one. `memory.json` saves it as the
+  plain path it always was.
 * `import_audio` resamples to the session's rate on the way in. With the
   `files` feature it reads WAV, AIFF, FLAC, ALAC, MP3, AAC, Ogg Vorbis, CAF
   and Matroska; without it, a WAV at the session's rate.

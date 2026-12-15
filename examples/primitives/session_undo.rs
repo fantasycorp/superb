@@ -64,7 +64,7 @@ fn main() -> Result<()> {
         TimePosition::ZERO,
         TimeDuration::from_seconds(2.0, rate),
         ClipSource::Audio {
-            path: "loops/break.wav".into(),
+            key: "loops/break.wav".into(),
             offset: TimeDuration::ZERO,
         },
     )?;

@@ -467,16 +467,39 @@ mod tests {
         );
         transport::start(&mut session).unwrap();
         // A note on channel 0 is not for this track; one on channel 1 is.
-        crate::midi::play_note(&mut session, 0, 60, 100).unwrap();
+        crate::midi::play_note(
+            &mut session,
+            crate::primitives::midi::MidiChannel::new(0).unwrap(),
+            crate::primitives::midi::Pitch::new(60).unwrap(),
+            crate::primitives::midi::Velocity::new(100).unwrap(),
+        )
+        .unwrap();
         let other = session::steps::render_blocks(&mut session, 2).unwrap();
         assert!(other.is_silent(), "channel 0 ignored");
-        crate::midi::play_note(&mut session, 1, 60, 100).unwrap();
+        crate::midi::play_note(
+            &mut session,
+            crate::primitives::midi::MidiChannel::new(1).unwrap(),
+            crate::primitives::midi::Pitch::new(60).unwrap(),
+            crate::primitives::midi::Velocity::new(100).unwrap(),
+        )
+        .unwrap();
         let mine = session::steps::render_blocks(&mut session, 2).unwrap();
         assert!(mine.peak() > 0.1, "channel 1 heard");
-        crate::midi::release_note(&mut session, 1, 60).unwrap();
+        crate::midi::release_note(
+            &mut session,
+            crate::primitives::midi::MidiChannel::new(1).unwrap(),
+            crate::primitives::midi::Pitch::new(60).unwrap(),
+        )
+        .unwrap();
         midi_channel(&mut session, keys, None).unwrap();
         transport::start(&mut session).unwrap();
-        crate::midi::play_note(&mut session, 5, 64, 100).unwrap();
+        crate::midi::play_note(
+            &mut session,
+            crate::primitives::midi::MidiChannel::new(5).unwrap(),
+            crate::primitives::midi::Pitch::new(64).unwrap(),
+            crate::primitives::midi::Velocity::new(100).unwrap(),
+        )
+        .unwrap();
         let any = session::steps::render_blocks(&mut session, 2).unwrap();
         assert!(any.peak() > 0.1, "all channels again");
     }

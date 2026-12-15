@@ -38,8 +38,6 @@
 //! cargo run --example session_steps
 //! ```
 
-use std::path::PathBuf;
-
 use superb::primitives::buffers::PlanarBuffer;
 use superb::primitives::io::cache::AudioCache;
 use superb::primitives::io::wav::{self, WavFormat};
@@ -47,7 +45,7 @@ use superb::primitives::io::{offline, Engine};
 use superb::primitives::mixer::SendTap;
 use superb::primitives::session::{Clip, ClipSource, Memory, MidiNote, TrackKind, TrackSend};
 use superb::primitives::transport::Transport;
-use superb::primitives::{Result, SampleRate, TimeDuration, TimePosition};
+use superb::primitives::{AudioKey, Result, SampleRate, TimeDuration, TimePosition};
 use superb::session;
 
 fn main() -> Result<()> {
@@ -68,7 +66,7 @@ fn main() -> Result<()> {
             TimePosition::from_samples(12_000),
             TimeDuration::from_samples(24_000),
             ClipSource::Audio {
-                path: PathBuf::from("audio/tone.wav"),
+                key: AudioKey::from("audio/tone.wav"),
                 offset: TimeDuration::ZERO,
             },
         )?,

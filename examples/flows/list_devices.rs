@@ -29,24 +29,27 @@ fn channels(max: usize) -> String {
 }
 
 fn main() -> Result<()> {
-    // Default host outputs. * is the default (what None selects).
+    // Default host outputs. * is the default (what None selects); the id is
+    // what devices::output takes, and finds the same device next run.
     println!("outputs:");
     for d in devices::outputs()? {
         println!(
-            "  {}{} ({})",
+            "  {}{} ({})  id {}",
             d.name,
             if d.is_default { " *" } else { "" },
-            channels(d.max_channels)
+            channels(d.max_channels),
+            d.id
         );
     }
     // Default host inputs.
     println!("inputs:");
     for d in devices::inputs()? {
         println!(
-            "  {}{} ({})",
+            "  {}{} ({})  id {}",
             d.name,
             if d.is_default { " *" } else { "" },
-            channels(d.max_channels)
+            channels(d.max_channels),
+            d.id
         );
     }
 
@@ -55,7 +58,7 @@ fn main() -> Result<()> {
     {
         println!("MIDI inputs:");
         for p in devices::midi_inputs()? {
-            println!("  {}: {}", p.index, p.name);
+            println!("  {}: {}", p.id, p.name);
         }
     }
     Ok(())

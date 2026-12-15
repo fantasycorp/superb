@@ -431,8 +431,8 @@ fn add_clip_players(
             }
             let node = match &clip.source {
                 ClipSource::Empty => continue,
-                ClipSource::Audio { path, offset } => {
-                    let Some(buffer) = cache.get(path) else {
+                ClipSource::Audio { key, offset } => {
+                    let Some(buffer) = cache.get(key) else {
                         continue;
                     };
                     let mut player = BufferPlayerNode::new(buffer, channels);
@@ -587,7 +587,6 @@ mod tests {
     use crate::primitives::{SampleRate, TimeDuration, TimePosition};
     use crate::track;
     use crate::{session, transport};
-    use std::path::PathBuf;
 
     const R: SampleRate = SampleRate::HZ_48K;
 
@@ -614,7 +613,7 @@ mod tests {
             TimePosition::from_samples(start),
             TimeDuration::from_samples(length),
             ClipSource::Audio {
-                path: PathBuf::from("tone.wav"),
+                key: "tone.wav".into(),
                 offset: TimeDuration::ZERO,
             },
         )
@@ -722,7 +721,7 @@ mod tests {
             TimePosition::from_samples(100),
             TimeDuration::from_samples(100),
             ClipSource::Audio {
-                path: PathBuf::from("missing.wav"),
+                key: "missing.wav".into(),
                 offset: TimeDuration::ZERO,
             },
         )

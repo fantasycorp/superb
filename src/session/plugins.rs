@@ -332,7 +332,7 @@ pub(crate) fn finish_build(session: &mut Session, handles: &mut MixerHandles) {
         for (param, _) in &plugin.sent {
             if !wanted.iter().any(|(p, _)| p == param) {
                 // The stored value is gone: back to the plugin's default.
-                if let Some(info) = plugin.params.iter().find(|i| i.id == *param) {
+                if let Some(info) = plugin.params.iter().find(|i| i.id.raw() == *param) {
                     let _ = live.params.push(ParamChange::new(*param, info.default));
                 }
             }
@@ -394,6 +394,7 @@ pub(crate) fn hear(session: &mut Session) {
         };
         while let Some(change) = changes.pop() {
             if let PluginChange::Value { id: param, value } = change {
+                let param = param.raw();
                 match moved.iter_mut().find(|(i, p, _)| i == id && *p == param) {
                     Some(entry) => entry.2 = value,
                     None => moved.push((*id, param, value)),

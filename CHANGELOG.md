@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `AudioKey` (`primitives::AudioKey`): the name audio is held under in
+  `session.audio` and a clip refers to it by. Reads as a `Path`
+  (`as_path`, `Display`, `Deref<Target = Path>`), converts from `&str`,
+  `String`, `PathBuf` and `&Path`, and is saved as the plain path, so
+  `memory.json` and recording tags are unchanged.
+- `primitives::midi::Pitch` and `Velocity`: a note number and a velocity,
+  checked once (`0..=127`) when made; `Pitch::MIDDLE_C`, `Pitch::A4`,
+  `Velocity::MAX`.
+- `primitives::plugins::PluginParamId`: a plugin parameter's id, the
+  plugin's own number (`new`, `raw`, `From<u32>`).
+- `DeviceId` (`primitives::io::device`, feature `devices`) and
+  `MidiInputId` (`primitives::midi`, feature `midi-io`): the system's own
+  stable id for an audio device or MIDI input port, listed by
+  `devices::outputs`, `inputs` and `midi_inputs`, and saveable as a
+  string.
+- `midi::disconnect_input` (feature `midi-io`). The engine reuses the
+  place of a disconnected MIDI input.
+
 - `session::warnings` and `Warning`: what a call noticed and carried on
   past (audio that did not load on `open`, recordings a crash left
   unfinished, a state change with no state file, a plugin that did not
@@ -68,6 +86,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MissingAudio`, `InvalidState` and `Unsupported`.
 
 ### Changed
+
+- `ClipSource::Audio { path: PathBuf, .. }` is `ClipSource::Audio { key:
+  AudioKey, .. }`; it is still saved as `"path"`. `Imported::key`,
+  `record::unfinished`, `Recording::files`, `SuperbError::MissingAudio`
+  and the `Warning` variants that name audio carry `AudioKey`s.
+  `AudioCache::insert` takes `impl Into<AudioKey>`; `get` still takes a
+  `&Path` (an `&AudioKey` is one).
+- `midi::play_note(session, channel: u8, note: u8, velocity: u8)` is
+  `play_note(session, MidiChannel, Pitch, Velocity)`, and
+  `release_note` takes `(MidiChannel, Pitch)`. Out-of-range values are
+  refused by the constructors, not by the verbs.
+- `plugin::param` and `plugin::value` take a `PluginParamId`;
+  `ParamInfo::id`, `ParamChange::id` and the ids in `PluginChange` are
+  `PluginParamId`s (`ParamChange::new` still takes a `u32`). The
+  `PluginInstance` methods and the stored `Insert` values keep the raw
+  `u32`.
+- `devices::output` and `devices::input` take `Option<&DeviceId>` instead
+  of a device name, and `record::Source::Device` holds an
+  `Option<DeviceId>`. `OutputConfig::device_name` and
+  `InputConfig::device_name` are `device: Option<DeviceId>`, and
+  `DeviceInfo` has an `id`. An id that is not there is
+  `SuperbError::DeviceNotFound`.
+- `midi::connect_input` takes a `&MidiInputId` instead of a port index,
+  and refuses a port already connected. `MidiPortInfo::index` is
+  `MidiPortInfo::id`, `MidiInputBridge::connect` takes a `&MidiInputId`
+  (an unknown one is `DeviceNotFound`, was `NotFound`), and
+  `MidiInputBridge::id` says which port it holds.
 
 - `session::import_audio(session, file)` is
   `import_audio(session, file, progress)`; pass `None` for the old

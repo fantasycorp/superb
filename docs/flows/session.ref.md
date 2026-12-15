@@ -503,7 +503,7 @@ resampled". Whatever the file was, the session stores it as 32-bit float at
 its own rate.
 
 **Fields**
-- `key: PathBuf` — `audio/<name>.wav`: the key a clip refers to the audio by.
+- `key: AudioKey` — `audio/<name>.wav`: the key a clip refers to the audio by.
 - `source_rate: SampleRate` — The file's own sample rate.
 - `source_bits: Option<u32>` — The file's own bits per sample when it has a fixed depth (16, 24, 32); `None` for lossy codecs such as MP3 and AAC, which have none.
 - `channels: usize` — Channels.
@@ -560,11 +560,11 @@ Something the application should tell a person about. The call that noticed
 it carried on; each one is also written to the log.
 
 **Variants**
-- `MissingAudio { key: PathBuf, error: SuperbError }` — A clip's audio could not be loaded when the session was opened: the file is missing, unreadable, or at another sample rate. Its clips play as silence.
-- `UnfinishedRecordings { keys: Vec<PathBuf> }` — Recordings a crash left unfinished, found when the session was opened. `record::recover` places them.
+- `MissingAudio { key: AudioKey, error: SuperbError }` — A clip's audio could not be loaded when the session was opened: the file is missing, unreadable, or at another sample rate. Its clips play as silence.
+- `UnfinishedRecordings { keys: Vec<AudioKey> }` — Recordings a crash left unfinished, found when the session was opened. `record::recover` places them.
 - `StateNotSaved` — State changed while no state file is named, so it will not survive reopening the session (`session::state_file`). Said once per session.
 - `PluginMissing { insert: InsertId, error: SuperbError }` — A plugin insert's plugin could not be loaded. The insert stays in the session, is saved as it was and is left out of the mixer; it is also in `plugin::missing`.
 - `PluginStateRefused { insert: InsertId, error: SuperbError }` — A plugin refused the state saved for it and starts from its defaults.
 - `PluginLeftOutOfBounce { insert: InsertId, error: SuperbError }` — A plugin could not be loaded a second time for a bounce, so the bounce was rendered without it.
-- `RecordingNotRecovered { key: PathBuf, error: SuperbError }` — `record::recover` left an unfinished recording where it is: its track is gone, or its file cannot be repaired, read, or is at another sample rate.
+- `RecordingNotRecovered { key: AudioKey, error: SuperbError }` — `record::recover` left an unfinished recording where it is: its track is gone, or its file cannot be repaired, read, or is at another sample rate.
 - `Dropped { count: usize }` — More warnings arrived than the session keeps (`WARNINGS_KEPT`) before they were asked for; this many of the oldest were dropped. Comes first when it comes.

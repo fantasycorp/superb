@@ -17,7 +17,7 @@ pub fn outputs() -> Result<Vec<DeviceInfo>>
 
 Audio output devices of the default host.
 
-**Returns** `Result<Vec<DeviceInfo>>` — every audio output device: name, whether it is the default, channels when known
+**Returns** `Result<Vec<DeviceInfo>>` — every audio output device: its stable `id` (a `DeviceId`), name, whether it is the default, channels when known
 
 **Errors** the audio host cannot be reached.
 
@@ -58,22 +58,23 @@ let inputs = devices::inputs()?;
 ### `output`
 
 ```rust
-pub fn output(session: &mut Session, device: Option<&str>) -> Result<()>
+pub fn output(session: &mut Session, device: Option<&DeviceId>) -> Result<()>
 ```
 
 *Feature `devices`.*
 
-Plays the session through an output device (`None` for the default, or a
-name from `outputs`): moves the audio thread into a real output stream at
-the session's sample rate, block size and channel count, and starts it. From
-then on the device drives the engine, structural edits rebuild the mixer at
-once, and `session::steps::render_blocks` is unavailable. A device that
-cannot be opened is an error and nothing else: the session keeps its engine
-and plays on without a device.
+Plays the session through an output device (`None` for the default, or an id
+from `outputs`, which finds the same device in a later run): moves the audio
+thread into a real output stream at the session's sample rate, block size
+and channel count, and starts it. From then on the device drives the engine,
+structural edits rebuild the mixer at once, and
+`session::steps::render_blocks` is unavailable. A device that cannot be
+opened is an error and nothing else: the session keeps its engine and plays
+on without a device.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
-- `device: Option<&str>` — `Some(name)` from `outputs()`, or `None` for the default
+- `device: Option<&DeviceId>` — `Some(&id)` with a `DeviceId` from `outputs()` (or one saved from an earlier run), or `None` for the default
 
 **Returns** `Result<()>` — nothing; `session.output` holds the stream and the audio thread inside it
 
@@ -87,7 +88,8 @@ and plays on without a device.
 
 ```rust
 devices::output(&mut session, None)?;                  // the default output drives the engine from here
-devices::output(&mut session, Some("Scarlett 2i2"))?;
+let saved = DeviceId::from(settings.output_id);   // an id from outputs(), kept between runs
+devices::output(&mut session, Some(&saved))?;
 ```
 
 ### `close_output`
@@ -118,18 +120,18 @@ ports stay as they were, `session::steps::render_blocks` works again, and
 
 ```rust
 devices::close_output(&mut session)?;
-devices::output(&mut session, Some("Headphones"))?;   // move to another device
+devices::output(&mut session, Some(&headphones.id))?;   // move to another device
 ```
 
 ### `input`
 
 ```rust
-pub fn input(session: &mut Session, device: Option<&str>) -> Result<()>
+pub fn input(session: &mut Session, device: Option<&DeviceId>) -> Result<()>
 ```
 
 *Feature `devices`.*
 
-Opens the session's audio input (`None` for the default device, or a name
+Opens the session's audio input (`None` for the default device, or an id
 from `inputs`): a stream at the session's sample rate and block size with
 every channel the device has, so any of them can feed a track (the tracks'
 inputs' width, at least two, when the device does not say). From then on a
@@ -139,7 +141,7 @@ session, until `close_input`.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
-- `device: Option<&str>` — `Some(name)` from `inputs()`, or `None` for the default
+- `device: Option<&DeviceId>` — `Some(&id)` with a `DeviceId` from `inputs()`, or `None` for the default
 
 **Returns** `Result<()>` — nothing; `session.input` holds the stream
 
@@ -196,7 +198,7 @@ pub fn midi_inputs() -> Result<Vec<crate::primitives::midi::input::MidiPortInfo>
 
 Hardware MIDI input ports.
 
-**Returns** `Result<Vec<crate::primitives::midi::input::MidiPortInfo>>` — every MIDI input port: index and name
+**Returns** `Result<Vec<crate::primitives::midi::input::MidiPortInfo>>` — every MIDI input port: its stable `id` (a `MidiInputId`) and name
 
 **Errors** the MIDI backend cannot be reached.
 
@@ -207,7 +209,7 @@ Hardware MIDI input ports.
 **Example**
 
 ```rust
-for p in devices::midi_inputs()? { println!("{}: {}", p.index, p.name); }
+for p in devices::midi_inputs()? { println!("{}: {}", p.id, p.name); }
 ```
 
 ## Types

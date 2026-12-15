@@ -95,11 +95,58 @@ impl PluginDescriptor {
     }
 }
 
+/// A plugin parameter's id: the plugin's own numbering (a CLAP
+/// `clap_id`), stable across versions of the plugin and saved with the
+/// session. Kept apart from other numbers so a parameter index, a value or
+/// an insert id cannot be passed where it belongs. Any `u32` is a valid id;
+/// [`ParamInfo::id`] says which ones a plugin has.
+///
+/// ```
+/// use superb::primitives::plugins::PluginParamId;
+///
+/// let gain = PluginParamId::new(7);
+/// assert_eq!(gain.raw(), 7);
+/// assert_eq!(PluginParamId::from(7), gain);
+/// assert_eq!(gain.to_string(), "7");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PluginParamId(u32);
+
+impl PluginParamId {
+    /// The parameter the plugin numbers `id`.
+    pub const fn new(id: u32) -> Self {
+        Self(id)
+    }
+
+    /// The plugin's own number for it.
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for PluginParamId {
+    fn from(id: u32) -> Self {
+        Self(id)
+    }
+}
+
+impl From<PluginParamId> for u32 {
+    fn from(id: PluginParamId) -> Self {
+        id.0
+    }
+}
+
+impl std::fmt::Display for PluginParamId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// One automatable parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParamInfo {
-    /// Stable parameter ID (format-specific numbering).
-    pub id: u32,
+    /// Stable parameter id (the plugin's own numbering).
+    pub id: PluginParamId,
     /// Display name.
     pub name: String,
     /// Grouping path (`"Filter/Envelope"`), empty if none.
@@ -137,13 +184,13 @@ pub struct AudioPortLayout {
 /// use superb::primitives::plugins::ParamChange;
 ///
 /// let now = ParamChange::new(7, 0.5);
-/// assert_eq!((now.id, now.value, now.frame), (7, 0.5, 0));
+/// assert_eq!((now.id.raw(), now.value, now.frame), (7, 0.5, 0));
 /// assert_eq!(now.at(32).frame, 32);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParamChange {
     /// [`ParamInfo::id`].
-    pub id: u32,
+    pub id: PluginParamId,
     /// New plain value in `[min, max]`.
     pub value: f64,
     /// Where in the block the change lands: frames after the start of the
@@ -155,9 +202,9 @@ pub struct ParamChange {
 
 impl ParamChange {
     /// A change that lands at the start of the next block.
-    pub fn new(id: u32, value: f64) -> Self {
+    pub fn new(id: impl Into<PluginParamId>, value: f64) -> Self {
         Self {
-            id,
+            id: id.into(),
             value,
             frame: 0,
         }
@@ -180,7 +227,7 @@ pub enum PluginChange {
     /// The parameter now has this plain value.
     Value {
         /// [`ParamInfo::id`].
-        id: u32,
+        id: PluginParamId,
         /// The value the plugin gave it.
         value: f64,
     },
@@ -188,12 +235,12 @@ pub enum PluginChange {
     /// [`Released`](Self::Released).
     Touched {
         /// [`ParamInfo::id`].
-        id: u32,
+        id: PluginParamId,
     },
     /// The user let go of the parameter's control.
     Released {
         /// [`ParamInfo::id`].
-        id: u32,
+        id: PluginParamId,
     },
 }
 

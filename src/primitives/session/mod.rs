@@ -32,7 +32,7 @@
 //!     "kick loop",
 //!     TimePosition::from_samples(48_000),
 //!     TimeDuration::from_samples(96_000),
-//!     ClipSource::Audio { path: "kick.wav".into(), offset: TimeDuration::ZERO },
+//!     ClipSource::Audio { key: "kick.wav".into(), offset: TimeDuration::ZERO },
 //! ).unwrap();
 //! let clip = memory.add_clip(drums, take).unwrap();
 //! memory.add_marker("verse", TimePosition::from_samples(48_000));

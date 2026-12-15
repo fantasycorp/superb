@@ -24,7 +24,7 @@ pub(crate) struct Files {
 pub(crate) struct Entry {
     pub(super) track: TrackId,
     /// `audio/<track> <n>.wav`, relative to the session folder.
-    pub(super) key: PathBuf,
+    pub(super) key: AudioKey,
     /// The file itself.
     pub(super) path: PathBuf,
     /// Which captured channels it holds, in order.
@@ -36,7 +36,7 @@ pub(crate) struct Entry {
 /// A finished file of a recording.
 pub(crate) struct Finished {
     pub(super) track: TrackId,
-    pub(super) key: PathBuf,
+    pub(super) key: AudioKey,
     pub(super) path: PathBuf,
     pub(super) frames: u64,
 }
@@ -47,7 +47,7 @@ pub(crate) struct Finished {
 pub(crate) struct Tag {
     pub(super) format_version: u32,
     pub(super) track: RawId,
-    pub(super) key: PathBuf,
+    pub(super) key: AudioKey,
     /// Timeline sample of the file's first frame.
     pub(super) started_at: i64,
     /// Where the clip starts.
@@ -211,7 +211,7 @@ impl Files {
 pub(super) struct RecordClip {
     pub(super) add: AddClip,
     pub(super) folder: PathBuf,
-    pub(super) key: PathBuf,
+    pub(super) key: AudioKey,
     pub(super) audio: Arc<PlanarBuffer>,
     pub(super) rate: SampleRate,
 }

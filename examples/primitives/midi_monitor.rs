@@ -1,14 +1,14 @@
 //! Lists MIDI inputs and returns if there are none. Otherwise it listens
-//! for 10 seconds on the port index from the first argument, or port 0,
-//! and prints how many messages a full 1024-deep queue dropped.
+//! for 10 seconds on the port whose id is the first argument, or the first
+//! port, and prints how many messages a full 1024-deep queue dropped.
 //!
 //! ```text
-//! cargo run --example midi_monitor --features midi-io -- [port_index]
+//! cargo run --example midi_monitor --features midi-io -- [port_id]
 //! ```
 
 use std::time::{Duration, Instant};
 
-use superb::primitives::midi::input::{list_input_ports, MidiInputBridge};
+use superb::primitives::midi::input::{list_input_ports, MidiInputBridge, MidiInputId};
 use superb::primitives::midi::TimestampedMessage;
 use superb::primitives::Result;
 
@@ -20,21 +20,19 @@ fn main() -> Result<()> {
         return Ok(());
     }
     for p in &ports {
-        println!("[{}] {}", p.index, p.name);
+        println!("[{}] {}", p.id, p.name);
     }
 
-    // First argument as a port index, otherwise 0.
-    let index = std::env::args()
+    // First argument as a port id, otherwise the first port. The id is the
+    // system's own, so the same argument finds the same port tomorrow.
+    let port = std::env::args()
         .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    if std::env::args().nth(1).is_none() {
-        assert_eq!(index, 0);
-    }
+        .map(MidiInputId::from)
+        .unwrap_or_else(|| ports[0].id.clone());
 
     // The callback pushes into a queue of 1024. This thread drains it
     // for 10 seconds, sleeping 5 ms whenever the queue is empty.
-    let (bridge, mut rx) = MidiInputBridge::connect(index, 1024)?;
+    let (bridge, mut rx) = MidiInputBridge::connect(&port, 1024)?;
     println!("listening on '{}' for 10 s ...", bridge.port_name());
 
     let start = Instant::now();

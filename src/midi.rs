@@ -14,6 +14,7 @@
 //!
 //! ```
 //! use superb::primitives::session::TrackKind;
+//! use superb::primitives::midi::{MidiChannel, Pitch, Velocity};
 //! use superb::primitives::SampleRate;
 //! use superb::{midi, session, track, transport};
 //!
@@ -25,36 +26,47 @@
 //! assert!(session::steps::render_blocks(&mut session, 2)?.is_silent());
 //! // Note 69 is A4, 440 Hz, in equal temperament (notes run `0..=127`,
 //! // from 8.1757989156 Hz to 12543.8539514 Hz).
-//! midi::play_note(&mut session, 0, 69, 100)?;
+//! let first = MidiChannel::new(0)?;
+//! midi::play_note(&mut session, first, Pitch::A4, Velocity::new(100)?)?;
 //! let sounding = session::steps::render_blocks(&mut session, 4)?;
 //! assert!(sounding.peak() > 0.5, "peak {}", sounding.peak());
-//! midi::release_note(&mut session, 0, 69)?;
+//! midi::release_note(&mut session, first, Pitch::A4)?;
 //! let released = session::steps::render_blocks(&mut session, 4)?;
 //! assert!(released.channel(0)[128..].iter().all(|&s| s == 0.0));
 //! let _ = std::fs::remove_dir_all(&folder);
 //! # Ok::<(), superb::primitives::SuperbError>(())
 //! ```
 
-use crate::primitives::midi::{MidiChannel, MidiMessage, TimestampedMessage};
+#[cfg(feature = "midi-io")]
+use crate::primitives::midi::MidiInputId;
+use crate::primitives::midi::{MidiChannel, MidiMessage, Pitch, TimestampedMessage, Velocity};
 use crate::primitives::Result;
 use crate::session::Session;
 
 /// Plays a note on the engine's software input. It sounds at the start of
-/// the next block on every monitoring track. `channel` is `0..=15`, `note`
-/// and `velocity` are `0..=127`; a velocity of `0` releases the note.
+/// the next block on every monitoring track. A velocity of `0` releases
+/// the note. The values are checked when they are made
+/// (`MidiChannel::new`, `Pitch::new`, `Velocity::new`), so the only error
+/// left is a full queue.
 ///
 /// Made of: `MidiMessage::note_on` → [`send`].
-pub fn play_note(session: &mut Session, channel: u8, note: u8, velocity: u8) -> Result<()> {
-    let channel = MidiChannel::new(channel)?;
-    send(session, MidiMessage::note_on(channel, note, velocity)?)
+pub fn play_note(
+    session: &mut Session,
+    channel: MidiChannel,
+    pitch: Pitch,
+    velocity: Velocity,
+) -> Result<()> {
+    send(
+        session,
+        MidiMessage::note_on(channel, pitch.value(), velocity.value())?,
+    )
 }
 
 /// Releases a note started with [`play_note`].
 ///
 /// Made of: `MidiMessage::note_off` → [`send`].
-pub fn release_note(session: &mut Session, channel: u8, note: u8) -> Result<()> {
-    let channel = MidiChannel::new(channel)?;
-    send(session, MidiMessage::note_off(channel, note, 0)?)
+pub fn release_note(session: &mut Session, channel: MidiChannel, pitch: Pitch) -> Result<()> {
+    send(session, MidiMessage::note_off(channel, pitch.value(), 0)?)
 }
 
 /// Queues any MIDI message for the start of the engine's next block.
@@ -67,21 +79,45 @@ pub fn send(session: &mut Session, message: MidiMessage) -> Result<()> {
     })
 }
 
-/// Connects a hardware MIDI input (an index from
+/// Connects a hardware MIDI input (an id from
 /// [`devices::midi_inputs`](crate::devices::midi_inputs)) to the
 /// engine. Its notes land at the start of the block they arrive in and play
-/// on every monitoring track. The connection lives in [`Session::midi_inputs`]
-/// and closes when removed from there.
+/// on every monitoring track. The id is the system's own, so one saved from
+/// an earlier run finds the same keyboard. The connection lives in
+/// [`Session::midi_inputs`] until [`disconnect_input`]. A port already
+/// connected is refused.
 ///
 /// Made of: `MidiInputBridge::connect` → `EngineHandle::send(AddMidiInput)`.
 #[cfg(feature = "midi-io")]
-pub fn connect_input(session: &mut Session, port_index: usize) -> Result<()> {
-    let (bridge, consumer) =
-        crate::primitives::midi::input::MidiInputBridge::connect(port_index, 256)?;
+pub fn connect_input(session: &mut Session, port: &MidiInputId) -> Result<()> {
+    if session.midi_inputs.iter().any(|b| b.id() == port) {
+        return Err(crate::primitives::SuperbError::InvalidState {
+            why: "that MIDI input is already connected",
+        });
+    }
+    let (bridge, consumer) = crate::primitives::midi::input::MidiInputBridge::connect(port, 256)?;
     session
         .engine
         .send(crate::primitives::io::EngineCommand::AddMidiInput(consumer))?;
     session.midi_inputs.push(bridge);
+    Ok(())
+}
+
+/// Disconnects a MIDI input [`connect_input`] connected: its notes stop at
+/// once and the engine's place for it is free for the next port.
+///
+/// Made of: removing the `MidiInputBridge` from [`Session::midi_inputs`] →
+/// `MidiInputBridge::close` (the engine sees the queue abandoned).
+#[cfg(feature = "midi-io")]
+pub fn disconnect_input(session: &mut Session, port: &MidiInputId) -> Result<()> {
+    let at = session
+        .midi_inputs
+        .iter()
+        .position(|b| b.id() == port)
+        .ok_or(crate::primitives::SuperbError::InvalidState {
+            why: "that MIDI input is not connected",
+        })?;
+    session.midi_inputs.remove(at).close();
     Ok(())
 }
 
@@ -109,17 +145,34 @@ mod tests {
         assert!(session::steps::render_blocks(&mut session, 2)
             .unwrap()
             .is_silent());
-        play_note(&mut session, 0, 69, 100).unwrap();
+        play_note(
+            &mut session,
+            MidiChannel::new(0).unwrap(),
+            Pitch::new(69).unwrap(),
+            Velocity::new(100).unwrap(),
+        )
+        .unwrap();
         let sounding = session::steps::render_blocks(&mut session, 4).unwrap();
         assert!(sounding.peak() > 0.5, "peak {}", sounding.peak());
-        release_note(&mut session, 0, 69).unwrap();
+        release_note(
+            &mut session,
+            MidiChannel::new(0).unwrap(),
+            Pitch::new(69).unwrap(),
+        )
+        .unwrap();
         let released = session::steps::render_blocks(&mut session, 4).unwrap();
         assert!(released.channel(0)[128..].iter().all(|&s| s == 0.0));
         // Monitor off: the synth is gone at the next rebuild. State, not an edit.
         let steps = session.history.undo_len();
         track::monitor(&mut session, keys, false).unwrap();
         assert_eq!(session.history.undo_len(), steps);
-        play_note(&mut session, 0, 69, 100).unwrap();
+        play_note(
+            &mut session,
+            MidiChannel::new(0).unwrap(),
+            Pitch::new(69).unwrap(),
+            Velocity::new(100).unwrap(),
+        )
+        .unwrap();
         assert!(session::steps::render_blocks(&mut session, 4)
             .unwrap()
             .is_silent());
@@ -134,14 +187,10 @@ mod tests {
             Err(SuperbError::InvalidArgument { .. })
         ));
         assert!(track::monitor(&mut session, TrackId::from_raw(99), true).is_err());
-        assert!(
-            play_note(&mut session, 16, 60, 100).is_err(),
-            "channel out of range"
-        );
-        assert!(
-            play_note(&mut session, 0, 200, 100).is_err(),
-            "note out of range"
-        );
+        // Out of range is refused where the value is made.
+        assert!(MidiChannel::new(16).is_err(), "channel out of range");
+        assert!(Pitch::new(200).is_err(), "note out of range");
+        assert!(Velocity::new(128).is_err(), "velocity out of range");
         send(&mut session, MidiMessage::TimingClock).unwrap();
     }
 
@@ -151,17 +200,45 @@ mod tests {
         let keys = track::add(&mut session, "keys", TrackKind::Midi).unwrap();
         track::monitor(&mut session, keys, true).unwrap();
         transport::start(&mut session).unwrap();
-        play_note(&mut session, 0, 60, 100).unwrap();
+        play_note(
+            &mut session,
+            MidiChannel::new(0).unwrap(),
+            Pitch::new(60).unwrap(),
+            Velocity::new(100).unwrap(),
+        )
+        .unwrap();
         session::steps::render_blocks(&mut session, 2).unwrap();
-        play_note(&mut session, 0, 64, 90).unwrap();
-        play_note(&mut session, 0, 67, 90).unwrap();
+        play_note(
+            &mut session,
+            MidiChannel::new(0).unwrap(),
+            Pitch::new(64).unwrap(),
+            Velocity::new(90).unwrap(),
+        )
+        .unwrap();
+        play_note(
+            &mut session,
+            MidiChannel::new(0).unwrap(),
+            Pitch::new(67).unwrap(),
+            Velocity::new(90).unwrap(),
+        )
+        .unwrap();
         let sounding = session::steps::render_blocks(&mut session, 4).unwrap();
         assert!(sounding.peak() > 0.4, "peak {}", sounding.peak());
         // 60 is not sounding; its note-off does not silence 67.
-        release_note(&mut session, 0, 60).unwrap();
+        release_note(
+            &mut session,
+            MidiChannel::new(0).unwrap(),
+            Pitch::new(60).unwrap(),
+        )
+        .unwrap();
         let still = session::steps::render_blocks(&mut session, 2).unwrap();
         assert!(still.peak() > 0.4, "peak {}", still.peak());
-        release_note(&mut session, 0, 67).unwrap();
+        release_note(
+            &mut session,
+            MidiChannel::new(0).unwrap(),
+            Pitch::new(67).unwrap(),
+        )
+        .unwrap();
         let released = session::steps::render_blocks(&mut session, 4).unwrap();
         assert!(released.channel(0)[128..].iter().all(|&s| s == 0.0));
     }

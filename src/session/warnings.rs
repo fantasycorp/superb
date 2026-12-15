@@ -9,9 +9,9 @@
 //!
 //! [`session::warnings`]: crate::session::warnings
 
+use crate::primitives::AudioKey;
 use std::collections::VecDeque;
 use std::fmt;
-use std::path::PathBuf;
 
 use crate::primitives::{InsertId, SuperbError};
 
@@ -25,7 +25,7 @@ pub enum Warning {
     /// play as silence.
     MissingAudio {
         /// The key the clips refer to it by (`audio/vox 1.wav`).
-        key: PathBuf,
+        key: AudioKey,
         /// Why it did not load.
         error: SuperbError,
     },
@@ -33,7 +33,7 @@ pub enum Warning {
     /// opened. `record::recover` places them.
     UnfinishedRecordings {
         /// Their keys (`audio/vox 1.wav`).
-        keys: Vec<PathBuf>,
+        keys: Vec<AudioKey>,
     },
     /// State changed while no state file is named, so it will not survive
     /// reopening the session (`session::state_file`). Said once per session.
@@ -68,7 +68,7 @@ pub enum Warning {
     /// sample rate.
     RecordingNotRecovered {
         /// The recording's key (`audio/vox 1.wav`).
-        key: PathBuf,
+        key: AudioKey,
         /// Why.
         error: SuperbError,
     },

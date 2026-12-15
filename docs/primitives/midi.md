@@ -72,7 +72,7 @@ use superb::primitives::midi::{input, timing::FrameMapper};
 use superb::primitives::SampleRate;
 
 let ports = input::list_input_ports()?;
-let (bridge, mut consumer) = input::MidiInputBridge::connect(0, /* queue_capacity */ 256)?;
+let (bridge, mut consumer) = input::MidiInputBridge::connect(&ports[0].id, /* queue_capacity */ 256)?;
 
 let mut mapper = FrameMapper::new(SampleRate::HZ_48K);
 

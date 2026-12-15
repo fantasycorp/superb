@@ -29,7 +29,7 @@ use crate::primitives::buffers::PlanarBuffer;
 #[cfg(feature = "devices")]
 use crate::primitives::io::capture::{capture_queue, CaptureConsumer};
 #[cfg(feature = "devices")]
-use crate::primitives::io::device::{DeviceInfo, InputConfig, InputStream, OutputConfig};
+use crate::primitives::io::device::{DeviceId, DeviceInfo, InputConfig, InputStream, OutputConfig};
 #[cfg(feature = "devices")]
 use crate::primitives::io::{EngineCommand, LiveInput};
 #[cfg(any(feature = "devices", feature = "midi-io"))]
@@ -56,12 +56,12 @@ pub fn inputs() -> Result<Vec<DeviceInfo>> {
 }
 
 /// An output configuration that matches the session: its sample rate, block
-/// size and channel count, on the named device (or the default). The verbs
+/// size and channel count, on the given device (or the default). The verbs
 /// build this themselves so a stream can never mismatch the engine.
 #[cfg(feature = "devices")]
-pub(crate) fn output_config(session: &Session, device: Option<&str>) -> OutputConfig {
+pub(crate) fn output_config(session: &Session, device: Option<&DeviceId>) -> OutputConfig {
     OutputConfig {
-        device_name: device.map(str::to_owned),
+        device: device.cloned(),
         sample_rate: session.memory.sample_rate(),
         channels: session.channels,
         buffer_frames: None,
@@ -70,7 +70,7 @@ pub(crate) fn output_config(session: &Session, device: Option<&str>) -> OutputCo
 }
 
 /// Plays the session through an output device (`None` for the default,
-/// or a name from [`outputs`]): moves the audio thread into a real output
+/// or an id from [`outputs`], which finds the same device in a later run): moves the audio thread into a real output
 /// stream at the session's sample rate, block size and channel count, and
 /// starts it. From then on the device drives the engine, structural edits
 /// rebuild the mixer at once, and
@@ -83,7 +83,7 @@ pub(crate) fn output_config(session: &Session, device: Option<&str>) -> OutputCo
 /// → `AudioThread::run_on_device`; the result is kept in
 /// [`Session::output`] until [`close_output`].
 #[cfg(feature = "devices")]
-pub fn output(session: &mut Session, device: Option<&str>) -> Result<()> {
+pub fn output(session: &mut Session, device: Option<&DeviceId>) -> Result<()> {
     let config = output_config(session, device);
     if session.needs_rebuild {
         crate::session::steps::rebuild(session)?;
@@ -130,15 +130,15 @@ pub fn close_output(session: &mut Session) -> Result<()> {
 }
 
 /// An input configuration at the session's sample rate and block size with
-/// `channels` channels, on the named device (or the default).
+/// `channels` channels, on the given device (or the default).
 #[cfg(feature = "devices")]
 pub(crate) fn input_config(
     session: &Session,
-    device: Option<&str>,
+    device: Option<&DeviceId>,
     channels: usize,
 ) -> InputConfig {
     InputConfig {
-        device_name: device.map(str::to_owned),
+        device: device.cloned(),
         sample_rate: session.memory.sample_rate(),
         channels,
         buffer_frames: None,
@@ -205,8 +205,8 @@ impl core::fmt::Debug for AudioInput {
     }
 }
 
-/// Opens the session's audio input (`None` for the default device, or a
-/// name from [`inputs`]): a stream at the session's sample rate and block
+/// Opens the session's audio input (`None` for the default device, or an
+/// id from [`inputs`]): a stream at the session's sample rate and block
 /// size with every channel the device has, so any of them can feed a track
 /// (the tracks' inputs' width, at least two, when the device does not say). From then on a monitoring audio track
 /// ([`track::monitor`](crate::track::monitor)) hears it through its strip,
@@ -218,7 +218,7 @@ impl core::fmt::Debug for AudioInput {
 /// `InputStream::open_timed` pushing every block to both →
 /// `EngineHandle::send(LiveInput)`; the stream is kept in [`Session::input`].
 #[cfg(feature = "devices")]
-pub fn input(session: &mut Session, device: Option<&str>) -> Result<()> {
+pub fn input(session: &mut Session, device: Option<&DeviceId>) -> Result<()> {
     if session.input.is_some() {
         return Err(SuperbError::InvalidState {
             why: "the audio input is already open",
@@ -227,7 +227,7 @@ pub fn input(session: &mut Session, device: Option<&str>) -> Result<()> {
     let channels = inputs()?
         .iter()
         .find(|d| match device {
-            Some(name) => d.name == name,
+            Some(id) => d.id == *id,
             None => d.is_default,
         })
         .map(|d| d.max_channels)
@@ -309,8 +309,9 @@ mod tests {
     #[test]
     fn configs_follow_the_rig() {
         let session = session::create(session::scratch("dev"), SampleRate::CD, 128).unwrap();
-        let out = output_config(&session, Some("Speakers"));
-        assert_eq!(out.device_name.as_deref(), Some("Speakers"));
+        let speakers = DeviceId::from("BuiltInSpeakerDevice");
+        let out = output_config(&session, Some(&speakers));
+        assert_eq!(out.device.as_ref(), Some(&speakers));
         assert_eq!(out.sample_rate, SampleRate::CD);
         assert_eq!(out.max_block_frames, 128);
         assert_eq!(out.channels, 2);
@@ -329,7 +330,11 @@ mod tests {
     fn a_device_that_does_not_open_leaves_the_engine() {
         let mut session =
             session::create(session::scratch("nodev"), SampleRate::HZ_48K, 64).unwrap();
-        assert!(output(&mut session, Some("no such device, by design")).is_err());
+        let nowhere = DeviceId::from("no such device, by design");
+        assert!(matches!(
+            output(&mut session, Some(&nowhere)),
+            Err(SuperbError::DeviceNotFound { .. })
+        ));
         assert!(session.output.is_none());
         assert!(session.audio_thread.is_some(), "the thread came back");
         let audio = session::steps::render_blocks(&mut session, 2).unwrap();

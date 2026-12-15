@@ -2,15 +2,16 @@
 //!
 //! ```text
 //! midi::play_note / release_note / send
-//! midi::connect_input   (midi-io)
+//! midi::connect_input / disconnect_input   (midi-io)
 //! track::monitor
 //! ```
 //!
 //! ```text
 //! track::monitor(&mut session, keys, true)?;
-//! midi::play_note(&mut session, 0, 60, 100)?;
+//! let first = MidiChannel::new(0)?;
+//! midi::play_note(&mut session, first, Pitch::MIDDLE_C, Velocity::new(100)?)?;
 //! session::steps::render_blocks(&mut session, 8)?;
-//! midi::release_note(&mut session, 0, 60)?;
+//! midi::release_note(&mut session, first, Pitch::MIDDLE_C)?;
 //! ```
 //!
 //! ```text
@@ -18,7 +19,7 @@
 //! cargo run --example midi_keys --features midi-io   # also lists ports
 //! ```
 
-use superb::primitives::midi::{MidiChannel, MidiMessage};
+use superb::primitives::midi::{MidiChannel, MidiMessage, Pitch, Velocity};
 use superb::primitives::session::TrackKind;
 use superb::primitives::{Result, SampleRate};
 use superb::{midi, session, track, transport};
@@ -29,6 +30,7 @@ fn main() -> Result<()> {
     let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
     let mut session = session::create(&folder, rate, 128)?;
     let keys = track::add(&mut session, "keys", TrackKind::Midi)?;
+    let first = MidiChannel::new(0)?;
 
     // Monitor: a synth on the keys strip.
     track::monitor(&mut session, keys, true)?;
@@ -37,30 +39,28 @@ fn main() -> Result<()> {
     session::steps::render_blocks(&mut session, 2)?;
 
     // Note 60. Then 64 and 67: one voice, each replaces the last.
-    midi::play_note(&mut session, 0, 60, 100)?;
+    midi::play_note(&mut session, first, Pitch::MIDDLE_C, Velocity::new(100)?)?;
     let audio = session::steps::render_blocks(&mut session, 8)?;
     println!("note 60, peak {:.3}", audio.peak());
     for note in [64, 67] {
-        midi::play_note(&mut session, 0, note, 90)?;
+        midi::play_note(&mut session, first, Pitch::new(note)?, Velocity::new(90)?)?;
     }
     let audio = session::steps::render_blocks(&mut session, 8)?;
     println!("note 67 sounding, peak {:.3}", audio.peak());
 
     // Note-off names a note. 67 is the one still sounding.
     for note in [60, 64, 67] {
-        midi::release_note(&mut session, 0, note)?;
+        midi::release_note(&mut session, first, Pitch::new(note)?)?;
     }
     session::steps::render_blocks(&mut session, 4)?;
     println!("released 60, 64, 67");
 
     // CC 1, value 64. The synth has no mapping for it.
-    midi::send(
-        &mut session,
-        MidiMessage::control_change(MidiChannel::new(0)?, 1, 64)?,
-    )?;
+    midi::send(&mut session, MidiMessage::control_change(first, 1, 64)?)?;
 
     // --features midi-io: print every MIDI input the OS sees, then attach
-    // ports[0] so notes from that device go into this session.
+    // the first port so notes from that device go into this session, then
+    // let it go again.
     #[cfg(feature = "midi-io")]
     {
         let ports = superb::devices::midi_inputs()?;
@@ -68,21 +68,23 @@ fn main() -> Result<()> {
             println!("no MIDI input ports");
         }
         for p in &ports {
-            println!("MIDI in {}: {}", p.index, p.name);
+            println!("MIDI in {}: {}", p.id, p.name);
         }
-        if !ports.is_empty() {
-            midi::connect_input(&mut session, ports[0].index)?;
+        if let Some(port) = ports.first() {
+            midi::connect_input(&mut session, &port.id)?;
             println!(
                 "connected {} ({} input(s) held by the session)",
-                ports[0].name,
+                port.name,
                 session.midi_inputs.len()
             );
+            midi::disconnect_input(&mut session, &port.id)?;
+            println!("disconnected {}", port.name);
         }
     }
 
     // Monitor off: notes no longer sound.
     track::monitor(&mut session, keys, false)?;
-    midi::play_note(&mut session, 0, 60, 100)?;
+    midi::play_note(&mut session, first, Pitch::MIDDLE_C, Velocity::new(100)?)?;
     session::steps::render_blocks(&mut session, 4)?;
     println!("monitor off");
     Ok(())

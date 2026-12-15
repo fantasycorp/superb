@@ -8,7 +8,7 @@ use crate::session::Warning;
 /// 1.wav`). [`recover`] places them; until then they are not clips and
 /// `session::open` only notes them, in the log and as a
 /// `Warning::UnfinishedRecordings`.
-pub fn unfinished(session: &Session) -> Vec<PathBuf> {
+pub fn unfinished(session: &Session) -> Vec<AudioKey> {
     steps::tags(&session.folder)
         .into_iter()
         .map(|(_, tag)| tag.key)
@@ -131,7 +131,7 @@ pub fn recover(session: &mut Session) -> Result<Vec<ClipId>> {
             start,
             length,
             ClipSource::Audio {
-                path: tag.key.clone(),
+                key: tag.key.clone(),
                 offset,
             },
         )

@@ -9,7 +9,10 @@ use crate::primitives::{Result, SampleRate, SuperbError};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 
-use super::{deinterleave_from_device, stream_instant_us, validate_io_config, DeviceInfo};
+use super::{
+    deinterleave_from_device, device_id, find_device, stream_instant_us, validate_io_config,
+    DeviceId, DeviceInfo,
+};
 use crate::primitives::io::capture::{capture_queue, CaptureConsumer, CaptureProducer};
 
 /// Lists input devices of the default host.
@@ -32,6 +35,7 @@ pub fn input_devices() -> Result<Vec<DeviceInfo>> {
                 .map(|cfgs| cfgs.map(|c| c.channels() as usize).max().unwrap_or(0))
                 .unwrap_or(0);
             Some(DeviceInfo {
+                id: device_id(&d),
                 is_default: default_name.as_deref() == Some(name.as_str()),
                 name,
                 max_channels,
@@ -43,8 +47,8 @@ pub fn input_devices() -> Result<Vec<DeviceInfo>> {
 /// How to open an input stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputConfig {
-    /// Device name from [`input_devices`], or `None` for the default device.
-    pub device_name: Option<String>,
+    /// A device id from [`input_devices`], or `None` for the default device.
+    pub device: Option<DeviceId>,
     /// Requested sample rate.
     pub sample_rate: SampleRate,
     /// Requested channel count.
@@ -60,7 +64,7 @@ impl Default for InputConfig {
     fn default() -> Self {
         // Ask for stereo; [`pick_supported_input`] falls back to mono when needed.
         Self {
-            device_name: None,
+            device: None,
             sample_rate: SampleRate::HZ_48K,
             channels: 2,
             buffer_frames: None,
@@ -104,18 +108,12 @@ impl InputStream {
     {
         validate_io_config(config.channels, config.max_block_frames, "input config")?;
         let host = cpal::default_host();
-        let device = match &config.device_name {
-            Some(name) => host
-                .input_devices()
-                .map_err(|e| SuperbError::Device(format!("enumerate devices: {e}")))?
-                .find(|d| {
-                    d.description()
-                        .map(|desc| desc.name() == name)
-                        .unwrap_or(false)
-                })
-                .ok_or_else(|| SuperbError::DeviceNotFound {
-                    name: name.to_string(),
-                })?,
+        let device = match &config.device {
+            Some(id) => find_device(
+                host.input_devices()
+                    .map_err(|e| SuperbError::Device(format!("enumerate devices: {e}")))?,
+                id,
+            )?,
             None => host
                 .default_input_device()
                 .ok_or_else(|| SuperbError::DeviceNotFound {

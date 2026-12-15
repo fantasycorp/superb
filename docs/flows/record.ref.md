@@ -26,7 +26,7 @@ block.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
-- `source: Source` — `Source::Device(Some(name))` or `Source::Device(None)` for the default input (feature `devices`); `Source::Queue { blocks, channels }` for audio you push yourself
+- `source: Source` — `Source::Device(Some(id))` (a `DeviceId` from `devices::inputs()`) or `Source::Device(None)` for the default input (feature `devices`); `Source::Queue { blocks, channels }` for audio you push yourself
 
 **Returns** `Result<()>` — nothing; `session.recording` holds the recording until `stop`
 
@@ -169,7 +169,7 @@ let clips = record::stop(&mut session)?;
 ### `unfinished`
 
 ```rust
-pub fn unfinished(session: &Session) -> Vec<PathBuf>
+pub fn unfinished(session: &Session) -> Vec<AudioKey>
 ```
 
 Recordings a crash left unfinished in the session folder: files that still
@@ -180,7 +180,7 @@ only notes them, in the log and as a `Warning::UnfinishedRecordings`.
 **Takes**
 - `session: &Session` — the open session, borrowed
 
-**Returns** `Vec<PathBuf>` — the files a crash left unfinished, as keys into the session folder (`audio/vox 1.wav`); empty when there are none
+**Returns** `Vec<AudioKey>` — the files a crash left unfinished, as keys into the session folder (`audio/vox 1.wav`); empty when there are none
 
 **Errors** never; a query.
 
@@ -233,7 +233,7 @@ let placed = record::recover(&mut session)?;   // after session::open noted unfi
 Where a recording's audio comes from.
 
 **Variants**
-- `Device(Option<String>)` — The session's audio input (`devices::input`). If it is not open yet, this opens it on the named device (`None` for the default). Every channel the input carries is captured, and a thread gathers the audio until `stop`; each track keeps the channel(s) its `track::input` names.
+- `Device(Option<crate::primitives::io::device::DeviceId>)` — The session's audio input (`devices::input`). If it is not open yet, this opens it on the given device (an id from `devices::inputs`, `None` for the default). Every channel the input carries is captured, and a thread gathers the audio until `stop`; each track keeps the channel(s) its `track::input` names.
 - `Queue { blocks: CaptureConsumer, channels: usize }` — A capture queue you fill yourself (a file, a generator, a test) with blocks of `channels` channels. Blocks wait on the queue until `collect` runs; `session::steps::render_blocks` does that after every block, so an offline program never calls it.
 
 ### `Recording`
@@ -254,7 +254,7 @@ latest block, and how long ago it came.
 - `fn dropped(&self) -> u64` — Blocks the input side could not queue because the queue was full. Anything above zero means a gap in the recording.
 - `fn peaks(&self) -> Vec<f32>` — Peak per captured channel of the latest block, 0.0 to 1.0 and above when clipping; all zero before the first block.
 - `fn since_last_block(&self) -> Option<core::time::Duration>` — How long ago the last block arrived; `None` before the first. A value that keeps growing while the transport rolls means the source went quiet: the device was unplugged, or nothing feeds the queue.
-- `fn files(&self) -> &[PathBuf]` — The files being written, one per armed audio track, as keys into the session folder (`audio/vox 1.wav`). They exist from `start` on, grow as the recording runs, and are the clips' audio after `stop`.
+- `fn files(&self) -> &[AudioKey]` — The files being written, one per armed audio track, as keys into the session folder (`audio/vox 1.wav`). They exist from `start` on, grow as the recording runs, and are the clips' audio after `stop`.
 - `fn started_at(&self) -> TimePosition` — Where the transport started rolling: at or before the punch-in.
 - `fn punch_in(&self) -> TimePosition` — Where the recording begins and the clips will start.
 - `fn punch_out(&self) -> Option<TimePosition>` — Where the recording ends on its own, if a punch-out point was set.

@@ -427,7 +427,13 @@ impl AudioThread {
                 EngineCommand::SetMidiTiming(timing) => self.engine.set_midi_timing(timing),
                 EngineCommand::CaptureMidi(on) => self.engine.capture_midi(on),
                 EngineCommand::AddMidiInput(consumer) => {
-                    if let Some(slot) = self.extra_midi.iter_mut().find(|s| s.is_none()) {
+                    // A slot whose producer is gone (a disconnected port)
+                    // is free again.
+                    if let Some(slot) = self
+                        .extra_midi
+                        .iter_mut()
+                        .find(|s| s.as_ref().is_none_or(Consumer::is_abandoned))
+                    {
                         *slot = Some(consumer);
                     }
                     // A dropped consumer is freed here, on this thread; the
@@ -888,11 +894,48 @@ mod tests {
             "sounds from frame 0"
         );
         // Only four extra inputs are kept; the fifth is dropped without error.
+        let mut held = Vec::new();
         for _ in 0..5 {
-            let (_tx, rx) = spsc::channel::<TimestampedMessage>(1);
+            let (tx, rx) = spsc::channel::<TimestampedMessage>(1);
             control.send(EngineCommand::AddMidiInput(rx)).unwrap();
+            held.push(tx);
         }
         audio.tick(&mut out).unwrap();
+        assert_eq!(
+            audio.extra_midi.iter().flatten().count(),
+            MAX_EXTRA_MIDI_INPUTS
+        );
+    }
+
+    #[test]
+    fn a_disconnected_midi_input_frees_its_place() {
+        let (mut control, mut audio) = Engine::live(R, 64, 120.0).unwrap();
+        let mut graph = AudioGraph::new();
+        let synth = graph.add_node(Box::new(MonoSynthNode::new(1)));
+        graph.set_output(synth).unwrap();
+        control.publish(graph).unwrap();
+        let mut held = Vec::new();
+        for _ in 0..MAX_EXTRA_MIDI_INPUTS {
+            let (tx, rx) = spsc::channel::<TimestampedMessage>(8);
+            control.send(EngineCommand::AddMidiInput(rx)).unwrap();
+            held.push(tx);
+        }
+        let mut out = PlanarBuffer::new(1, 64);
+        audio.tick(&mut out).unwrap();
+        // Full: a fifth is not taken, so its notes are not heard.
+        let (mut late, rx) = spsc::channel::<TimestampedMessage>(8);
+        control.send(EngineCommand::AddMidiInput(rx)).unwrap();
+        audio.tick(&mut out).unwrap();
+        let _ = late.push(note_on(1));
+        audio.tick(&mut out).unwrap();
+        assert!(out.channel(0).iter().all(|&s| s == 0.0), "not heard");
+        // One port goes away; the next takes its place and is heard.
+        held.pop();
+        let (mut next, rx) = spsc::channel::<TimestampedMessage>(8);
+        control.send(EngineCommand::AddMidiInput(rx)).unwrap();
+        next.push(note_on(1)).unwrap();
+        audio.tick(&mut out).unwrap();
+        assert!(out.channel(0).iter().any(|&s| s != 0.0), "heard");
         assert_eq!(
             audio.extra_midi.iter().flatten().count(),
             MAX_EXTRA_MIDI_INPUTS

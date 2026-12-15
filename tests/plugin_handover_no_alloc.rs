@@ -90,7 +90,7 @@ impl PluginInstance for Gain {
         if !self.reported {
             self.reported = true;
             sink(PluginChange::Value {
-                id: 0,
+                id: 0.into(),
                 value: self.gain,
             });
         }
@@ -178,7 +178,13 @@ fn a_plugin_instance_crosses_a_graph_swap_without_allocating_or_dropping_out() {
     // One report per block, from four graphs, on the queue taken once.
     let mut reports = 0;
     while let Some(change) = changes.pop() {
-        assert_eq!(change, PluginChange::Value { id: 0, value: 0.25 });
+        assert_eq!(
+            change,
+            PluginChange::Value {
+                id: 0.into(),
+                value: 0.25
+            }
+        );
         reports += 1;
     }
     assert_eq!(reports, 13);

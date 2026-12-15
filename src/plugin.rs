@@ -42,7 +42,7 @@
 //! ```
 
 use crate::primitives::plugins::{scan as host_scan, ParamChange, ParamInfo};
-use crate::primitives::plugins::{PluginChange, PluginDescriptor, PluginFormat};
+use crate::primitives::plugins::{PluginChange, PluginDescriptor, PluginFormat, PluginParamId};
 use crate::primitives::progress;
 use crate::primitives::session::commands;
 use crate::primitives::{InsertId, Progress, Result, SuperbError};
@@ -108,7 +108,12 @@ pub fn params(session: &mut Session, insert: InsertId) -> Result<Vec<ParamInfo>>
 ///
 /// Made of: `set_insert_param` through `session::edit` →
 /// `PluginHandle::params` (the running plugin's parameter queue).
-pub fn param(session: &mut Session, insert: InsertId, param: u32, value: f64) -> Result<()> {
+pub fn param(
+    session: &mut Session,
+    insert: InsertId,
+    param: PluginParamId,
+    value: f64,
+) -> Result<()> {
     ensure(session, insert)?;
     let info = plugins::loaded(session, insert)?
         .params
@@ -116,15 +121,18 @@ pub fn param(session: &mut Session, insert: InsertId, param: u32, value: f64) ->
         .find(|info| info.id == param)
         .ok_or(SuperbError::NotFound {
             kind: "plugin parameter",
-            id: u64::from(param),
+            id: u64::from(param.raw()),
         })?;
     if !value.is_finite() || value < info.min || value > info.max {
         return Err(SuperbError::InvalidArgument { what: "value" });
     }
-    crate::session::edit(session, commands::set_insert_param(insert, param, value))?;
+    crate::session::edit(
+        session,
+        commands::set_insert_param(insert, param.raw(), value),
+    )?;
     if let Some(live) = session.mixer.plugin_mut(insert) {
         if live.params.push(ParamChange::new(param, value)).is_ok() {
-            plugins::note_sent(session, insert, param, value);
+            plugins::note_sent(session, insert, param.raw(), value);
         }
     }
     Ok(())
@@ -135,9 +143,9 @@ pub fn param(session: &mut Session, insert: InsertId, param: u32, value: f64) ->
 ///
 /// Made of: [`Session::plugin_loader`] when needed → `LoadedPlugin::value`
 /// (`PluginControl::param_value` while the plugin runs).
-pub fn value(session: &mut Session, insert: InsertId, param: u32) -> Result<f64> {
+pub fn value(session: &mut Session, insert: InsertId, param: PluginParamId) -> Result<f64> {
     ensure(session, insert)?;
-    plugins::loaded(session, insert)?.value(param)
+    plugins::loaded(session, insert)?.value(param.raw())
 }
 
 /// What the plugin changed itself since this was last asked, in order: a
@@ -319,7 +327,7 @@ mod tests {
             Ok(Box::new(Gain {
                 desc: PluginDescriptor::new(PluginFormat::Clap, "superb.test.gain", "Gain"),
                 params: vec![ParamInfo {
-                    id: GAIN,
+                    id: GAIN.into(),
                     name: "Gain".into(),
                     module: String::new(),
                     min: 0.0,
@@ -389,16 +397,19 @@ mod tests {
         assert!(close(level(&mut session), dry), "unity by default");
 
         // A parameter reaches the running plugin with no rebuild.
-        param(&mut session, gain, GAIN, 0.5).unwrap();
-        param(&mut session, gain, GAIN, 0.25).unwrap();
+        param(&mut session, gain, PluginParamId::new(GAIN), 0.5).unwrap();
+        param(&mut session, gain, PluginParamId::new(GAIN), 0.25).unwrap();
         assert!(!session.needs_rebuild);
         assert!(close(level(&mut session), dry * 0.25));
-        assert_eq!(value(&mut session, gain, GAIN).unwrap(), 0.25);
+        assert_eq!(
+            value(&mut session, gain, PluginParamId::new(GAIN)).unwrap(),
+            0.25
+        );
         assert_eq!(session.memory.insert(gain).unwrap().param(GAIN), Some(0.25));
 
         // Out of range, unknown, or not a plugin: refused.
-        assert!(param(&mut session, gain, GAIN, 3.0).is_err());
-        assert!(param(&mut session, gain, 99, 0.5).is_err());
+        assert!(param(&mut session, gain, PluginParamId::new(GAIN), 3.0).is_err());
+        assert!(param(&mut session, gain, PluginParamId::new(99), 0.5).is_err());
         assert!(params(&mut session, InsertId::from_raw(999)).is_err());
 
         // Undo takes the drag back, and the plugin with it.
@@ -414,7 +425,7 @@ mod tests {
     fn the_instance_is_loaded_once_and_outlives_every_rebuild() {
         let (mut session, vox, counters) = rig("plugin-outlives");
         let gain = insert::add(&mut session, vox, Effect::Plugin(gain_ref())).unwrap();
-        param(&mut session, gain, GAIN, 0.5).unwrap();
+        param(&mut session, gain, PluginParamId::new(GAIN), 0.5).unwrap();
         let dry = 0.5 * std::f32::consts::FRAC_1_SQRT_2;
         assert!(close(level(&mut session), dry * 0.5));
         for name in ["a", "b", "c", "d"] {
@@ -440,7 +451,7 @@ mod tests {
         let (mut session, vox, counters) = rig("plugin-bypass");
         let dry = level(&mut session);
         let gain = insert::add(&mut session, vox, Effect::Plugin(gain_ref())).unwrap();
-        param(&mut session, gain, GAIN, 0.25).unwrap();
+        param(&mut session, gain, PluginParamId::new(GAIN), 0.25).unwrap();
         assert!(close(level(&mut session), dry * 0.25));
         let steps = session.history.undo_len();
         insert::bypass(&mut session, gain, true).unwrap();
@@ -460,7 +471,7 @@ mod tests {
         let (mut session, vox, _) = rig("plugin-saved");
         let dry = level(&mut session);
         let gain = insert::add(&mut session, vox, Effect::Plugin(gain_ref())).unwrap();
-        param(&mut session, gain, GAIN, 0.25).unwrap();
+        param(&mut session, gain, PluginParamId::new(GAIN), 0.25).unwrap();
         assert!(close(level(&mut session), dry * 0.25));
         session::save(&mut session).unwrap();
         assert_eq!(
@@ -482,7 +493,10 @@ mod tests {
         assert!(again.plugins.is_empty(), "loaded at the first rebuild");
         assert!(close(level(&mut again), dry * 0.25));
         assert_eq!(counters.loads.load(Ordering::SeqCst), 1);
-        assert_eq!(value(&mut again, gain, GAIN).unwrap(), 0.25);
+        assert_eq!(
+            value(&mut again, gain, PluginParamId::new(GAIN)).unwrap(),
+            0.25
+        );
         assert!(missing(&again).is_empty());
 
         // An insert that is gone takes its file with it at the next save,
@@ -501,7 +515,7 @@ mod tests {
         let (mut session, vox, _) = rig("plugin-inline");
         let dry = level(&mut session);
         let gain = insert::add(&mut session, vox, Effect::Plugin(gain_ref())).unwrap();
-        param(&mut session, gain, GAIN, 0.5).unwrap();
+        param(&mut session, gain, PluginParamId::new(GAIN), 0.5).unwrap();
         assert!(close(level(&mut session), dry * 0.5));
         session::save(&mut session).unwrap();
         // As written before plugin state had files of its own: the bytes
@@ -540,7 +554,7 @@ mod tests {
         let (mut session, vox, counters) = rig("plugin-removed");
         let dry = level(&mut session);
         let gain = insert::add(&mut session, vox, Effect::Plugin(gain_ref())).unwrap();
-        param(&mut session, gain, GAIN, 0.25).unwrap();
+        param(&mut session, gain, PluginParamId::new(GAIN), 0.25).unwrap();
         assert!(close(level(&mut session), dry * 0.25));
 
         insert::remove(&mut session, gain).unwrap();
@@ -598,7 +612,7 @@ mod tests {
             [session::Warning::PluginMissing { insert, .. }] if *insert == id
         ));
         assert!(params(&mut session, id).is_err());
-        assert!(param(&mut session, id, GAIN, 0.5).is_err());
+        assert!(param(&mut session, id, PluginParamId::new(GAIN), 0.5).is_err());
         // Saved as it was, and not asked for again at every rebuild.
         session::save(&mut session).unwrap();
         assert_eq!(session.memory.insert(id).unwrap().preset, [1, 2, 3]);
@@ -638,12 +652,15 @@ mod tests {
         assert!(params(&mut session, gain)
             .unwrap()
             .iter()
-            .any(|p| p.id == 7));
-        param(&mut session, gain, 7, 0.5).unwrap();
+            .any(|p| p.id.raw() == 7));
+        param(&mut session, gain, PluginParamId::new(7), 0.5).unwrap();
         assert!(close(level(&mut session), dry * 0.5));
         // Read and saved through the main-thread handle, while the
         // instance sits in the mixer.
-        assert_eq!(value(&mut session, gain, 7).unwrap(), 0.5);
+        assert_eq!(
+            value(&mut session, gain, PluginParamId::new(7)).unwrap(),
+            0.5
+        );
         session::save(&mut session).unwrap();
         assert_eq!(session.memory.insert(gain).unwrap().preset.len(), 8);
         // Rebuilds keep the one instance.
@@ -698,9 +715,16 @@ mod tests {
         assert_eq!(
             changes(&mut session, gain).unwrap(),
             [
-                PluginChange::Touched { id: 7 },
-                PluginChange::Value { id: 7, value: 0.25 },
-                PluginChange::Released { id: 7 },
+                PluginChange::Touched {
+                    id: PluginParamId::new(7)
+                },
+                PluginChange::Value {
+                    id: PluginParamId::new(7),
+                    value: 0.25
+                },
+                PluginChange::Released {
+                    id: PluginParamId::new(7)
+                },
             ]
         );
         assert!(changes(&mut session, gain).unwrap().is_empty(), "once");
@@ -731,7 +755,7 @@ mod tests {
         let (mut session, vox, counters) = rig("plugin-bounce");
         let dry = level(&mut session);
         let gain = insert::add(&mut session, vox, Effect::Plugin(gain_ref())).unwrap();
-        param(&mut session, gain, GAIN, 0.25).unwrap();
+        param(&mut session, gain, PluginParamId::new(GAIN), 0.25).unwrap();
         assert!(close(level(&mut session), dry * 0.25));
         let path = session.folder.join("bounces").join("mix.wav");
         let mix = export::bounce(&mut session, &path, export::Bounce::default()).unwrap();

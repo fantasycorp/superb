@@ -112,7 +112,7 @@ pub enum SuperbError {
     /// A clip names audio that is not in memory.
     MissingAudio {
         /// The key the clip refers to.
-        key: PathBuf,
+        key: crate::primitives::AudioKey,
     },
     /// The call is not possible as things stand: a recording is already
     /// running, no track is armed, a device has the audio thread.

@@ -10,7 +10,7 @@ use crate::primitives::{Result, SampleRate, SuperbError};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 
-use super::{stream_instant_us, validate_io_config, DeviceInfo};
+use super::{device_id, find_device, stream_instant_us, validate_io_config, DeviceId, DeviceInfo};
 use crate::primitives::io::BlockStart;
 use crate::primitives::io::Engine;
 
@@ -25,11 +25,14 @@ pub fn output_devices() -> Result<Vec<DeviceInfo>> {
         .output_devices()
         .map_err(|e| SuperbError::Device(format!("enumerate devices: {e}")))?;
     Ok(devices
-        .filter_map(|d| d.description().ok())
-        .map(|desc| DeviceInfo {
-            is_default: default_name.as_deref() == Some(desc.name()),
-            name: desc.name().to_owned(),
-            max_channels: 0,
+        .filter_map(|d| {
+            let desc = d.description().ok()?;
+            Some(DeviceInfo {
+                id: device_id(&d),
+                is_default: default_name.as_deref() == Some(desc.name()),
+                name: desc.name().to_owned(),
+                max_channels: 0,
+            })
         })
         .collect())
 }
@@ -37,8 +40,8 @@ pub fn output_devices() -> Result<Vec<DeviceInfo>> {
 /// How to open an output stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputConfig {
-    /// Device name from [`output_devices`], or `None` for the default device.
-    pub device_name: Option<String>,
+    /// A device id from [`output_devices`], or `None` for the default device.
+    pub device: Option<DeviceId>,
     /// Requested sample rate.
     pub sample_rate: SampleRate,
     /// Requested channel count.
@@ -53,7 +56,7 @@ pub struct OutputConfig {
 impl Default for OutputConfig {
     fn default() -> Self {
         Self {
-            device_name: None,
+            device: None,
             sample_rate: SampleRate::HZ_48K,
             channels: 2,
             buffer_frames: None,
@@ -111,18 +114,12 @@ impl OutputStream {
     {
         validate_io_config(config.channels, config.max_block_frames, "output config")?;
         let host = cpal::default_host();
-        let device = match &config.device_name {
-            Some(name) => host
-                .output_devices()
-                .map_err(|e| SuperbError::Device(format!("enumerate devices: {e}")))?
-                .find(|d| {
-                    d.description()
-                        .map(|desc| desc.name() == name)
-                        .unwrap_or(false)
-                })
-                .ok_or_else(|| SuperbError::DeviceNotFound {
-                    name: name.to_string(),
-                })?,
+        let device = match &config.device {
+            Some(id) => find_device(
+                host.output_devices()
+                    .map_err(|e| SuperbError::Device(format!("enumerate devices: {e}")))?,
+                id,
+            )?,
             None => host
                 .default_output_device()
                 .ok_or_else(|| SuperbError::DeviceNotFound {

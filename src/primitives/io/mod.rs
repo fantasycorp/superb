@@ -12,7 +12,7 @@
 //! * [`LiveInput`] — captured audio on its way into a running engine, which
 //!   nodes read as `ProcessContext::input` (how a track monitors what it
 //!   records).
-//! * [`cache`] — audio held in memory, keyed by the path clips refer to.
+//! * [`cache`] — audio held in memory, keyed by the `AudioKey` clips refer to.
 //! * [`capture`] — a pre-allocated queue of planar blocks for handing
 //!   captured audio from a callback to another thread. Pure Rust; the
 //!   device layer fills it, tests and offline code can too.

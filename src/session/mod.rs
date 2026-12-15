@@ -75,6 +75,7 @@ use crate::primitives::session::commands::{RemoveTempo, SetLoopRange, SetMeter, 
 use crate::primitives::session::Memory;
 use crate::primitives::transport::{LoopRange, TempoChange};
 use crate::primitives::undo::Command;
+use crate::primitives::AudioKey;
 use crate::primitives::{
     BeatPosition, Progress, Result, SampleRate, SuperbError, TimeSignature, TrackId,
 };
@@ -550,7 +551,7 @@ pub fn save(session: &mut Session) -> Result<()> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Imported {
     /// `audio/<name>.wav`: the key a clip refers to the audio by.
-    pub key: PathBuf,
+    pub key: AudioKey,
     /// The file's own sample rate.
     pub source_rate: SampleRate,
     /// The file's own bits per sample when it has a fixed depth (16, 24,

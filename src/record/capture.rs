@@ -25,7 +25,7 @@ pub struct Recording {
     /// roll, so `stop` can tell this recording's roll start from an older one.
     pub(super) rolls_before: u64,
     /// The files being written, as keys into the session folder.
-    pub(super) keys: Vec<PathBuf>,
+    pub(super) keys: Vec<AudioKey>,
     /// What the capture has done so far, shared with the thread that writes.
     pub(super) health: Arc<Health>,
 }
@@ -85,7 +85,7 @@ impl Recording {
     /// the session folder (`audio/vox 1.wav`). They exist from [`start`]
     /// on, grow as the recording runs, and are the clips' audio after
     /// [`stop`].
-    pub fn files(&self) -> &[PathBuf] {
+    pub fn files(&self) -> &[AudioKey] {
         &self.keys
     }
 

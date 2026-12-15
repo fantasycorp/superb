@@ -64,7 +64,7 @@
 //! assert_eq!(clip.name, "vox 1");
 //! assert!(matches!(
 //!     &clip.source,
-//!     ClipSource::Audio { path, .. } if path == std::path::Path::new("audio/vox 1.wav")
+//!     ClipSource::Audio { key, .. } if *key == "audio/vox 1.wav"
 //! ));
 //! assert!(session::undo(&mut session)?);
 //! assert!(!file.exists());
@@ -86,6 +86,7 @@ use crate::primitives::session::commands::{AddClip, PunchPoint, SetPunch};
 use crate::primitives::session::{Clip, ClipSource, Input, Memory, MidiNote, TrackKind};
 use crate::primitives::transport::TempoMap;
 use crate::primitives::undo::Command;
+use crate::primitives::AudioKey;
 use crate::primitives::{
     BeatPosition, ClipId, RawId, Result, SampleRate, SuperbError, TimeDuration, TimePosition,
     TrackId,
@@ -110,12 +111,13 @@ pub use recovery::{recover, unfinished};
 /// Where a recording's audio comes from.
 pub enum Source {
     /// The session's audio input (`devices::input`). If it is not open
-    /// yet, this opens it on the named device (`None` for the default).
+    /// yet, this opens it on the given device (an id from
+    /// `devices::inputs`, `None` for the default).
     /// Every channel the input carries is captured, and a thread gathers
     /// the audio until [`stop`]; each track keeps the channel(s) its
     /// [`track::input`](crate::track::input) names.
     #[cfg(feature = "devices")]
-    Device(Option<String>),
+    Device(Option<crate::primitives::io::device::DeviceId>),
     /// A capture queue you fill yourself (a file, a generator, a test) with
     /// blocks of `channels` channels. Blocks wait on the queue until
     /// [`collect`] runs; [`session::steps::render_blocks`] does that after
@@ -170,7 +172,7 @@ pub fn start(session: &mut Session, source: Source) -> Result<()> {
         #[cfg(feature = "devices")]
         Source::Device(device) => {
             if session.input.is_none() {
-                crate::devices::input(session, device.as_deref())?;
+                crate::devices::input(session, device.as_ref())?;
             }
             let input = session.input.as_mut().ok_or(SuperbError::InvalidState {
                 why: "the audio input did not open",
@@ -443,7 +445,7 @@ pub fn stop(session: &mut Session) -> Result<Vec<ClipId>> {
                     start,
                     length,
                     ClipSource::Audio {
-                        path: file.key.clone(),
+                        key: file.key.clone(),
                         offset,
                     },
                 )?;

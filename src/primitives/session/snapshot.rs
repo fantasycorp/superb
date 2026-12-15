@@ -750,7 +750,7 @@ mod tests {
             TimePosition::from_samples(100),
             TimeDuration::from_samples(1_000),
             ClipSource::Audio {
-                path: "samples/kick.wav".into(),
+                key: "samples/kick.wav".into(),
                 offset: TimeDuration::from_samples(32),
             },
         )
@@ -825,6 +825,24 @@ mod tests {
         s.metronome.enabled = false;
         s.metronome.count_in = 0;
         s
+    }
+
+    #[test]
+    fn an_audio_key_is_saved_as_the_plain_path_it_always_was() {
+        use crate::primitives::AudioKey;
+        let source = ClipSource::Audio {
+            key: AudioKey::from("audio/vox 1.wav"),
+            offset: TimeDuration::from_samples(32),
+        };
+        let json = serde_json::to_string(&source).unwrap();
+        assert!(json.contains(r#""path":"audio/vox 1.wav""#), "{json}");
+        assert!(!json.contains("key"), "{json}");
+        assert_eq!(serde_json::from_str::<ClipSource>(&json).unwrap(), source);
+        // What a memory.json written before AudioKey holds still loads.
+        let before = r#"{"Audio":{"path":"samples/kick.wav","offset":0}}"#;
+        let loaded: ClipSource = serde_json::from_str(before).unwrap();
+        assert!(matches!(&loaded, ClipSource::Audio { key, .. } if *key == "samples/kick.wav"));
+        assert_eq!(serde_json::to_string(&loaded).unwrap(), before);
     }
 
     #[test]

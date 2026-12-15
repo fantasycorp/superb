@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::insert::Insert;
 use crate::primitives::mixer::SendTap;
+use crate::primitives::AudioKey;
 use crate::primitives::{
     ClipId, InsertId, Result, SendId, SuperbError, TimeDuration, TimePosition, TrackId,
 };
@@ -42,8 +43,10 @@ pub enum ClipSource {
     Empty,
     /// A region of an audio file starting `offset` into the file.
     Audio {
-        /// Path to the file (relative paths are resolved by the application).
-        path: PathBuf,
+        /// The audio's key in the session (`audio/vox 1.wav`): a path
+        /// relative to the session folder. Saved as `"path"`.
+        #[serde(rename = "path")]
+        key: AudioKey,
         /// Where in the file the clip starts.
         #[serde(with = "crate::primitives::session::snapshot::duration_samples")]
         offset: TimeDuration,
@@ -55,31 +58,43 @@ pub enum ClipSource {
     },
 }
 
-impl From<PathBuf> for ClipSource {
-    /// Audio named by `path`, played from its start.
-    fn from(path: PathBuf) -> Self {
+impl From<AudioKey> for ClipSource {
+    /// The audio under `key`, played from its start.
+    fn from(key: AudioKey) -> Self {
         ClipSource::Audio {
-            path,
+            key,
             offset: TimeDuration::ZERO,
         }
     }
 }
 
+impl From<&AudioKey> for ClipSource {
+    fn from(key: &AudioKey) -> Self {
+        key.clone().into()
+    }
+}
+
+impl From<PathBuf> for ClipSource {
+    fn from(path: PathBuf) -> Self {
+        AudioKey::from(path).into()
+    }
+}
+
 impl From<&Path> for ClipSource {
     fn from(path: &Path) -> Self {
-        path.to_path_buf().into()
+        AudioKey::from(path).into()
     }
 }
 
 impl From<&str> for ClipSource {
     fn from(path: &str) -> Self {
-        PathBuf::from(path).into()
+        AudioKey::from(path).into()
     }
 }
 
 impl From<String> for ClipSource {
     fn from(path: String) -> Self {
-        PathBuf::from(path).into()
+        AudioKey::from(path).into()
     }
 }
 

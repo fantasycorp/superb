@@ -52,13 +52,15 @@ mod event;
 #[cfg(feature = "midi-io")]
 pub mod input;
 mod message;
+mod pitch;
 pub mod timing;
 
 pub use channel::MidiChannel;
 pub use event::{MidiEvent, MidiEventBuffer, TimestampedMessage};
 #[cfg(feature = "midi-io")]
-pub use input::{list_input_ports, MidiInputBridge, MidiPortInfo};
+pub use input::{list_input_ports, MidiInputBridge, MidiInputId, MidiPortInfo};
 pub use message::MidiMessage;
+pub use pitch::{Pitch, Velocity};
 
 #[cfg(test)]
 mod cross_thread_tests {

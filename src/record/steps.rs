@@ -291,11 +291,11 @@ pub(crate) fn midi_clip(
 /// `audio/vox 2.wav`, ... The clip takes its stem as its name. Taken
 /// names are those in memory, the files already in the folder, and the
 /// files this recording opened so far.
-pub(crate) fn audio_key(session: &Session, track: TrackId, opened: &[Entry]) -> Result<PathBuf> {
+pub(crate) fn audio_key(session: &Session, track: TrackId, opened: &[Entry]) -> Result<AudioKey> {
     let base = session.memory.track(track)?.name.clone();
     let mut n = 1;
     loop {
-        let key = PathBuf::from(format!(
+        let key = AudioKey::from(format!(
             "{}/{base} {n}.wav",
             crate::session::folder::AUDIO_DIR
         ));

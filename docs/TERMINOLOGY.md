@@ -58,6 +58,8 @@ column is what not to say in code, docs or UI text.
 | sync (reserved: aligning to a clock) | anything else |
 | recording (in progress) and clip (the result) | take |
 | clip | item, region, event |
+| key (`AudioKey`: the name audio is held under and a clip refers to it by, `audio/vox 1.wav`) | path, file name (a key is not a file on disk) |
+| pitch (`Pitch`: a note number, `0..=127`) | note (that is a `MidiNote` in a clip), key |
 | archive (a clip or a track; it stays, silent) | delete, remove (nothing in the memory is deleted) |
 | strip | channel (a strip's channel count is something else) |
 | insert | effect slot, plugin slot |

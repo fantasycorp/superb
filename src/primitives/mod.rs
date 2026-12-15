@@ -45,6 +45,7 @@ pub use error::{Result, SuperbError};
 pub use ids::{
     BusId, ClipId, IdGenerator, InsertId, MarkerId, NodeId, ParamId, PortId, RawId, SendId, TrackId,
 };
+pub use io::cache::AudioKey;
 pub use progress::Progress;
 pub use rate::SampleRate;
 pub use time::{BeatDuration, BeatPosition, TimeDuration, TimePosition, TimeSignature};
