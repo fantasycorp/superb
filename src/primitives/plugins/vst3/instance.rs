@@ -1,7 +1,7 @@
 //! One instance of a VST3 audio class, as a [`PluginInstance`].
 
 use std::ptr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use vst3::Steinberg::Vst::{
@@ -26,6 +26,7 @@ use crate::primitives::graph::{ProcessContext, ProcessStatus};
 use crate::primitives::midi::{MidiEvent, MidiMessage};
 use crate::primitives::plugins::{
     AudioPortLayout, ParamInfo, PluginChange, PluginControl, PluginDescriptor, PluginInstance,
+    PluginRequests,
 };
 use crate::primitives::realtime::spsc::Consumer;
 use crate::primitives::{Result, SampleRate, SuperbError};
@@ -302,6 +303,9 @@ pub struct Vst3Plugin {
     active: bool,
     processing: bool,
     max_frames: usize,
+    /// Parameter changes were queued while inactive: the controller has
+    /// them, the processor not yet (see `flush_params`).
+    pending: bool,
     latency: usize,
     in_changes: ComWrapper<ParamChanges>,
     out_changes: ComWrapper<ParamChanges>,
@@ -497,6 +501,7 @@ impl Vst3Plugin {
             active: false,
             processing: false,
             max_frames: 0,
+            pending: false,
             latency: 0,
             in_changes: ComWrapper::new(ParamChanges::new(params.len().max(1), POINTS_PER_PARAM)),
             out_changes: ComWrapper::new(ParamChanges::new(
@@ -529,10 +534,21 @@ impl Vst3Plugin {
 
     /// The `IComponentHandler::restartComponent` flags the plugin raised
     /// since the last call (VST3 `RestartFlags` bits, e.g. `8` for a
-    /// latency change), cleared on read. Recorded only: acting on them
-    /// (re-reading latency, parameters or buses) is left to the caller.
+    /// latency change), cleared on read. The same flags reach
+    /// [`PluginControl::take_requests`] of the instance's control handle;
+    /// whichever reads first takes them. In a session, `plugin::service`
+    /// acts on them.
     pub fn take_restart_flags(&self) -> i32 {
         self.handler.take_restart()
+    }
+
+    /// Raises `flags` as the plugin's controller would.
+    #[cfg(test)]
+    pub(crate) fn raise_restart_for_test(&self, flags: i32) {
+        use vst3::Steinberg::Vst::{IComponentHandler, IComponentHandlerTrait};
+        let handler = self.handler.as_com_ref::<IComponentHandler>().unwrap();
+        // SAFETY: a live handler.
+        unsafe { handler.restartComponent(flags) };
     }
 
     /// Controller edits lost because the queue between the controller and
@@ -572,6 +588,50 @@ impl Vst3Plugin {
             };
             self.push_change(change);
         }
+    }
+
+    /// Hands the parameter changes queued while inactive to the processor
+    /// with a block of no samples (the VST3 way to flush parameters), so a
+    /// save before the first real block holds them: activates, flushes,
+    /// and deactivates again. A plugin that will not activate keeps them
+    /// queued for its first block.
+    fn flush_params(&mut self) {
+        let frames = if self.max_frames > 0 {
+            self.max_frames
+        } else {
+            512
+        };
+        if PluginInstance::activate(self, SampleRate::HZ_48K, frames).is_err() {
+            return;
+        }
+        // SAFETY: the first call after `setActive(1)`, on the main thread
+        // (nothing else runs the processor while it is inactive).
+        unsafe { self.processor.setProcessing(1) };
+        self.processing = true;
+        let in_changes = self
+            .in_changes
+            .as_com_ref::<IParameterChanges>()
+            .map_or(ptr::null_mut(), |r| r.as_ptr());
+        let mut data = ProcessData {
+            processMode: ProcessModes_::kRealtime as i32,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+            numSamples: 0,
+            numInputs: 0,
+            numOutputs: 0,
+            inputs: ptr::null_mut(),
+            outputs: ptr::null_mut(),
+            inputParameterChanges: in_changes,
+            outputParameterChanges: ptr::null_mut(),
+            inputEvents: ptr::null_mut(),
+            outputEvents: ptr::null_mut(),
+            processContext: &mut self.transport,
+        };
+        // SAFETY: a zero-sample block with no buses; the change list lives
+        // in this instance and outlives the call.
+        unsafe { self.processor.process(&mut data) };
+        self.in_changes.clear();
+        self.pending = false;
+        PluginInstance::deactivate(self);
     }
 
     fn stop_processing(&mut self) {
@@ -710,9 +770,11 @@ impl PluginInstance for Vst3Plugin {
         self.parts.set_normalized(index, normalized);
         if !self.active {
             // Inactive means main thread: the controller follows at once,
-            // the processor at its first block.
+            // the processor at its first block (or at a save, which
+            // flushes it first).
             // SAFETY: a main-thread call on a live controller.
             unsafe { self.parts.controller.setParamNormalized(id, normalized) };
+            self.pending = true;
         }
         let offset = if self.active {
             frame.min(i32::MAX as u32) as i32
@@ -905,6 +967,7 @@ impl PluginInstance for Vst3Plugin {
         // `frames` is at most the block size given to `setupProcessing`.
         let result = unsafe { self.processor.process(&mut data) };
         self.in_changes.clear();
+        self.pending = false;
         self.in_events.clear();
         self.out_events.clear();
         let parts = &self.parts;
@@ -935,6 +998,9 @@ impl PluginInstance for Vst3Plugin {
     }
 
     fn save_state(&mut self) -> Result<Vec<u8>> {
+        if self.pending && !self.active {
+            self.flush_params();
+        }
         self.parts.save_state()
     }
 
@@ -945,6 +1011,7 @@ impl PluginInstance for Vst3Plugin {
     fn control(&self) -> Option<Box<dyn PluginControl>> {
         Some(Box::new(Vst3Control {
             parts: self.parts.clone(),
+            restart: self.handler.restart_flags(),
             alive: Arc::clone(&self.alive),
             _module: Arc::clone(&self.module),
         }))
@@ -982,6 +1049,8 @@ impl core::fmt::Debug for Vst3Plugin {
 /// fails once the instance has been dropped.
 pub struct Vst3Control {
     parts: Parts,
+    /// The `restartComponent` flags raised and not yet handed out.
+    restart: Arc<AtomicI32>,
     alive: Arc<Mutex<bool>>,
     /// Keeps the library mapped for as long as the handle exists.
     _module: Arc<Vst3Module>,
@@ -1014,6 +1083,28 @@ impl PluginControl for Vst3Control {
 
     fn load_state(&self, bytes: &[u8]) -> Result<()> {
         self.with_plugin(|| self.parts.load_state(bytes))
+    }
+
+    fn take_requests(&self) -> PluginRequests {
+        requests_of(self.restart.swap(0, Ordering::AcqRel))
+    }
+}
+
+/// `restartComponent` flags as the session's requests: anything that
+/// changes the channels, latency or parameter list reloads the plugin; a
+/// change of values only reads them again. The rest (MIDI CC mapping,
+/// note expression, key switches, bus titles) has nothing in the host
+/// to act on.
+pub(crate) fn requests_of(flags: i32) -> PluginRequests {
+    use vst3::Steinberg::Vst::RestartFlags_ as F;
+    let reload = F::kReloadComponent
+        | F::kIoChanged
+        | F::kLatencyChanged
+        | F::kParamTitlesChanged
+        | F::kParamIDMappingChanged;
+    PluginRequests {
+        reload: flags & reload != 0,
+        values: flags & F::kParamValuesChanged != 0,
     }
 }
 

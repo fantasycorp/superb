@@ -9,6 +9,7 @@
 //!   state.json      its state, once session::state_file names this file
 //!   audio/          what clips play: recordings and imports, 32-bit float
 //!   plugins/        what each plugin saved of itself, <insert id>.state
+//!                   (a track's plugin instrument: <track id>.state)
 //!   bounces/        mixes from export::bounce
 //!   stems/<name>/   stem sets from export::stems, each with a manifest.json
 //! ```
@@ -29,9 +30,9 @@ use std::path::{Path, PathBuf};
 use crate::primitives::buffers::PlanarBuffer;
 use crate::primitives::io::atomic;
 use crate::primitives::io::wav::{self, WavFormat};
-use crate::primitives::session::{ClipSource, Effect};
+use crate::primitives::session::{ClipSource, Effect, Instrument};
 use crate::primitives::AudioKey;
-use crate::primitives::{InsertId, RawId, Result, SampleRate, SuperbError};
+use crate::primitives::{InsertId, RawId, Result, SampleRate, SuperbError, TrackId};
 use crate::session::Session;
 
 /// The memory's file inside the session folder.
@@ -304,6 +305,15 @@ pub(crate) fn write_memory(session: &Session, folder: &Path) -> Result<()> {
     let mut snapshot = session.memory.snapshot();
     let mut kept: Vec<RawId> = Vec::new();
     for track in snapshot.tracks.iter_mut().chain(snapshot.master.as_mut()) {
+        let instrument = std::mem::take(&mut track.instrument_preset);
+        if !instrument.is_empty() {
+            // A track's plugin instrument: its file is named after the
+            // track (ids are never shared between tracks and inserts).
+            let dir = layout.plugins();
+            std::fs::create_dir_all(&dir).map_err(|e| SuperbError::io("create", &dir, &e))?;
+            atomic::write(&layout.plugin_state_raw(track.id), &instrument)?;
+            kept.push(track.id);
+        }
         for insert in &mut track.inserts {
             let state = std::mem::take(&mut insert.preset);
             if state.is_empty() {
@@ -360,6 +370,21 @@ pub(crate) fn load_plugin_state(session: &mut Session, folder: &Path) {
         };
         if let Ok(insert) = session.memory.insert_mut(id) {
             insert.preset = state;
+        }
+    }
+    let instruments: Vec<TrackId> = session
+        .memory
+        .tracks()
+        .iter()
+        .filter(|t| matches!(t.instrument(), Some(Instrument::Plugin(_))))
+        .map(|t| t.id())
+        .collect();
+    for id in instruments {
+        let Ok(state) = std::fs::read(layout.plugin_state_raw(id.raw())) else {
+            continue;
+        };
+        if let Ok(track) = session.memory.track_mut(id) {
+            track.set_instrument_preset(state);
         }
     }
 }

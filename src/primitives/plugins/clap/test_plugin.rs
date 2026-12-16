@@ -85,6 +85,26 @@ pub fn turn_gain_inside(value: f64) {
     TURNED_TO.store(value.to_bits(), Ordering::SeqCst);
     TURNED.store(true, Ordering::SeqCst);
 }
+/// Makes the most recently created instance call the host's
+/// `params.rescan` with `flags`, if the host offers the extension.
+pub fn ask_for_rescan(flags: u32) {
+    let host = LAST_HOST.load(Ordering::SeqCst) as *const clap_host;
+    if host.is_null() {
+        return;
+    }
+    // SAFETY: as in `ask_for_restart`; the extension is the host's static.
+    unsafe {
+        let Some(get) = (*host).get_extension else {
+            return;
+        };
+        let ext = get(host, clap_sys::ext::params::CLAP_EXT_PARAMS.as_ptr())
+            as *const clap_sys::ext::params::clap_host_params;
+        if let Some(rescan) = ext.as_ref().and_then(|e| e.rescan) {
+            rescan(host, flags);
+        }
+    }
+}
+
 /// Makes the most recently created instance call `host.request_restart`.
 pub fn ask_for_restart() {
     let host = LAST_HOST.load(Ordering::SeqCst) as *const clap_host;

@@ -11,6 +11,8 @@
 //!   [`session::Session`] (its memory, undo history, audio and running engine), and every function's docs
 //!   end with a "Made of:" list of the primitive calls it performs, so you
 //!   can call those yourself when the flow is not quite what you want.
+//! * **[`dsp`]** is for writing an instrument once: a [`dsp::Voice`], played by
+//!   [`dsp::Poly`], in a session or (later) exported as a VST3 plugin.
 //! * **[`primitives`]** are the engine: sample-accurate time, buffers, the
 //!   real-time graph, the mixer, MIDI, automation, the memory with undo,
 //!   plugin hosting and device / file I/O. They know nothing
@@ -18,9 +20,12 @@
 //!
 //! Feature flags: `clap` (CLAP plugin hosting, on by default), `devices`
 //! (audio input and output through cpal), `midi-io` (hardware MIDI input
-//! through midir), `hardware` (both) and `files` (audio file decoding,
-//! resampling and bounce helpers). Hardware and codecs are off by default
-//! so the crate builds and tests without audio hardware.
+//! through midir), `hardware` (both), `files` (audio file decoding,
+//! resampling and bounce helpers), `vst3` (VST3 effect hosting),
+//! and `vst3-export` (a `dsp` processor as a VST3 plugin, `export_vst3!`).
+//! Hardware
+//! and codecs are off by default so the crate builds and tests without
+//! audio hardware.
 //!
 //! A memory from nothing to sound, without an audio device:
 //!
@@ -77,12 +82,14 @@
 
 pub mod clip;
 pub mod devices;
+pub mod dsp;
 pub mod export;
 pub mod insert;
 pub mod marker;
 pub mod metronome;
 pub mod midi;
 pub mod plugin;
+pub mod prelude;
 pub mod primitives;
 pub mod record;
 pub mod send;

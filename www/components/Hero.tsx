@@ -1,40 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { WaveLine } from "../app/wave-line";
+import { highlight } from "./highlight";
+import { PROGRAMS, body, type ProgramId } from "./programs";
 
 const GITHUB_URL = "https://github.com/fantasycorp/superb";
-const INSTALL = "cargo add superb";
-
-// The quick start: make a sound, play it through the default output, bounce
-// it to a WAV. PROGRAM is what gets copied, a whole program; the page shows
-// its body.
-const PROGRAM = `use std::{thread, time::Duration};
-use superb::export::{self, Bounce};
-use superb::primitives::buffers::PlanarBuffer;
-use superb::primitives::session::TrackKind;
-use superb::primitives::{Result, SampleRate, TimePosition};
-use superb::{clip, devices, session, track, transport};
-
-fn main() -> Result<()> {
-    let mut session = session::create("demo", SampleRate::HZ_48K, 256)?;
-    let lead = track::add(&mut session, "lead", TrackKind::Audio)?;
-
-    // Create one second of audio
-    let tone = PlanarBuffer::sine(440.0, 0.25, SampleRate::HZ_48K, 48_000);
-    session.audio.insert("audio/tone.wav", tone);
-    clip::add(&mut session, lead, "audio/tone.wav", TimePosition::ZERO)?;
-
-    // Plays audio
-    devices::output(&mut session, None)?;
-    transport::start(&mut session)?;
-    // Waiting until audio is finished playing to bounce
-    thread::sleep(Duration::from_secs(1));
-
-    // Bounce as a .wav
-    export::bounce(&mut session, "demo/bounces/mix.wav", Bounce::default())?;
-    Ok(())
-}`;
 
 function CopyButton({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -91,134 +62,120 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   );
 }
 
-function Tok({
-  kind,
-  children,
-}: {
-  kind: "kw" | "fn" | "ty" | "const" | "num" | "mac" | "str" | "op";
-  children: string;
-}) {
-  return <span className={`tok tok-${kind}`}>{children}</span>;
+function Code({ source }: { source: string }) {
+  const tokens = useMemo(() => highlight(source), [source]);
+  return (
+    <code>
+      {tokens.map((t, i) =>
+        t.kind === "meta" ? (
+          <span key={i} className="meta">
+            {t.text}
+          </span>
+        ) : t.kind ? (
+          <span key={i} className={`tok tok-${t.kind}`}>
+            {t.text}
+          </span>
+        ) : (
+          t.text
+        ),
+      )}
+    </code>
+  );
+}
+
+function idFromHash(): ProgramId {
+  return window.location.hash === "#plugins" ? "plugins" : "daw";
 }
 
 export function Hero() {
+  const [active, setActive] = useState<ProgramId>("daw");
+
+  useEffect(() => {
+    const sync = () => setActive(idFromHash());
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+
+  const choose = (id: ProgramId) => {
+    setActive(id);
+    window.history.replaceState(null, "", `#${id}`);
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      choose(active === "daw" ? "plugins" : "daw");
+    }
+  };
+
+  const program = PROGRAMS.find((p) => p.id === active) ?? PROGRAMS[0];
+
   return (
     <main className="page">
       <div className="stack">
         <h1 className="wordmark">SUPERB</h1>
         <p className="tagline">
           A fully-featured audio SDK written in Rust.
-          <br />
-          Create your own DAW in a few lines of code.
+          {/* Both lines share one grid cell, so the taller sets the height. */}
+          <span className="swap">
+            {PROGRAMS.map((p) => (
+              <span key={p.id} className="option" data-on={p.id === active}>
+                {p.tagline}
+              </span>
+            ))}
+          </span>
         </p>
 
-          <div className="block">
-            <code className="line">
-              <span className="prompt">$</span> {INSTALL}
-            </code>
-            <CopyButton value={INSTALL} label="Copy install command" />
+          <div className="toggle" role="tablist" aria-label="Example" onKeyDown={onKey}>
+            {PROGRAMS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="tab"
+                id={`tab-${p.id}`}
+                aria-selected={p.id === active}
+                aria-controls="example"
+                tabIndex={p.id === active ? 0 : -1}
+                onClick={() => choose(p.id)}
+              >
+                {p.label}
+              </button>
+            ))}
           </div>
 
-          <div className="block result">
-            <pre className="pre">
-              <code>
-                {[
-                  <Tok key="x1" kind="kw">let</Tok>,
-                  " ",
-                  <Tok key="x2" kind="kw">mut</Tok>,
-                  " session = session::",
-                  <Tok key="x3" kind="fn">create</Tok>,
-                  "(",
-                  <Tok key="x4" kind="str">&quot;demo&quot;</Tok>,
-                  ", ",
-                  <Tok key="x5" kind="ty">SampleRate</Tok>,
-                  "::",
-                  <Tok key="x6" kind="const">HZ_48K</Tok>,
-                  ", ",
-                  <Tok key="x7" kind="num">256</Tok>,
-                  ")?;\n",
-                  <Tok key="x8" kind="kw">let</Tok>,
-                  " lead = track::",
-                  <Tok key="x9" kind="fn">add</Tok>,
-                  "(",
-                  <Tok key="x10" kind="op">&amp;mut</Tok>,
-                  " session, ",
-                  <Tok key="x11" kind="str">&quot;lead&quot;</Tok>,
-                  ", ",
-                  <Tok key="x12" kind="ty">TrackKind</Tok>,
-                  "::",
-                  <Tok key="x13" kind="const">Audio</Tok>,
-                  ")?;\n\n",
-                  <span key="x14" className="meta">{"// Create one second of audio"}</span>,
-                  "\n",
-                  <Tok key="x15" kind="kw">let</Tok>,
-                  " tone = ",
-                  <Tok key="x16" kind="ty">PlanarBuffer</Tok>,
-                  "::",
-                  <Tok key="x17" kind="fn">sine</Tok>,
-                  "(",
-                  <Tok key="x18" kind="num">440.0</Tok>,
-                  ", ",
-                  <Tok key="x19" kind="num">0.25</Tok>,
-                  ", ",
-                  <Tok key="x20" kind="ty">SampleRate</Tok>,
-                  "::",
-                  <Tok key="x21" kind="const">HZ_48K</Tok>,
-                  ", ",
-                  <Tok key="x22" kind="num">48_000</Tok>,
-                  ");\nsession.audio.",
-                  <Tok key="x23" kind="fn">insert</Tok>,
-                  "(",
-                  <Tok key="x24" kind="str">&quot;audio/tone.wav&quot;</Tok>,
-                  ", tone);\nclip::",
-                  <Tok key="x25" kind="fn">add</Tok>,
-                  "(",
-                  <Tok key="x26" kind="op">&amp;mut</Tok>,
-                  " session, lead, ",
-                  <Tok key="x27" kind="str">&quot;audio/tone.wav&quot;</Tok>,
-                  ", ",
-                  <Tok key="x28" kind="ty">TimePosition</Tok>,
-                  "::",
-                  <Tok key="x29" kind="const">ZERO</Tok>,
-                  ")?;\n\n",
-                  <span key="x30" className="meta">{"// Plays audio"}</span>,
-                  "\ndevices::",
-                  <Tok key="x31" kind="fn">output</Tok>,
-                  "(",
-                  <Tok key="x32" kind="op">&amp;mut</Tok>,
-                  " session, ",
-                  <Tok key="x33" kind="const">None</Tok>,
-                  ")?;\ntransport::",
-                  <Tok key="x34" kind="fn">start</Tok>,
-                  "(",
-                  <Tok key="x35" kind="op">&amp;mut</Tok>,
-                  " session)?;\n",
-                  <span key="x36" className="meta">{"// Waiting until audio is finished playing to bounce"}</span>,
-                  "\nthread::",
-                  <Tok key="x37" kind="fn">sleep</Tok>,
-                  "(",
-                  <Tok key="x38" kind="ty">Duration</Tok>,
-                  "::",
-                  <Tok key="x39" kind="fn">from_secs</Tok>,
-                  "(",
-                  <Tok key="x40" kind="num">1</Tok>,
-                  "));\n\n",
-                  <span key="x41" className="meta">{"// Bounce as a .wav"}</span>,
-                  "\nexport::",
-                  <Tok key="x42" kind="fn">bounce</Tok>,
-                  "(",
-                  <Tok key="x43" kind="op">&amp;mut</Tok>,
-                  " session, ",
-                  <Tok key="x44" kind="str">&quot;demo/bounces/mix.wav&quot;</Tok>,
-                  ", ",
-                  <Tok key="x45" kind="ty">Bounce</Tok>,
-                  "::",
-                  <Tok key="x46" kind="fn">default</Tok>,
-                  "())?;",
-                ]}
-              </code>
-            </pre>
-            <CopyButton value={PROGRAM} label="Copy example" />
+          <div className="block">
+            <span className="swap line">
+              {PROGRAMS.map((p) => (
+                <code key={p.id} className="option" data-on={p.id === active}>
+                  <span className="prompt">$</span> {p.install}
+                </code>
+              ))}
+            </span>
+            <CopyButton value={program.install} label="Copy install command" />
+          </div>
+
+          <div
+            className="block result"
+            id="example"
+            role="tabpanel"
+            aria-labelledby={`tab-${program.id}`}
+          >
+            {/* Both programs are laid out in one cell; the hidden one keeps the
+                box at the taller program's height, so toggling moves nothing. */}
+            <div className="swap code">
+              {PROGRAMS.map((p) => (
+                <pre
+                  key={p.id}
+                  className="pre option"
+                  data-on={p.id === active}
+                  aria-hidden={p.id !== active}
+                >
+                  <Code source={body(p.source)} />
+                </pre>
+              ))}
+            </div>
+            <CopyButton value={program.source} label="Copy example" />
           </div>
 
           <div className="links">

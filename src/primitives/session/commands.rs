@@ -51,7 +51,8 @@ use crate::primitives::{
 };
 
 use crate::primitives::session::{
-    Clip, ClipSource, ClipState, Insert, Marker, Memory, MidiNote, Track, TrackKind, TrackSend,
+    Clip, ClipSource, ClipState, Insert, Instrument, Marker, Memory, MidiNote, Track, TrackKind,
+    TrackSend,
 };
 
 /// `kind` values of the [`CoalesceKey`]s used by this module.
@@ -102,6 +103,8 @@ pub mod keys {
     /// [`set_insert_param`](super::set_insert_param): the key's `kind` is
     /// this base plus the parameter id, so different parameters never merge.
     pub const INSERT_PARAM_BASE: u64 = 1 << 32;
+    /// Base for one instrument parameter of a track (one key per parameter id).
+    pub const INSTRUMENT_PARAM_BASE: u64 = 2 << 32;
 }
 
 fn not_applied() -> SuperbError {
@@ -1715,6 +1718,69 @@ pub fn set_track_pan(id: TrackId, pan: f32) -> PropertyEdit<Memory, f32> {
                 return Err(SuperbError::InvalidArgument { what: "pan" });
             }
             t.state.pan = v;
+            Ok(())
+        },
+    )
+}
+
+/// A track's instrument, the parameters set on it and a plugin
+/// instrument's saved state, as one value, so undoing a change of
+/// instrument brings back the old one as it was.
+pub type InstrumentSetting = (Option<Instrument>, Vec<(u32, f64)>, Vec<u8>);
+
+/// Sets or clears a track's instrument (refused on all but MIDI tracks),
+/// with the parameters it starts from (empty: its defaults). Never merges
+/// with the change before it: each is its own undo step.
+pub fn set_track_instrument(
+    id: TrackId,
+    instrument: Option<Instrument>,
+    params: Vec<(u32, f64)>,
+) -> PropertyEdit<Memory, InstrumentSetting> {
+    PropertyEdit::new(
+        "Set instrument",
+        None,
+        (instrument, params, Vec::new()),
+        move |s: &Memory| {
+            s.track(id)
+                .map(|t| {
+                    (
+                        t.instrument.clone(),
+                        t.instrument_params.clone(),
+                        t.instrument_preset.clone(),
+                    )
+                })
+                .unwrap_or_default()
+        },
+        move |s: &mut Memory, (instrument, params, preset): InstrumentSetting| {
+            let t = s.track_mut(id)?;
+            if instrument.is_some() && t.kind != TrackKind::Midi {
+                return Err(SuperbError::InvalidArgument {
+                    what: "only MIDI tracks take an instrument",
+                });
+            }
+            t.instrument = instrument;
+            t.instrument_params = params;
+            t.instrument_preset = preset;
+            Ok(())
+        },
+    )
+}
+
+/// Sets one parameter of a track's instrument, in its plain units. A drag
+/// of the same parameter on the same track is one undo step.
+pub fn set_track_instrument_param(
+    id: TrackId,
+    param: u32,
+    value: f64,
+) -> PropertyEdit<Memory, Option<f64>> {
+    track_property(
+        "Set instrument parameter",
+        keys::INSTRUMENT_PARAM_BASE + u64::from(param),
+        id,
+        Some(value),
+        move |t| t.instrument_param(param),
+        move |t, v| {
+            t.set_instrument_param(param, v);
             Ok(())
         },
     )

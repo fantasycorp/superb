@@ -43,6 +43,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::dsp::{InstrumentControls, InstrumentNode, Processor, Subtractive};
 use crate::primitives::buffers::gain::db_to_linear;
 use crate::primitives::buffers::PlanarBuffer;
 use crate::primitives::graph::nodes::{
@@ -53,9 +54,11 @@ use crate::primitives::graph::MidiPort;
 use crate::primitives::io::cache::AudioCache;
 use crate::primitives::io::{EngineCommand, EngineHandle};
 use crate::primitives::mixer::{Mixer, SendParams, StripId, StripParams};
-use crate::primitives::plugins::PluginNode;
+use crate::primitives::plugins::{PluginInstrumentNode, PluginNode};
 use crate::primitives::session::Insert;
-use crate::primitives::session::{Clip, ClipSource, Input, Memory, MidiNote, TrackKind};
+use crate::primitives::session::{
+    Clip, ClipSource, Input, Instrument, Memory, MidiNote, Track, TrackKind,
+};
 use crate::primitives::transport::TempoMap;
 use crate::primitives::{BeatPosition, InsertId, Result, SendId, SuperbError, TrackId};
 use crate::session::{plugins, InsertParams, MixerHandles, PluginHandle, Session};
@@ -82,17 +85,26 @@ use crate::session::{plugins, InsertParams, MixerHandles, PluginHandle, Session}
 /// [`Session::mixer`] holds the new strip and send controls.
 pub fn rebuild(session: &mut Session) -> Result<()> {
     session.engine.reclaim();
-    plugins::begin_build(&mut session.plugins);
+    plugins::begin_build(session);
     let channels = session.channels;
     let (mixer, mut handles, _) = {
-        let (slots, loader, warnings) = (
+        let (slots, instruments, loader, warnings) = (
             &mut session.plugins,
+            &mut session.instrument_plugins,
             &mut session.plugin_loader,
             &mut session.warnings,
         );
-        build_mixer_placing(&session.memory, &session.audio, channels, &mut |insert| {
-            plugins::place(slots, loader, insert, channels, warnings)
-        })?
+        build_mixer_placing(
+            &session.memory,
+            &session.audio,
+            channels,
+            &mut |what| match what {
+                Place::Insert(insert) => plugins::place(slots, loader, insert, channels, warnings),
+                Place::Instrument(track) => {
+                    plugins::place_instrument(instruments, loader, track, channels, warnings)
+                }
+            },
+        )?
     };
     plugins::finish_build(session, &mut handles);
     // The pan law is set on the live strip and the memory does not hold
@@ -205,20 +217,30 @@ pub(crate) fn build_mixer_with_strips(
     build_mixer_placing(memory, cache, channels, &mut |_| None)
 }
 
+/// What [`build_mixer_placing`] asks for a plugin node for.
+pub(crate) enum Place<'a> {
+    /// A plugin insert.
+    Insert(&'a Insert),
+    /// A MIDI track's plugin instrument.
+    Instrument(&'a Track),
+}
+
 /// [`build_mixer_with_strips`], asking `place` for the node of every
-/// plugin insert. `None` leaves the insert out. The session's own rebuild
-/// places the running instances; a bounce places copies of them.
+/// plugin insert and plugin instrument. `None` leaves it out. The
+/// session's own rebuild places the running instances; a bounce places
+/// copies of them.
 pub(crate) fn build_mixer_placing(
     memory: &Memory,
     cache: &AudioCache,
     channels: usize,
-    place: &mut dyn FnMut(&Insert) -> Option<PluginNode>,
+    place: &mut dyn FnMut(Place<'_>) -> Option<PluginNode>,
 ) -> Result<(Mixer, MixerHandles, Strips)> {
     let mut mixer = Mixer::new(channels);
     let strips = add_strips(memory, &mut mixer)?;
     route(memory, &mut mixer, &strips)?;
     let (inserts, plugins) = add_inserts(memory, &mut mixer, &strips, channels, place)?;
     let sends = add_sends(memory, &mut mixer, &strips)?;
+    let (instruments, instrument_plugins) = add_instruments(memory, &mut mixer, &strips, place)?;
     add_clip_players(memory, &mut mixer, &strips, cache)?;
     add_monitors(memory, &mut mixer, &strips)?;
     let click = add_click(memory, &mut mixer)?;
@@ -228,6 +250,8 @@ pub(crate) fn build_mixer_placing(
         inserts,
         plugins,
         click,
+        instruments,
+        instrument_plugins,
     };
     for (track, strip) in &strips {
         handles.strips.push((*track, strip_params(&mixer, *strip)?));
@@ -347,7 +371,7 @@ fn add_inserts(
     mixer: &mut Mixer,
     strips: &Strips,
     channels: usize,
-    place: &mut dyn FnMut(&Insert) -> Option<PluginNode>,
+    place: &mut dyn FnMut(Place<'_>) -> Option<PluginNode>,
 ) -> Result<InsertHandles> {
     let mut inserts = Vec::new();
     let mut plugins = Vec::new();
@@ -357,7 +381,7 @@ fn add_inserts(
         };
         for insert in track.inserts() {
             if matches!(insert.effect, crate::primitives::session::Effect::Plugin(_)) {
-                let Some(mut node) = place(insert) else {
+                let Some(mut node) = place(Place::Insert(insert)) else {
                     continue;
                 };
                 let bypass = node.bypass_handle();
@@ -441,6 +465,7 @@ fn add_clip_players(
                     player.set_fades(clip.state.fade_in, clip.state.fade_out);
                     mixer.graph_mut().add_node(Box::new(player))
                 }
+                ClipSource::Midi { .. } if has_instrument(track) => continue,
                 ClipSource::Midi { notes } => {
                     // Clip gain scales note velocities inside `schedule_midi_notes`;
                     // volume, pan and mute stay on the strip.
@@ -453,6 +478,87 @@ fn add_clip_players(
         }
     }
     Ok(())
+}
+
+/// Whether a track's notes play through an instrument node (built by
+/// [`add_instruments`]) rather than the built-in sine synths. A plugin
+/// instrument that is missing leaves its track silent rather than falling
+/// back to the sine synth.
+fn has_instrument(track: &Track) -> bool {
+    track.kind == TrackKind::Midi && track.instrument().is_some()
+}
+
+/// One instrument node per MIDI track with an instrument, playing the
+/// notes of all its unmuted clips (converted through the tempo map) and,
+/// while the track monitors, the engine's MIDI input: an
+/// [`InstrumentNode`] for the built-in synth, a [`PluginInstrumentNode`]
+/// around the node `place` gives for a plugin. The parameters set on the
+/// track start a built-in instrument; the live controls of each come
+/// back, one per track.
+#[allow(clippy::type_complexity)]
+fn add_instruments(
+    memory: &Memory,
+    mixer: &mut Mixer,
+    strips: &Strips,
+    place: &mut dyn FnMut(Place<'_>) -> Option<PluginNode>,
+) -> Result<(
+    Vec<(TrackId, Arc<InstrumentControls>)>,
+    Vec<(TrackId, PluginHandle)>,
+)> {
+    let mut controls = Vec::new();
+    let mut plugins = Vec::new();
+    let channels = mixer.channels();
+    let tempo = memory.tempo_map();
+    for track in memory.tracks() {
+        if !has_instrument(track) {
+            continue;
+        }
+        let Some(StripId::Track(strip)) = strip_of(strips, track.id()) else {
+            continue;
+        };
+        let mut events = Vec::new();
+        for clip in track.clips() {
+            if clip.state.mute || clip.state.archived {
+                continue;
+            }
+            if let ClipSource::Midi { notes } = &clip.source {
+                events.extend_from_slice(&schedule_midi_notes(clip, notes, tempo));
+            }
+        }
+        events.sort_by(|a, b| a.sample.cmp(&b.sample).then_with(|| a.on.cmp(&b.on)));
+        if let Some(Instrument::Plugin(_)) = track.instrument() {
+            let Some(mut node) = place(Place::Instrument(track)) else {
+                continue;
+            };
+            let bypass = node.bypass_handle();
+            if let Some(params) = node.take_param_sender() {
+                plugins.push((track.id(), PluginHandle { params, bypass }));
+            }
+            let node = PluginInstrumentNode::new(node, Arc::from(events))
+                .midi_channel(track.state.midi_channel);
+            let node = mixer.graph_mut().add_node(Box::new(node));
+            mixer.connect_source(node, strip)?;
+            if track.state.monitor {
+                mixer.graph_mut().connect_midi(MidiPort::External, node)?;
+            }
+            continue;
+        }
+        let mut synth = Subtractive::new();
+        for (param, value) in track.instrument_params() {
+            synth.set_param(*param, *value as f32);
+        }
+        let live = Arc::new(InstrumentControls::new(&synth));
+        controls.push((track.id(), Arc::clone(&live)));
+        let node = InstrumentNode::new(Box::new(synth), Arc::from(events), channels)
+            .midi_channel(track.state.midi_channel)
+            .controls(live);
+        let node = mixer.graph_mut().add_node(Box::new(node));
+        mixer.connect_source(node, strip)?;
+        if track.state.monitor {
+            mixer.graph_mut().connect_midi(MidiPort::External, node)?;
+        }
+    }
+    Ok((controls, plugins))
 }
 
 /// A [`MonoSynthNode`] fed by the engine's MIDI input on every monitoring
@@ -469,6 +575,7 @@ fn add_monitors(memory: &Memory, mixer: &mut Mixer, strips: &Strips) -> Result<(
             continue;
         };
         match track.kind {
+            TrackKind::Midi if has_instrument(track) => {}
             TrackKind::Midi => {
                 let synth = mixer.graph_mut().add_node(Box::new(
                     MonoSynthNode::new(channels).midi_channel(track.state.midi_channel),

@@ -342,6 +342,36 @@ pub trait PluginControl: Send {
 
     /// Restores state produced by `save_state`.
     fn load_state(&self, bytes: &[u8]) -> Result<()>;
+
+    /// What the plugin has asked of its host since this was last called
+    /// (each request is handed out once). The default asks for nothing:
+    /// a format that cannot ask keeps it.
+    fn take_requests(&self) -> PluginRequests {
+        PluginRequests::default()
+    }
+}
+
+/// What a running plugin asked its host for, in terms common to every
+/// format; `plugin::service` acts on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PluginRequests {
+    /// Load it again from its saved state: its channels, latency or
+    /// parameter list changed (VST3 `restartComponent` with
+    /// `kReloadComponent`, `kIoChanged`, `kLatencyChanged`,
+    /// `kParamTitlesChanged` or `kParamIDMappingChanged`; CLAP
+    /// `request_restart` or `params.rescan` with `INFO`, `TEXT` or `ALL`).
+    pub reload: bool,
+    /// Read its parameter values again: it moved them itself, a preset
+    /// loaded in its own view for example (VST3 `kParamValuesChanged`, CLAP
+    /// `params.rescan` with `VALUES`).
+    pub values: bool,
+}
+
+impl PluginRequests {
+    /// Whether anything was asked.
+    pub fn any(self) -> bool {
+        self.reload || self.values
+    }
 }
 
 #[cfg(test)]

@@ -38,10 +38,12 @@
 //! # Ok::<(), superb::primitives::SuperbError>(())
 //! ```
 
+use crate::dsp::{Param, SubtractiveVoice, Voice};
+use crate::primitives::plugins::{ParamChange, ParamInfo};
 use crate::primitives::session::commands::{
     self, AddTrack, ArchiveTrack, MoveTrack, SetTrackOutput,
 };
-use crate::primitives::session::{Input, Track, TrackKind};
+use crate::primitives::session::{Input, Instrument, Track, TrackKind};
 use crate::primitives::{Result, SuperbError, TrackId};
 use crate::session::Session;
 
@@ -53,6 +55,238 @@ pub fn add(session: &mut Session, name: &str, kind: TrackKind) -> Result<TrackId
     let id = session.memory.allocate_track_id();
     crate::session::structural(session, AddTrack::new(Track::with_id(id, name, kind)))?;
     Ok(id)
+}
+
+/// Adds a MIDI track played by `source`: [`add`] then [`instrument()`].
+/// Two undo steps.
+///
+/// ```
+/// use superb::prelude::*;
+///
+/// let mut set = session::new()?;
+/// let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?;
+/// assert_eq!(set.memory.track(bass)?.instrument(), Some(&Instrument::Subtractive));
+/// let _ = std::fs::remove_dir_all(&set.folder);
+/// # Ok::<(), SuperbError>(())
+/// ```
+pub fn add_instrument(session: &mut Session, name: &str, source: Instrument) -> Result<TrackId> {
+    let id = add(session, name, TrackKind::Midi)?;
+    instrument(session, id, source)?;
+    Ok(id)
+}
+
+/// Gives a MIDI track an instrument, the source that plays its notes, or
+/// takes it away with `None`. One undo step; rebuilds the mixer.
+///
+/// `Instrument::Subtractive` is the built-in subtractive synth
+/// ([`crate::dsp::Subtractive`]). `Instrument::Plugin` hosts a VST3 (feature
+/// `vst3`) or CLAP instrument: it is loaded here, so one that cannot be
+/// loaded, or does not have as many outputs as the session has channels,
+/// is refused; it then plays the track's clips and, while the track
+/// monitors, live MIDI, and keeps running across rebuilds. Its parameters
+/// are [`instrument_plugin_params`]. The instrument it replaces has its
+/// state kept in the undo step, so undo brings it back as it was. Giving
+/// a track the instrument it already has changes nothing.
+///
+/// ```
+/// use superb::primitives::session::{Instrument, MidiNote, TrackKind};
+/// use superb::primitives::{SampleRate, TimePosition};
+/// use superb::{clip, session, track, transport};
+///
+/// let folder = std::env::temp_dir().join(format!("superb-instrument-{}", std::process::id()));
+/// let mut session = session::create(&folder, SampleRate::HZ_48K, 256)?;
+/// let bass = track::add(&mut session, "bass", TrackKind::Midi)?;
+/// track::instrument(&mut session, bass, Instrument::Subtractive)?;
+/// clip::add(&mut session, bass, clip::notes("A2 C3 E3", 0.5)?, TimePosition::ZERO)?;
+/// transport::start(&mut session)?;
+/// let heard = session::steps::render_blocks(&mut session, 8)?;
+/// assert!(heard.peak() > 0.05);
+/// let _ = std::fs::remove_dir_all(&folder);
+/// # Ok::<(), superb::primitives::SuperbError>(())
+/// ```
+///
+/// Made of: `session::plugins::store_instrument_state` (the plugin being
+/// replaced) → [`Session::plugin_loader`] (a new plugin) →
+/// `commands::set_track_instrument` through `session::structural`.
+pub fn instrument(
+    session: &mut Session,
+    track: TrackId,
+    instrument: impl Into<Option<Instrument>>,
+) -> Result<()> {
+    let instrument = instrument.into();
+    let current = session.memory.track(track)?;
+    if current.kind != TrackKind::Midi {
+        return Err(SuperbError::InvalidArgument {
+            what: "only MIDI tracks take an instrument",
+        });
+    }
+    if current.instrument() == instrument.as_ref() {
+        return Ok(());
+    }
+    // The undo step keeps what the track holds now: the running plugin's
+    // state goes there first.
+    crate::session::plugins::store_instrument_state(session, Some(track));
+    if let Some(Instrument::Plugin(plugin)) = &instrument {
+        crate::session::plugins::load_new_instrument(session, track, plugin)?;
+    }
+    crate::session::structural(
+        session,
+        commands::set_track_instrument(track, instrument, Vec::new()),
+    )
+}
+
+/// The parameters of a track's plugin instrument, in the plugin's order:
+/// each one's id, name, range (plain units) and default. Set one with
+/// [`instrument_param`] by its id. Loads the plugin if the session has not
+/// yet; refused for a track whose instrument is not a plugin.
+///
+/// Made of: [`Session::plugin_loader`] when needed → `LoadedPlugin::params`.
+pub fn instrument_plugin_params(session: &mut Session, track: TrackId) -> Result<Vec<ParamInfo>> {
+    ensure_plugin(session, track)?;
+    Ok(crate::session::plugins::loaded_instrument(session, track)?
+        .params
+        .clone())
+}
+
+/// Makes sure a track's plugin instrument is loaded.
+fn ensure_plugin(session: &mut Session, track: TrackId) -> Result<()> {
+    let t = session.memory.track(track)?;
+    if crate::session::plugins::plugin_instrument(t).is_none() {
+        return Err(SuperbError::InvalidArgument {
+            what: "the track's instrument is not a plugin",
+        });
+    }
+    crate::session::plugins::ensure_instrument(
+        &mut session.instrument_plugins,
+        &mut session.plugin_loader,
+        t,
+        session.channels,
+        &mut session.warnings,
+    );
+    Ok(())
+}
+
+/// The parameters of a track's instrument: what a device panel shows. Empty
+/// for a track with no instrument.
+///
+/// Made of: `Track::instrument` → the instrument's `Processor::params`.
+pub fn instrument_params(session: &Session, track: TrackId) -> Result<&'static [Param]> {
+    Ok(match session.memory.track(track)?.instrument() {
+        Some(Instrument::Subtractive) => SubtractiveVoice::PARAMS,
+        Some(Instrument::Plugin(_)) | None => &[],
+    })
+}
+
+/// Sets one parameter of a track's instrument, in its plain units (Hz, ms,
+/// 0..1), clamped to its range. Heard at the next block; saved with the
+/// session; a drag of one control is one undo step.
+///
+/// ```
+/// use superb::prelude::*;
+///
+/// let folder = temp_dir().join(format!("superb-instrument-param-{}", std::process::id()));
+/// let mut set = session::create(&folder, SampleRate::HZ_48K, 256)?;
+/// let bass = track::add(&mut set, "Bass", TrackKind::Midi)?;
+/// track::instrument(&mut set, bass, Instrument::Subtractive)?;
+/// let cutoff = track::instrument_params(&set, bass)?[0]; // parameter 0
+/// assert_eq!(cutoff.name, "Cutoff");
+/// track::instrument_param(&mut set, bass, 0, 400.0)?;
+/// assert_eq!(track::instrument_value(&set, bass, 0), Some(400.0));
+/// session::undo(&mut set)?;
+/// assert_eq!(track::instrument_value(&set, bass, 0), Some(cutoff.default));
+/// let _ = std::fs::remove_dir_all(&folder);
+/// # Ok::<(), SuperbError>(())
+/// ```
+///
+/// On a plugin instrument `param` is the plugin's parameter id
+/// ([`instrument_plugin_params`]) and the value is in the plugin's plain
+/// units.
+///
+/// Made of: `commands::set_track_instrument_param` through `session::edit`,
+/// then `MixerHandles::instrument` → `InstrumentControls::set` (built-in),
+/// or `MixerHandles::instrument_plugin` → its parameter queue (plugin).
+pub fn instrument_param(
+    session: &mut Session,
+    track: TrackId,
+    param: u32,
+    value: f32,
+) -> Result<()> {
+    if !value.is_finite() {
+        return Err(SuperbError::InvalidArgument { what: "value" });
+    }
+    if let Some(Instrument::Plugin(_)) = session.memory.track(track)?.instrument() {
+        return plugin_param(session, track, param, f64::from(value));
+    }
+    let Some(spec) = instrument_params(session, track)?.get(param as usize) else {
+        return Err(SuperbError::InvalidArgument {
+            what: "the track's instrument has no such parameter",
+        });
+    };
+    let value = spec.clamp(value);
+    crate::session::edit(
+        session,
+        commands::set_track_instrument_param(track, param, f64::from(value)),
+    )?;
+    if let Some(live) = session.mixer.instrument(track) {
+        live.set(param, value);
+    }
+    Ok(())
+}
+
+/// A plugin instrument's parameter, clamped to its range.
+fn plugin_param(session: &mut Session, track: TrackId, param: u32, value: f64) -> Result<()> {
+    use crate::session::plugins;
+    ensure_plugin(session, track)?;
+    let info = plugins::loaded_instrument(session, track)?
+        .params
+        .iter()
+        .find(|info| info.id.raw() == param)
+        .ok_or(SuperbError::NotFound {
+            kind: "plugin parameter",
+            id: u64::from(param),
+        })?;
+    let value = value.clamp(info.min, info.max);
+    crate::session::edit(
+        session,
+        commands::set_track_instrument_param(track, param, value),
+    )?;
+    if let Some(live) = session.mixer.instrument_plugin_mut(track) {
+        if live.params.push(ParamChange::new(param, value)).is_ok() {
+            plugins::note_instrument_sent(session, track, param, value);
+        }
+    } else {
+        plugins::set_waiting_instrument_param(session, track, param, value);
+    }
+    Ok(())
+}
+
+/// One parameter of a track's instrument: the running value, else the
+/// saved one, else the default. `None` for a parameter the instrument does
+/// not have. A plugin instrument's is read from the plugin, by its id.
+///
+/// Made of: `MixerHandles::instrument` → `InstrumentControls::get`, else
+/// `Track::instrument_param`, else `Param::default`.
+pub fn instrument_value(session: &Session, track: TrackId, param: u32) -> Option<f32> {
+    let t = session.memory.track(track).ok()?;
+    if let Some(Instrument::Plugin(_)) = t.instrument() {
+        let loaded = crate::session::plugins::loaded_instrument(session, track).ok();
+        if let Some(value) = loaded.and_then(|p| p.value(param).ok()) {
+            return Some(value as f32);
+        }
+        if let Some(saved) = t.instrument_param(param) {
+            return Some(saved as f32);
+        }
+        let info = loaded?.params.iter().find(|i| i.id.raw() == param)?;
+        return Some(info.default as f32);
+    }
+    let spec = instrument_params(session, track)
+        .ok()?
+        .get(param as usize)?;
+    if let Some(live) = session.mixer.instrument(track).and_then(|c| c.get(param)) {
+        return Some(live);
+    }
+    let saved = session.memory.track(track).ok()?.instrument_param(param);
+    Some(saved.map_or(spec.default, |v| v as f32))
 }
 
 /// Takes a track off the mixer without deleting it: it keeps its clips and
@@ -502,5 +736,146 @@ mod tests {
         .unwrap();
         let any = session::steps::render_blocks(&mut session, 2).unwrap();
         assert!(any.peak() > 0.1, "all channels again");
+    }
+}
+
+#[cfg(all(test, feature = "vst3"))]
+mod plugin_instrument_tests {
+    use super::*;
+    use crate::primitives::midi::{MidiChannel, MidiMessage, TimestampedMessage};
+    use crate::primitives::plugins::vst3;
+    use crate::primitives::realtime::spsc;
+    use crate::primitives::session::PluginRef;
+    use crate::primitives::SampleRate;
+    use crate::session::steps::render_blocks;
+    use crate::{clip, session, transport};
+
+    /// The exported `Sub` synth, hosted back as a track's instrument.
+    fn sub() -> PluginRef {
+        let bundle = vst3::test_bundle::sub_bundle();
+        PluginRef::from(&vst3::descriptors(&bundle).unwrap()[0])
+    }
+
+    #[test]
+    fn an_effect_plugin_is_refused_as_an_instrument() {
+        let mut set =
+            session::create(session::scratch("fx-as-synth"), SampleRate::HZ_48K, 256).unwrap();
+        let gain = PluginRef::from(&vst3::descriptors(vst3::test_bundle::bundle()).unwrap()[0]);
+        let err = add_instrument(&mut set, "Gain", Instrument::Plugin(gain)).unwrap_err();
+        assert!(err.to_string().contains("not an instrument"), "{err}");
+        let _ = std::fs::remove_dir_all(&set.folder);
+    }
+
+    fn id_of(params: &[ParamInfo], name: &str) -> u32 {
+        params.iter().find(|p| p.name == name).unwrap().id.raw()
+    }
+
+    #[test]
+    fn the_exported_synth_plays_a_clip_as_a_hosted_instrument() {
+        let folder = session::scratch("hosted-sub");
+        let mut set = session::create(&folder, SampleRate::HZ_48K, 256).unwrap();
+        let keys = add_instrument(&mut set, "Sub", Instrument::Plugin(sub())).unwrap();
+        clip::write(&mut set, keys, "C4+E4+G4 - - -").unwrap();
+        transport::start(&mut set).unwrap();
+        let heard = render_blocks(&mut set, 40).unwrap();
+        assert!(heard.peak() > 0.05, "the chord sounds: {}", heard.peak());
+
+        // Its parameters, set like a built-in instrument's, undo included.
+        let params = instrument_plugin_params(&mut set, keys).unwrap();
+        let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Cutoff", "Release"]);
+        let cutoff = id_of(&params, "Cutoff");
+        instrument_param(&mut set, keys, cutoff, 500.0).unwrap();
+        render_blocks(&mut set, 2).unwrap();
+        assert!((instrument_value(&set, keys, cutoff).unwrap() - 500.0).abs() < 0.5);
+        session::undo(&mut set).unwrap();
+        render_blocks(&mut set, 2).unwrap();
+        assert!((instrument_value(&set, keys, cutoff).unwrap() - 1_200.0).abs() < 0.5);
+        session::redo(&mut set).unwrap();
+        render_blocks(&mut set, 2).unwrap();
+        assert!((instrument_value(&set, keys, cutoff).unwrap() - 500.0).abs() < 0.5);
+
+        // Saved with the session: its state in a file of its own, and back
+        // when the session is opened again.
+        session::save(&mut set).unwrap();
+        assert!(session::layout(&set)
+            .plugins()
+            .join(format!("{}.state", keys.raw()))
+            .exists());
+        drop(set);
+        let mut again = session::open(&folder, 256).unwrap();
+        assert!(!again
+            .memory
+            .track(keys)
+            .unwrap()
+            .instrument_preset()
+            .is_empty());
+        transport::start(&mut again).unwrap();
+        let heard = render_blocks(&mut again, 40).unwrap();
+        assert!(heard.peak() > 0.05, "plays after reopening");
+        assert!((instrument_value(&again, keys, cutoff).unwrap() - 500.0).abs() < 0.5);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_hosted_instrument_plays_live_midi_while_its_track_monitors() {
+        let folder = session::scratch("hosted-sub-live");
+        let mut set = session::create(&folder, SampleRate::HZ_48K, 256).unwrap();
+        let keys = add_instrument(&mut set, "Sub", Instrument::Plugin(sub())).unwrap();
+        monitor(&mut set, keys, true).unwrap();
+        render_blocks(&mut set, 4).unwrap();
+        let (mut tx, rx) = spsc::channel(16);
+        let thread = set.audio_thread.as_mut().unwrap();
+        thread.engine_mut().set_midi_input(Some(rx));
+        let silent = render_blocks(&mut set, 4).unwrap();
+        assert_eq!(silent.peak(), 0.0, "nothing played yet");
+        let channel = MidiChannel::new(0).unwrap();
+        tx.push(TimestampedMessage {
+            timestamp_us: 0,
+            message: MidiMessage::NoteOn {
+                channel,
+                note: 60,
+                velocity: 100,
+            },
+        })
+        .unwrap();
+        let heard = render_blocks(&mut set, 20).unwrap();
+        assert!(heard.peak() > 0.05, "the key sounds: {}", heard.peak());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn changing_and_undoing_a_plugin_instrument_keeps_its_state() {
+        let folder = session::scratch("hosted-sub-swap");
+        let mut set = session::create(&folder, SampleRate::HZ_48K, 256).unwrap();
+        let keys = add_instrument(&mut set, "Sub", Instrument::Plugin(sub())).unwrap();
+        render_blocks(&mut set, 2).unwrap();
+        let params = instrument_plugin_params(&mut set, keys).unwrap();
+        let release = id_of(&params, "Release");
+        instrument_param(&mut set, keys, release, 40.0).unwrap();
+        render_blocks(&mut set, 2).unwrap();
+        // The same instrument again changes nothing; another replaces it.
+        instrument(&mut set, keys, Instrument::Plugin(sub())).unwrap();
+        instrument(&mut set, keys, Instrument::Subtractive).unwrap();
+        render_blocks(&mut set, 2).unwrap();
+        assert!(set.instrument_plugins.is_empty(), "the plugin is let go");
+        session::undo(&mut set).unwrap();
+        render_blocks(&mut set, 2).unwrap();
+        assert!((instrument_value(&set, keys, release).unwrap() - 40.0).abs() < 0.5);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_plugin_that_does_not_load_is_refused_as_an_instrument() {
+        let mut set = session::new().unwrap();
+        let keys = add(&mut set, "keys", TrackKind::Midi).unwrap();
+        let missing = PluginRef {
+            format: crate::primitives::plugins::PluginFormat::Vst3,
+            path: "/nowhere/Missing.vst3".into(),
+            id: "0".repeat(32),
+        };
+        assert!(instrument(&mut set, keys, Instrument::Plugin(missing)).is_err());
+        assert_eq!(set.memory.track(keys).unwrap().instrument(), None);
+        let _ = std::fs::remove_dir_all(&set.folder);
     }
 }

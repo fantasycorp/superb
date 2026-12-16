@@ -1,0 +1,18 @@
+[package]
+name = "drive"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "An effect written once with superb::dsp, exported as a VST3 plugin."
+license = "Apache-2.0 OR MIT"
+
+# A plugin is a dynamic library a host loads.
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+superb = { path = "../../..", default-features = false, features = ["vst3-export"] }
+
+# Built on its own (`cargo run --example bundle --features vst3`), never as part of the superb crate.
+[workspace]

@@ -5,7 +5,9 @@ and the few rules that keep the SDK safe to use on an audio thread.
 
 ## Build and test
 
-You need Rust 1.86 or newer. Nothing else is required for the default
+You need Rust 1.95 or newer (raised from 1.86 for eframe 0.38; eframe is
+gone since Dec 16, but the code now uses newer standard-library methods, so
+1.95 stays). Nothing else is required for the default
 build; audio hardware and codec support are opt-in features.
 
 ```sh

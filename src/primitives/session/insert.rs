@@ -81,6 +81,34 @@ impl Effect {
     }
 }
 
+/// What plays a MIDI track's notes: its *source*, ahead of the inserts.
+///
+/// A MIDI track without one plays through the simple built-in sine synth,
+/// as before instruments existed. Saved with the track (format version 2).
+///
+/// ```
+/// use superb::primitives::session::Instrument;
+///
+/// let json = serde_json::to_string(&Instrument::Subtractive).unwrap();
+/// assert_eq!(json, "\"subtractive\"");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Instrument {
+    /// The built-in subtractive synth ([`crate::dsp::Subtractive`]).
+    Subtractive,
+    /// A VST3 or CLAP instrument loaded from disk, hosted as the track's
+    /// source (`track::instrument`). A track whose plugin cannot be loaded
+    /// stays silent.
+    Plugin(PluginRef),
+}
+
+impl From<PluginRef> for Instrument {
+    fn from(plugin: PluginRef) -> Self {
+        Instrument::Plugin(plugin)
+    }
+}
+
 impl From<PluginRef> for Effect {
     fn from(plugin: PluginRef) -> Self {
         Effect::Plugin(plugin)
@@ -154,6 +182,51 @@ impl EffectParam {
             EffectParam::Target => 11,
             EffectParam::Speed => 12,
             EffectParam::Floor => 13,
+        }
+    }
+
+    /// The name a panel shows.
+    pub fn name(self) -> &'static str {
+        match self {
+            EffectParam::Threshold => "Threshold",
+            EffectParam::Ratio => "Ratio",
+            EffectParam::Attack => "Attack",
+            EffectParam::Release => "Release",
+            EffectParam::Knee => "Knee",
+            EffectParam::Makeup => "Makeup",
+            EffectParam::Ceiling => "Ceiling",
+            EffectParam::Hold => "Hold",
+            EffectParam::Range => "Range",
+            EffectParam::Frequency => "Frequency",
+            EffectParam::Target => "Target",
+            EffectParam::Speed => "Speed",
+            EffectParam::Floor => "Floor",
+        }
+    }
+
+    /// The range a control offers, in the parameter's unit, and the unit.
+    ///
+    /// ```
+    /// use superb::primitives::session::EffectParam;
+    ///
+    /// let (range, unit) = EffectParam::Ratio.range();
+    /// assert_eq!((*range.start(), *range.end(), unit), (1.0, 20.0, ":1"));
+    /// ```
+    pub fn range(self) -> (core::ops::RangeInclusive<f32>, &'static str) {
+        match self {
+            EffectParam::Threshold => (-80.0..=0.0, "dB"),
+            EffectParam::Ratio => (1.0..=20.0, ":1"),
+            EffectParam::Attack => (0.1..=200.0, "ms"),
+            EffectParam::Release => (5.0..=2_000.0, "ms"),
+            EffectParam::Knee => (0.0..=24.0, "dB"),
+            EffectParam::Makeup => (0.0..=24.0, "dB"),
+            EffectParam::Ceiling => (-24.0..=0.0, "dB"),
+            EffectParam::Hold => (0.0..=1_000.0, "ms"),
+            EffectParam::Range => (0.0..=80.0, "dB"),
+            EffectParam::Frequency => (2_000.0..=16_000.0, "Hz"),
+            EffectParam::Target => (-40.0..=0.0, "dB"),
+            EffectParam::Speed => (0.5..=20.0, "dB/s"),
+            EffectParam::Floor => (-90.0..=-20.0, "dB"),
         }
     }
 

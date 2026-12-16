@@ -158,6 +158,10 @@ pub struct Session {
     /// reason it is missing. A plugin is loaded when its insert is added,
     /// or at the first rebuild after the session is opened.
     pub plugins: Vec<(InsertId, plugins::PluginSlot)>,
+    /// The plugin instruments tracks play through: each loaded, or the
+    /// reason it is missing. Loaded when the track takes it, or at the first
+    /// rebuild after the session is opened.
+    pub instrument_plugins: Vec<plugins::InstrumentSlot>,
     /// What turns a plugin reference into an instance; CLAP by default
     /// ([`plugins::default_loader`]).
     pub plugin_loader: plugins::PluginLoader,
@@ -206,6 +210,7 @@ impl Session {
             state_warned: false,
             warnings: warnings::Warnings::default(),
             plugins: Vec::new(),
+            instrument_plugins: Vec::new(),
             plugin_loader: plugins::default_loader(),
         })
     }
@@ -250,6 +255,11 @@ pub struct MixerHandles {
     pub plugins: Vec<(InsertId, PluginHandle)>,
     /// The metronome's click on the master: on/off, level, count-in.
     pub click: Arc<ClickParams>,
+    /// A MIDI track's built-in instrument → its live parameters.
+    pub instruments: Vec<(TrackId, Arc<crate::dsp::InstrumentControls>)>,
+    /// A MIDI track's plugin instrument in the mixer → its parameter queue
+    /// and its bypass.
+    pub instrument_plugins: Vec<(TrackId, PluginHandle)>,
 }
 
 /// The live controls of one plugin in the mixer.
@@ -272,11 +282,36 @@ impl MixerHandles {
             .map(|(_, p)| p)
     }
 
+    /// The live parameters of a track's instrument, if it is in the mixer.
+    pub fn instrument(&self, track: TrackId) -> Option<&Arc<crate::dsp::InstrumentControls>> {
+        self.instruments
+            .iter()
+            .find(|(id, _)| *id == track)
+            .map(|(_, c)| c)
+    }
+
     /// The live controls of a send.
     pub fn send(&self, send: SendId) -> Option<&Arc<SendParams>> {
         self.sends
             .iter()
             .find(|(id, _)| *id == send)
+            .map(|(_, p)| p)
+    }
+
+    /// The live controls of a track's plugin instrument, if it is in the
+    /// mixer.
+    pub fn instrument_plugin(&self, track: TrackId) -> Option<&PluginHandle> {
+        self.instrument_plugins
+            .iter()
+            .find(|(id, _)| *id == track)
+            .map(|(_, p)| p)
+    }
+
+    /// Mutable access to a track's plugin instrument controls.
+    pub fn instrument_plugin_mut(&mut self, track: TrackId) -> Option<&mut PluginHandle> {
+        self.instrument_plugins
+            .iter_mut()
+            .find(|(id, _)| *id == track)
             .map(|(_, p)| p)
     }
 
@@ -365,6 +400,35 @@ impl InsertParams {
                 )
             }
             Effect::Plugin(_) => return None,
+        })
+    }
+
+    /// The running effect's value of `param`, if it has one.
+    pub fn get(&self, param: EffectParam) -> Option<f32> {
+        use EffectParam::*;
+        Some(match (self, param) {
+            (InsertParams::Compressor(p), Threshold) => p.threshold_db(),
+            (InsertParams::Compressor(p), Ratio) => p.ratio(),
+            (InsertParams::Compressor(p), Attack) => p.attack_ms(),
+            (InsertParams::Compressor(p), Release) => p.release_ms(),
+            (InsertParams::Compressor(p), Knee) => p.knee_db(),
+            (InsertParams::Compressor(p), Makeup) => p.makeup_db(),
+            (InsertParams::Limiter(p), Ceiling) => p.ceiling_db(),
+            (InsertParams::Limiter(p), Release) => p.release_ms(),
+            (InsertParams::Gate(p), Threshold) => p.threshold_db(),
+            (InsertParams::Gate(p), Ratio) => p.ratio(),
+            (InsertParams::Gate(p), Attack) => p.attack_ms(),
+            (InsertParams::Gate(p), Hold) => p.hold_ms(),
+            (InsertParams::Gate(p), Release) => p.release_ms(),
+            (InsertParams::Gate(p), Range) => p.range_db(),
+            (InsertParams::DeEsser(p), Frequency) => p.frequency_hz(),
+            (InsertParams::DeEsser(p), Threshold) => p.threshold_db(),
+            (InsertParams::DeEsser(p), Ratio) => p.ratio(),
+            (InsertParams::Leveler(p), Target) => p.target_db(),
+            (InsertParams::Leveler(p), Range) => p.range_db(),
+            (InsertParams::Leveler(p), Speed) => p.speed_db_per_s(),
+            (InsertParams::Leveler(p), Floor) => p.floor_db(),
+            _ => return None,
         })
     }
 
@@ -533,6 +597,7 @@ pub fn save(session: &mut Session) -> Result<()> {
     folder::write_missing_audio(session, &folder)?;
     plugins::hear(session);
     plugins::store_state(session, None);
+    plugins::store_instrument_state(session, None);
     folder::write_memory(session, &folder)?;
     session.history.mark_clean();
     if session.state_file.is_none() {
@@ -736,6 +801,29 @@ pub(crate) fn write_state(session: &mut Session) -> Result<()> {
     let playhead = session.engine.position();
     session.memory.set_playhead(playhead);
     session.memory.save_state(path)
+}
+
+/// A new session in a fresh folder under the system temp directory, at
+/// 48 kHz with 256-frame blocks: the quickest way to start, for a sketch or
+/// an example. Use [`create`] to choose where it is saved.
+///
+/// ```
+/// let mut set = superb::session::new()?;
+/// assert_eq!(set.memory.track_count(), 0);
+/// let _ = std::fs::remove_dir_all(&set.folder);
+/// # Ok::<(), superb::primitives::SuperbError>(())
+/// ```
+///
+/// Made of: [`create`] in `temp_dir()/superb/Untitled-<process>-<n>`.
+pub fn new() -> Result<Session> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let folder = std::env::temp_dir().join("superb").join(format!(
+        "Untitled-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    create(folder, SampleRate::HZ_48K, 256)
 }
 
 /// A fresh folder under the system temp directory for a test session.

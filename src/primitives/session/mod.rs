@@ -56,7 +56,7 @@ mod snapshot;
 mod state;
 mod track;
 
-pub use insert::{Effect, EffectParam, Insert, InsertState, PluginRef};
+pub use insert::{Effect, EffectParam, Insert, InsertState, Instrument, PluginRef};
 pub use marker::Marker;
 pub(crate) use memory::Area;
 pub use memory::{Memory, MetronomeState, Revisions};

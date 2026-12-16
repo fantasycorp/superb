@@ -119,7 +119,7 @@ pub fn interleave_slices(planes: &[&[f32]], dst: &mut [f32]) -> Result<()> {
 ///
 /// `dst` is resized (within its capacity) to `src.len() / channels` frames.
 pub fn deinterleave_slice(src: &[f32], channels: usize, dst: &mut PlanarBuffer) -> Result<()> {
-    if channels == 0 || src.len() % channels != 0 {
+    if channels == 0 || !src.len().is_multiple_of(channels) {
         return Err(SuperbError::InvalidArgument {
             what: "interleaved length not divisible by channels",
         });

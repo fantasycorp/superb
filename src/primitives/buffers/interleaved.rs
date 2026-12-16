@@ -38,7 +38,7 @@ impl InterleavedBuffer {
 
     /// Wraps an existing interleaved vector. `data.len()` must be divisible by `channels`.
     pub fn from_vec(channels: usize, data: Vec<f32>) -> Result<Self> {
-        if channels == 0 || data.len() % channels != 0 {
+        if channels == 0 || !data.len().is_multiple_of(channels) {
             return Err(SuperbError::InvalidArgument {
                 what: "interleaved length not divisible by channels",
             });

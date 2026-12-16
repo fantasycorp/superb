@@ -73,14 +73,16 @@
 #[cfg(feature = "clap")]
 #[allow(unsafe_code)]
 pub mod clap;
+mod instrument;
 mod model;
 mod node;
 pub mod scan;
 #[cfg_attr(feature = "vst3", allow(unsafe_code))]
 pub mod vst3;
 
+pub use instrument::PluginInstrumentNode;
 pub use model::{
     AudioPortLayout, ParamChange, ParamInfo, PluginChange, PluginControl, PluginDescriptor,
-    PluginFormat, PluginInstance, PluginParamId,
+    PluginFormat, PluginInstance, PluginParamId, PluginRequests,
 };
 pub use node::PluginNode;

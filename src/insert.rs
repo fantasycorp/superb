@@ -128,6 +128,29 @@ pub fn param(
     Ok(())
 }
 
+/// The current value of one parameter of a built-in effect: the running
+/// effect's, or the saved one before the mixer is built. `None` when the
+/// effect has no such parameter or is not built and was never set.
+///
+/// Made of: `MixerHandles::insert` → `InsertParams::get`, else
+/// `InsertState::params`.
+pub fn value(session: &Session, insert: InsertId, param: EffectParam) -> Option<f32> {
+    if let Some(v) = session
+        .mixer
+        .insert(insert)
+        .and_then(|live| live.get(param))
+    {
+        return Some(v);
+    }
+    let saved = session.memory.insert(insert).ok()?;
+    saved
+        .state
+        .params
+        .iter()
+        .find(|(id, _)| *id == param.id())
+        .map(|(_, v)| *v as f32)
+}
+
 /// Bypasses an insert or puts it back in circuit. State, like mute: saved
 /// with the session, not an undo step. A built-in effect rebuilds the
 /// mixer, which is built without it; a plugin stays loaded and is switched

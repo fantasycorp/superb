@@ -2,7 +2,7 @@
 name = "superb"
 version = "0.1.1"
 edition = "2021"
-rust-version = "1.86"
+rust-version = "1.95"
 description = "A toolkit for building a digital audio workstation: everyday flows on top of real-time-safe primitives"
 license = "Apache-2.0 OR MIT"
 repository = "https://github.com/fantasycorp/superb"
@@ -12,6 +12,14 @@ categories = ["multimedia::audio"]
 autoexamples = false
 # The website, docs source and internal notes are not part of the crate.
 exclude = ["/.github", "/www", "/docs", "/scripts", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
+
+# The SDK is the root package; cargo test, clippy and doc here still mean
+# superb alone. The native renderer is a separate crate beside it (cargo
+# ... -p superb-native-ui). The example plugin crates and the VST3 test
+# fixture keep their own workspaces.
+[workspace]
+members = ["."]
+exclude = ["examples/plugins/subtractive", "examples/plugins/drive", "tests/fixtures/vst3-test-plugin"]
 
 [features]
 default = ["clap"]
@@ -29,6 +37,9 @@ clap = ["dep:clap-sys", "dep:libloading"]
 # VST3 effect hosting through the vst3 bindings (MIT OR Apache-2.0) and
 # libloading (ISC). The VST 3 SDK itself is MIT from 3.8.
 vst3 = ["dep:vst3", "dep:libloading"]
+# Exporting a superb::dsp Processor as a VST3 plugin (export_vst3!, superb::dsp::vst3),
+# through the same vst3 bindings. No hosting code; a plugin crate turns on only this.
+vst3-export = ["dep:vst3"]
 
 # Every default-feature dependency is Apache-2.0, MIT or ISC. The one MPL-2.0
 # crate (symphonia) is opt-in and imported from exactly one source file.
@@ -150,8 +161,17 @@ name = "list_devices"
 path = "examples/flows/list_devices.rs"
 required-features = ["devices"]
 
-# A single package; the empty table stops Cargo looking for a parent workspace.
-[workspace]
+[[example]]
+name = "daw"
+path = "examples/daw/main.rs"
+required-features = ["devices"]
+
+# Builds a plugin crate (examples/plugins/subtractive) into a .vst3 bundle and
+# loads it back through the VST3 host.
+[[example]]
+name = "bundle"
+path = "examples/plugins/bundle.rs"
+required-features = ["vst3"]
 
 [profile.release]
 debug = 1

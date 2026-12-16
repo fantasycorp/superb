@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::insert::Insert;
+use super::insert::{Insert, Instrument};
 use crate::primitives::mixer::SendTap;
 use crate::primitives::AudioKey;
 use crate::primitives::{
@@ -451,6 +451,13 @@ pub struct Track {
     pub(crate) sends: Vec<TrackSend>,
     pub(crate) inserts: Vec<Insert>,
     pub(crate) clips: Vec<Clip>,
+    pub(crate) instrument: Option<Instrument>,
+    /// The instrument's parameters that were set, as (id, plain value);
+    /// the rest are at the instrument's defaults.
+    pub(crate) instrument_params: Vec<(u32, f64)>,
+    /// A plugin instrument's saved state (empty: none saved yet, or a
+    /// built-in instrument).
+    pub(crate) instrument_preset: Vec<u8>,
 }
 
 impl Track {
@@ -472,6 +479,9 @@ impl Track {
             sends: Vec::new(),
             inserts: Vec::new(),
             clips: Vec::new(),
+            instrument: None,
+            instrument_params: Vec::new(),
+            instrument_preset: Vec::new(),
         }
     }
 
@@ -483,6 +493,59 @@ impl Track {
     /// The bus track this track's output feeds, or `None` for the master.
     pub fn output(&self) -> Option<TrackId> {
         self.output
+    }
+
+    /// What plays this track's notes, if it has an instrument (MIDI tracks).
+    pub fn instrument(&self) -> Option<&Instrument> {
+        self.instrument.as_ref()
+    }
+
+    /// Sets or clears the instrument; [`commands::set_track_instrument`](crate::primitives::session::commands::set_track_instrument) is the undoable way.
+    pub fn set_instrument(&mut self, instrument: Option<Instrument>) {
+        if self.instrument != instrument {
+            self.instrument_params.clear();
+            self.instrument_preset.clear();
+        }
+        self.instrument = instrument;
+    }
+
+    /// A plugin instrument's saved state, as the plugin wrote it; empty for a
+    /// built-in instrument or before the session first stored it.
+    pub fn instrument_preset(&self) -> &[u8] {
+        &self.instrument_preset
+    }
+
+    /// Replaces the plugin instrument's saved state (not an undo step: the
+    /// session stores the running plugin's state here before a save).
+    pub fn set_instrument_preset(&mut self, state: Vec<u8>) {
+        self.instrument_preset = state;
+    }
+
+    /// The instrument parameters that were set, as (id, plain value).
+    pub fn instrument_params(&self) -> &[(u32, f64)] {
+        &self.instrument_params
+    }
+
+    /// One instrument parameter's saved value, if it was set.
+    pub fn instrument_param(&self, param: u32) -> Option<f64> {
+        self.instrument_params
+            .iter()
+            .find(|(p, _)| *p == param)
+            .map(|(_, v)| *v)
+    }
+
+    /// Sets (`Some`) or forgets (`None`) one instrument parameter;
+    /// [`commands::set_track_instrument_param`](crate::primitives::session::commands::set_track_instrument_param)
+    /// is the undoable way.
+    pub fn set_instrument_param(&mut self, param: u32, value: Option<f64>) {
+        match (
+            self.instrument_params.iter_mut().find(|(p, _)| *p == param),
+            value,
+        ) {
+            (Some(entry), Some(v)) => entry.1 = v,
+            (None, Some(v)) => self.instrument_params.push((param, v)),
+            (_, None) => self.instrument_params.retain(|(p, _)| *p != param),
+        }
     }
 
     /// The insert chain, in signal order (first effect first).

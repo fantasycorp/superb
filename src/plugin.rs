@@ -11,9 +11,12 @@
 //! `session::save` stores its state in the session folder
 //! (`plugins/<insert id>.state`).
 //!
-//! CLAP is hosted by default and VST3 effects with the `vst3` feature
-//! (parameters in the plugin's plain units). A plugin with no audio input
-//! (an instrument) is refused for now.
+//! CLAP is hosted by default and VST3 with the `vst3` feature (parameters
+//! in the plugin's plain units). An instrument plugin is not an insert: it
+//! is a MIDI track's source, with
+//! [`track::instrument`](crate::track::instrument) and
+//! `Instrument::Plugin`. Call [`service`] regularly (each frame of a UI,
+//! say) so a plugin that asks to be reloaded or re-read is.
 //!
 //! Made of `superb::primitives::plugins` (the host and `PluginNode`),
 //! [`session::plugins`](crate::session::plugins) (what the session keeps
@@ -180,6 +183,27 @@ pub fn changes(session: &mut Session, insert: InsertId) -> Result<Vec<PluginChan
     plugins::take_heard(session, insert)
 }
 
+/// Acts on what the session's plugins (inserts and instruments) asked
+/// their host for since the last call, and says what it did for each:
+///
+/// - one whose channels, latency or parameter list changed (VST3
+///   `restartComponent`, CLAP `request_restart` or a `params.rescan` of
+///   its infos) is saved, loaded again from that state and put in the
+///   mixer in place of the old one; read its [`params`] again.
+/// - one that moved its own values (a preset loaded in its own view) has
+///   them read into the memory, as one undo step.
+///
+/// What plugins reported changing ([`changes`]) is taken in first. Call it
+/// regularly, each frame of a UI or every few hundred milliseconds; it
+/// does nothing when nothing was asked.
+///
+/// Made of: `PluginControl::take_requests` per loaded plugin →
+/// [`Session::plugin_loader`] (a reload) → `set_insert_param` /
+/// `set_track_instrument_param` in one undo group (values).
+pub fn service(session: &mut Session) -> Result<Vec<plugins::Serviced>> {
+    plugins::service(session)
+}
+
 /// The plugin inserts of the session whose plugin could not be loaded,
 /// each with the reason. They stay in the session, are saved as they
 /// were, and are left out of the mixer.
@@ -217,6 +241,12 @@ mod tests {
         loads: AtomicUsize,
         live: AtomicUsize,
         activations: AtomicUsize,
+        /// What the plugins ask for at the next `take_requests`.
+        asks: Mutex<crate::primitives::plugins::PluginRequests>,
+        /// The gain of the instance loaded last, to move it from outside.
+        last: Mutex<Option<Arc<Mutex<f64>>>>,
+        /// Loads after this many fail.
+        fail_after: Mutex<Option<usize>>,
     }
 
     /// A gain plugin. Its gain is its whole state, shared with its control
@@ -229,7 +259,7 @@ mod tests {
         counters: Arc<Counters>,
     }
 
-    struct GainControl(Arc<Mutex<f64>>);
+    struct GainControl(Arc<Mutex<f64>>, Arc<Counters>);
 
     impl PluginControl for GainControl {
         fn param_value(&self, _: u32) -> Result<f64> {
@@ -244,6 +274,9 @@ mod tests {
                 .map_err(|_| SuperbError::format(None, "not a gain"))?;
             *self.0.lock().unwrap() = f64::from_le_bytes(bytes);
             Ok(())
+        }
+        fn take_requests(&self) -> crate::primitives::plugins::PluginRequests {
+            std::mem::take(&mut *self.1.asks.lock().unwrap())
         }
     }
 
@@ -267,7 +300,7 @@ mod tests {
             &self.params
         }
         fn param_value(&self, id: u32) -> Result<f64> {
-            GainControl(self.gain.clone()).param_value(id)
+            GainControl(self.gain.clone(), self.counters.clone()).param_value(id)
         }
         fn set_param(&mut self, _: u32, value: f64) -> Result<()> {
             *self.gain.lock().unwrap() = value;
@@ -299,13 +332,16 @@ mod tests {
             0
         }
         fn save_state(&mut self) -> Result<Vec<u8>> {
-            GainControl(self.gain.clone()).save_state()
+            GainControl(self.gain.clone(), self.counters.clone()).save_state()
         }
         fn load_state(&mut self, bytes: &[u8]) -> Result<()> {
-            GainControl(self.gain.clone()).load_state(bytes)
+            GainControl(self.gain.clone(), self.counters.clone()).load_state(bytes)
         }
         fn control(&self) -> Option<Box<dyn PluginControl>> {
-            Some(Box::new(GainControl(self.gain.clone())))
+            Some(Box::new(GainControl(
+                self.gain.clone(),
+                self.counters.clone(),
+            )))
         }
     }
 
@@ -330,8 +366,15 @@ mod tests {
                     &std::io::Error::from(std::io::ErrorKind::NotFound),
                 ));
             }
+            if let Some(limit) = *seen.fail_after.lock().unwrap() {
+                if seen.loads.load(Ordering::SeqCst) >= limit {
+                    return Err(SuperbError::Unsupported("no more loads".into()));
+                }
+            }
             seen.loads.fetch_add(1, Ordering::SeqCst);
             seen.live.fetch_add(1, Ordering::SeqCst);
+            let gain = Arc::new(Mutex::new(1.0));
+            *seen.last.lock().unwrap() = Some(gain.clone());
             Ok(Box::new(Gain {
                 desc: PluginDescriptor::new(PluginFormat::Clap, "superb.test.gain", "Gain"),
                 params: vec![ParamInfo {
@@ -347,7 +390,7 @@ mod tests {
                     readonly: false,
                     bypass: false,
                 }],
-                gain: Arc::new(Mutex::new(1.0)),
+                gain,
                 active: false,
                 counters: seen.clone(),
             }) as Box<dyn PluginInstance>)
@@ -380,6 +423,122 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-4
+    }
+
+    fn ask(counters: &Counters, reload: bool, values: bool) {
+        *counters.asks.lock().unwrap() =
+            crate::primitives::plugins::PluginRequests { reload, values };
+    }
+
+    #[test]
+    fn service_reloads_a_plugin_that_asks_and_keeps_its_state() {
+        let (mut session, vox, counters) = rig("service-reload");
+        let dry = level(&mut session);
+        let id = insert::add(&mut session, vox, Effect::Plugin(gain_ref())).unwrap();
+        param(&mut session, id, GAIN.into(), 0.5).unwrap();
+        assert!(close(level(&mut session), dry * 0.5));
+        assert!(service(&mut session).unwrap().is_empty(), "nothing asked");
+
+        ask(&counters, true, false);
+        let done = service(&mut session).unwrap();
+        assert_eq!(
+            done,
+            [plugins::Serviced {
+                at: plugins::PluginAt::Insert(id),
+                reloaded: true,
+                values: 0
+            }]
+        );
+        assert_eq!(counters.loads.load(Ordering::SeqCst), 2);
+        assert!(
+            close(level(&mut session), dry * 0.5),
+            "the new instance has the state"
+        );
+        session::steps::render_blocks(&mut session, 4).unwrap();
+        assert_eq!(
+            counters.live.load(Ordering::SeqCst),
+            1,
+            "the old one is let go"
+        );
+        let _ = std::fs::remove_dir_all(&session.folder);
+    }
+
+    #[test]
+    fn service_reads_values_a_plugin_moved_itself_as_one_undo_step() {
+        let (mut session, vox, counters) = rig("service-values");
+        let dry = level(&mut session);
+        let id = insert::add(&mut session, vox, Effect::Plugin(gain_ref())).unwrap();
+        param(&mut session, id, GAIN.into(), 0.5).unwrap();
+        assert!(close(level(&mut session), dry * 0.5));
+        // A preset loaded in the plugin's own view, say.
+        *counters
+            .last
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap() = 0.8;
+        ask(&counters, false, true);
+        let done = service(&mut session).unwrap();
+        assert_eq!(done[0].values, 1);
+        assert!(!done[0].reloaded);
+        let stored = session.memory.insert(id).unwrap().state.params.clone();
+        assert_eq!(stored, [(GAIN, 0.8)]);
+        session::undo(&mut session).unwrap();
+        assert!(
+            close(level(&mut session), dry * 0.5),
+            "undo sends the old value back"
+        );
+        let _ = std::fs::remove_dir_all(&session.folder);
+    }
+
+    #[test]
+    fn a_plugin_that_cannot_be_reloaded_is_missing_and_the_session_plays_on() {
+        let (mut session, vox, counters) = rig("service-fail");
+        let dry = level(&mut session);
+        let id = insert::add(&mut session, vox, Effect::Plugin(gain_ref())).unwrap();
+        param(&mut session, id, GAIN.into(), 0.5).unwrap();
+        assert!(close(level(&mut session), dry * 0.5));
+        *counters.fail_after.lock().unwrap() = Some(1);
+        ask(&counters, true, false);
+        let done = service(&mut session).unwrap();
+        assert!(!done[0].reloaded);
+        assert_eq!(missing(&session).len(), 1);
+        assert!(session::warnings(&mut session)
+            .iter()
+            .any(|w| matches!(w, session::Warning::PluginReloadFailed { .. })));
+        assert!(
+            close(level(&mut session), dry),
+            "left out: the signal passes"
+        );
+        let _ = std::fs::remove_dir_all(&session.folder);
+    }
+
+    #[test]
+    fn service_reloads_a_plugin_instrument_too() {
+        let mut session = session::create(session::scratch("service-instrument"), R, 64).unwrap();
+        let counters = use_test_loader(&mut session);
+        let keys = track::add_instrument(
+            &mut session,
+            "keys",
+            crate::primitives::session::Instrument::Plugin(gain_ref()),
+        )
+        .unwrap();
+        crate::track::instrument_param(&mut session, keys, GAIN, 0.25).unwrap();
+        session::steps::render_blocks(&mut session, 2).unwrap();
+        ask(&counters, true, false);
+        let done = service(&mut session).unwrap();
+        assert_eq!(done[0].at, plugins::PluginAt::Instrument(keys));
+        assert!(done[0].reloaded);
+        session::steps::render_blocks(&mut session, 4).unwrap();
+        assert_eq!(counters.loads.load(Ordering::SeqCst), 2);
+        assert_eq!(counters.live.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            crate::track::instrument_value(&session, keys, GAIN),
+            Some(0.25)
+        );
+        let _ = std::fs::remove_dir_all(&session.folder);
     }
 
     #[test]

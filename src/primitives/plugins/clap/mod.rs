@@ -23,13 +23,13 @@
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::primitives::buffers::PlanarBuffer;
 use crate::primitives::graph::{ProcessContext, ProcessStatus};
 use crate::primitives::midi::{MidiEvent, MidiMessage};
-use crate::primitives::plugins::PluginControl;
+use crate::primitives::plugins::{PluginControl, PluginRequests};
 use crate::primitives::{Result, SampleRate, SuperbError};
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
@@ -46,8 +46,10 @@ use clap_sys::ext::audio_ports::{
 };
 use clap_sys::ext::latency::{clap_plugin_latency, CLAP_EXT_LATENCY};
 use clap_sys::ext::params::{
-    clap_param_info, clap_plugin_params, CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE,
-    CLAP_PARAM_IS_BYPASS, CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED,
+    clap_host_params, clap_param_clear_flags, clap_param_info, clap_param_rescan_flags,
+    clap_plugin_params, CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_BYPASS,
+    CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED, CLAP_PARAM_RESCAN_ALL,
+    CLAP_PARAM_RESCAN_INFO, CLAP_PARAM_RESCAN_TEXT, CLAP_PARAM_RESCAN_VALUES,
 };
 use clap_sys::ext::state::{clap_plugin_state, CLAP_EXT_STATE};
 use clap_sys::factory::plugin_factory::{clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID};
@@ -284,10 +286,10 @@ impl ClapBundle {
                     self.path.display()
                 ))
             })?;
-        let host_data = Box::new(HostData::default());
+        let host_data = Arc::new(HostData::default());
         let host = Box::new(clap_host {
             clap_version: CLAP_VERSION,
-            host_data: &*host_data as *const HostData as *mut c_void,
+            host_data: Arc::as_ptr(&host_data) as *mut c_void,
             name: HOST_NAME.as_ptr(),
             vendor: HOST_VENDOR.as_ptr(),
             url: HOST_URL.as_ptr(),
@@ -415,7 +417,49 @@ struct HostData {
     restart: AtomicBool,
     process: AtomicBool,
     callback: AtomicBool,
+    /// `params.rescan` flags raised and not yet handed out.
+    rescan: AtomicU32,
 }
+
+impl HostData {
+    /// What the session acts on (`PluginControl::take_requests`):
+    /// `request_restart` and a rescan of anything but values reload the
+    /// plugin; a rescan of values reads them again.
+    fn take_requests(&self) -> PluginRequests {
+        let rescan = self.rescan.swap(0, Ordering::AcqRel);
+        let infos = CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_TEXT | CLAP_PARAM_RESCAN_ALL;
+        PluginRequests {
+            reload: self.restart.swap(false, Ordering::AcqRel) || rescan & infos != 0,
+            values: rescan & CLAP_PARAM_RESCAN_VALUES != 0,
+        }
+    }
+}
+
+/// The host's `params` extension: rescans are recorded for
+/// `PluginControl::take_requests`; `clear` and `request_flush` need nothing
+/// (the host keeps no per-parameter references, and flushes at the next
+/// block).
+static HOST_PARAMS: clap_host_params = clap_host_params {
+    rescan: Some(host_params_rescan),
+    clear: Some(host_params_clear),
+    request_flush: Some(host_params_request_flush),
+};
+
+unsafe extern "C" fn host_params_rescan(host: *const clap_host, flags: clap_param_rescan_flags) {
+    // SAFETY: plugins only receive host pointers we created.
+    if let Some(d) = unsafe { host_data(host) } {
+        d.rescan.fetch_or(flags, Ordering::AcqRel);
+    }
+}
+
+unsafe extern "C" fn host_params_clear(
+    _host: *const clap_host,
+    _param: clap_sys::id::clap_id,
+    _flags: clap_param_clear_flags,
+) {
+}
+
+unsafe extern "C" fn host_params_request_flush(_host: *const clap_host) {}
 
 /// What the plugin asked the host for since the last
 /// [`ClapPlugin::take_requests`].
@@ -441,8 +485,16 @@ unsafe fn host_data<'a>(host: *const clap_host) -> Option<&'a HostData> {
 
 unsafe extern "C" fn host_get_extension(
     _host: *const clap_host,
-    _id: *const c_char,
+    id: *const c_char,
 ) -> *const c_void {
+    if id.is_null() {
+        return ptr::null();
+    }
+    // SAFETY: a plugin passes a NUL-terminated extension id.
+    let id = unsafe { CStr::from_ptr(id) };
+    if id == CLAP_EXT_PARAMS {
+        return &HOST_PARAMS as *const clap_host_params as *const c_void;
+    }
     ptr::null()
 }
 
@@ -711,7 +763,8 @@ pub struct ClapPlugin {
     /// to `create_plugin`, so the box must live exactly as long as the plugin.
     #[allow(dead_code)]
     host: Box<clap_host>,
-    host_data: Box<HostData>,
+    /// Shared with the instance's `ClapControl`, which reads the requests.
+    host_data: Arc<HostData>,
     bundle: Arc<ClapBundle>,
     descriptor: PluginDescriptor,
     ext_params: *const clap_plugin_params,
@@ -1143,6 +1196,7 @@ impl PluginInstance for ClapPlugin {
             ext_params: self.ext_params,
             ext_state: self.ext_state,
             name: self.descriptor.name.clone(),
+            host: Arc::clone(&self.host_data),
             alive: Arc::clone(&self.alive),
             _bundle: Arc::clone(&self.bundle),
         }))
@@ -1248,6 +1302,8 @@ pub struct ClapControl {
     ext_params: *const clap_plugin_params,
     ext_state: *const clap_plugin_state,
     name: String,
+    /// The flags the plugin raises through the host.
+    host: Arc<HostData>,
     alive: Arc<Mutex<bool>>,
     /// Keeps the library mapped for as long as the handle exists.
     _bundle: Arc<ClapBundle>,
@@ -1290,6 +1346,10 @@ impl PluginControl for ClapControl {
     fn load_state(&self, bytes: &[u8]) -> Result<()> {
         // SAFETY: as in `param_value`.
         self.with_plugin(|| unsafe { load_state(self.plugin, self.ext_state, &self.name, bytes) })
+    }
+
+    fn take_requests(&self) -> PluginRequests {
+        self.host.take_requests()
     }
 }
 
@@ -1537,6 +1597,29 @@ mod tests {
             "cleared on read"
         );
         p.on_main_thread();
+    }
+
+    #[test]
+    fn what_the_plugin_asks_reaches_its_control_handle_as_requests() {
+        use clap_sys::ext::params::{CLAP_PARAM_RESCAN_INFO, CLAP_PARAM_RESCAN_VALUES};
+        let _guard = serial();
+        let b = bundle();
+        let p = b.instantiate(TEST_PLUGIN_ID).unwrap();
+        let control = p.control().unwrap();
+        assert!(!control.take_requests().any());
+        test_plugin::ask_for_rescan(CLAP_PARAM_RESCAN_VALUES);
+        assert_eq!(
+            control.take_requests(),
+            PluginRequests {
+                reload: false,
+                values: true
+            }
+        );
+        test_plugin::ask_for_rescan(CLAP_PARAM_RESCAN_INFO);
+        assert!(control.take_requests().reload);
+        test_plugin::ask_for_restart();
+        assert!(control.take_requests().reload);
+        assert!(!control.take_requests().any(), "each handed out once");
     }
 
     #[test]

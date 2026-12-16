@@ -1,0 +1,88 @@
+// The two programs on the home page, one per toggle. Each must equal its
+// example file byte for byte: examples/daw/main.rs and
+// examples/plugins/subtractive/src/lib.rs (scripts/site_examples.py checks).
+
+export type ProgramId = "daw" | "plugins";
+
+export type Program = {
+  id: ProgramId;
+  label: string;
+  tagline: string;
+  install: string;
+  source: string;
+};
+
+const DAW = `//! A DAW's session in a few lines: two synth tracks, clips written as
+//! notes, a compressor, the sound card, and play. Put any screen on top:
+//! @superb/react through superb::bridge, or a Rust UI over superb::state.
+//!
+//! cargo run --example daw --features devices
+
+use superb::prelude::*;
+
+fn main() -> Result<()> {
+    let mut set = session::new()?;
+    let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?;
+    clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1")?; // a MIDI clip the synth plays
+    insert::add(&mut set, bass, Effect::Compressor)?;
+    let keys = track::add_instrument(&mut set, "Keys", Instrument::Subtractive)?;
+    clip::write(&mut set, keys, "C4+Eb4+G4 - - - Bb3+D4+F4 - - -")?;
+    devices::output(&mut set, None)?; // the default sound card
+
+    transport::looping(&mut set, true)?;
+    transport::start(&mut set)?;
+    println!("Playing. Press Enter to stop.");
+    let _ = std::io::stdin().read_line(&mut String::new());
+    transport::stop(&mut set)
+}
+`;
+
+const PLUGIN = `//! A subtractive synth as a VST3 plugin: saw -> low-pass filter -> amp
+//! envelope, eight voices, played over MIDI. To make Sub.vst3:
+//!
+//! cargo run --example bundle --features vst3 -- examples/plugins/subtractive
+
+use superb::dsp::*;
+
+#[derive(Default)]
+struct Sub { osc: Saw, filter: Lowpass, amp: Adsr }
+
+impl Voice for Sub {
+    const PARAMS: &[Param] = &[Param::hz("Cutoff", 1_200.0), Param::ms("Release", 250.0)];
+
+    fn next(&mut self, note: &Note, p: &Params) -> Option<f32> {
+        let [cutoff, release] = p.values();
+        let saw = self.osc.next(note.hz, p.rate);
+        let amp = self.amp.next(note.held, 5.0, 0.0, 1.0, release, p.rate)?;
+        Some(self.filter.next(saw, cutoff, 0.3, p.rate) * amp * note.velocity)
+    }
+}
+
+export_vst3!(Poly<Sub, 8>);
+`;
+
+export const PROGRAMS: Program[] = [
+  {
+    id: "daw",
+    label: "DAW",
+    tagline: "Create your own DAW in a few lines of code.",
+    install: "cargo add superb --features devices",
+    source: DAW,
+  },
+  {
+    id: "plugins",
+    label: "Plugins",
+    tagline: "Build a VST3 plugin in a few lines of code.",
+    install: "cargo add superb --no-default-features --features vst3-export",
+    source: PLUGIN,
+  },
+];
+
+/** The program without its leading `//!` header, as the page shows it. */
+export function body(source: string): string {
+  const lines = source.split("\n");
+  let i = 0;
+  while (i < lines.length && lines[i].startsWith("//!")) i++;
+  while (i < lines.length && lines[i].trim() === "") i++;
+  return lines.slice(i).join("\n").trimEnd();
+}

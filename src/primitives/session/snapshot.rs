@@ -17,15 +17,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::primitives::plugins::PluginFormat;
 use crate::primitives::session::{
-    Clip, ClipSource, Effect, Input, Insert, Marker, Memory, MetronomeState, PluginRef, Track,
-    TrackKind, TrackSend,
+    Clip, ClipSource, Effect, Input, Insert, Instrument, Marker, Memory, MetronomeState, PluginRef,
+    Track, TrackKind, TrackSend,
 };
 
 /// Version of the snapshot format written by this crate.
 ///
-/// Version 1 files without the routing fields (`output`, `sends`, added
-/// later within version 1) load with master routing and no sends.
-pub const FORMAT_VERSION: u32 = 1;
+/// Version 2 adds a MIDI track's [`Instrument`] (`TrackSnapshot::instrument`).
+/// Version 1 files load unchanged: their tracks have no instrument. Version
+/// 1 files without the routing fields (`output`, `sends`, added later within
+/// version 1) load with master routing and no sends.
+pub const FORMAT_VERSION: u32 = 2;
 
 /// Serde helper: `TimeDuration` as a plain sample count.
 pub(crate) mod duration_samples {
@@ -237,6 +239,17 @@ pub struct TrackSnapshot {
     /// the key `items`; both spellings load.
     #[serde(alias = "items")]
     pub clips: Vec<ClipSnapshot>,
+    /// What plays a MIDI track's notes (format version 2; absent in
+    /// version 1 files and on tracks without one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instrument: Option<Instrument>,
+    /// The instrument's parameters that were set, as (id, plain value)
+    /// (format version 2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instrument_params: Vec<(u32, f64)>,
+    /// A plugin instrument's saved state (format version 2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instrument_preset: Vec<u8>,
 }
 
 /// A marker.
@@ -267,8 +280,8 @@ pub struct MarkerSnapshot {
 ///     .tempo_map_mut()
 ///     .add_tempo(BeatPosition::new(16.0), 90.0)?;
 /// let json = memory.to_json()?;
-/// assert_eq!(FORMAT_VERSION, 1);
-/// assert!(json.contains("\"format_version\": 1"));
+/// assert_eq!(FORMAT_VERSION, 2);
+/// assert!(json.contains("\"format_version\": 2"));
 /// let back = Memory::from_json(&json)?;
 /// assert_eq!(back.name(), "rich");
 /// assert_eq!(back.snapshot().format_version, FORMAT_VERSION);
@@ -383,6 +396,9 @@ impl From<&Track> for TrackSnapshot {
             sends: t.sends.iter().map(SendSnapshot::from).collect(),
             inserts: t.inserts.iter().map(InsertSnapshot::from).collect(),
             clips: t.clips.iter().map(ClipSnapshot::from).collect(),
+            instrument: t.instrument.clone(),
+            instrument_params: t.instrument_params.clone(),
+            instrument_preset: t.instrument_preset.clone(),
         }
     }
 }
@@ -588,6 +604,14 @@ impl Memory {
                 track.clips.push(clip);
             }
             track.inserts = inserts_from(&t.inserts)?;
+            if t.instrument.is_some() && t.kind != TrackKind::Midi {
+                return Err(SuperbError::InvalidArgument {
+                    what: "only MIDI tracks take an instrument",
+                });
+            }
+            track.instrument = t.instrument.clone();
+            track.instrument_params = t.instrument_params.clone();
+            track.instrument_preset = t.instrument_preset.clone();
             let index = memory.track_count();
             memory.insert_track(index, track)?;
         }
@@ -846,10 +870,43 @@ mod tests {
     }
 
     #[test]
+    fn instruments_round_trip_and_version_1_files_still_load() {
+        let mut memory = Memory::new("synths", SampleRate::HZ_48K);
+        let keys = memory.allocate_track_id();
+        let mut track = Track::with_id(keys, "keys", TrackKind::Midi);
+        track.set_instrument(Some(Instrument::Subtractive));
+        memory.insert_track(0, track).unwrap();
+        let json = memory.to_json().unwrap();
+        assert!(json.contains(r#""instrument": "subtractive""#), "{json}");
+        let back = Memory::from_json(&json).unwrap();
+        assert_eq!(
+            back.track(keys).unwrap().instrument(),
+            Some(&Instrument::Subtractive)
+        );
+
+        // The same file as version 1 wrote it: no instrument field.
+        let mut v1: serde_json::Value = serde_json::from_str(&json).unwrap();
+        v1["format_version"] = 1.into();
+        v1["tracks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("instrument");
+        let v1 = v1.to_string();
+        assert!(!v1.contains("instrument"), "{v1}");
+        let old = Memory::from_json(&v1).unwrap();
+        assert_eq!(old.track(keys).unwrap().instrument(), None);
+        assert_eq!(old.snapshot().format_version, FORMAT_VERSION);
+
+        // An instrument on an audio track is refused.
+        let bad = json.replace(r#""kind": "Midi""#, r#""kind": "Audio""#);
+        assert!(Memory::from_json(&bad).is_err());
+    }
+
+    #[test]
     fn json_round_trip_preserves_everything() {
         let s = rich_session();
         let json = s.to_json().unwrap();
-        assert!(json.contains("\"format_version\": 1"));
+        assert!(json.contains("\"format_version\": 2"));
         assert!(json.contains("kick.wav"));
         let back = Memory::from_json(&json).unwrap();
         assert_eq!(

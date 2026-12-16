@@ -13,7 +13,7 @@ use crate::primitives::AudioKey;
 use std::collections::VecDeque;
 use std::fmt;
 
-use crate::primitives::{InsertId, SuperbError};
+use crate::primitives::{InsertId, SuperbError, TrackId};
 
 /// Something the application should tell a person about. The call that
 /// noticed it carried on; each one is also written to the log.
@@ -61,6 +61,38 @@ pub enum Warning {
         /// The insert.
         insert: InsertId,
         /// What the loader said.
+        error: SuperbError,
+    },
+    /// A track's plugin instrument could not be loaded. The track keeps it
+    /// in the memory, is saved as it was, and stays silent.
+    InstrumentMissing {
+        /// The track.
+        track: TrackId,
+        /// What the loader said.
+        error: SuperbError,
+    },
+    /// A plugin instrument refused the state saved for it and starts from
+    /// its defaults.
+    InstrumentStateRefused {
+        /// The track.
+        track: TrackId,
+        /// What the plugin said.
+        error: SuperbError,
+    },
+    /// A plugin instrument could not be loaded a second time for a bounce,
+    /// so the bounce was rendered without it.
+    InstrumentLeftOutOfBounce {
+        /// The track.
+        track: TrackId,
+        /// What the loader said.
+        error: SuperbError,
+    },
+    /// A plugin asked to be reloaded (its channels, latency or parameter
+    /// list changed) and the reload failed; it is left out of the mixer.
+    PluginReloadFailed {
+        /// What the plugin was: its name.
+        plugin: String,
+        /// What went wrong.
         error: SuperbError,
     },
     /// `record::recover` left an unfinished recording where it is: its
@@ -115,6 +147,24 @@ impl fmt::Display for Warning {
                 "plugin insert {}: left out of the bounce: {error}",
                 insert.raw()
             ),
+            Warning::InstrumentMissing { track, error } => write!(
+                f,
+                "track {}: its plugin instrument is left out of the mixer: {error}",
+                track.raw()
+            ),
+            Warning::InstrumentStateRefused { track, error } => write!(
+                f,
+                "track {}: its plugin instrument refused its saved state ({error}); it starts from its defaults",
+                track.raw()
+            ),
+            Warning::InstrumentLeftOutOfBounce { track, error } => write!(
+                f,
+                "track {}: its plugin instrument is left out of the bounce: {error}",
+                track.raw()
+            ),
+            Warning::PluginReloadFailed { plugin, error } => {
+                write!(f, "{plugin}: asked to be reloaded and could not be ({error})")
+            }
             Warning::RecordingNotRecovered { key, error } => {
                 write!(f, "{}: not recovered ({error}); left as it is", key.display())
             }

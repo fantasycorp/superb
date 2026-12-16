@@ -213,6 +213,58 @@ mod tests {
     }
 
     #[test]
+    fn a_parameter_set_before_any_block_is_in_the_saved_state() {
+        let mut plugin = load_class(bundle(), CLASS).unwrap();
+        plugin.set_param(GAIN, 0.25).unwrap();
+        // No block has run: the save flushes the change to the processor.
+        let state = plugin.save_state().unwrap();
+        assert!(!plugin.is_active(), "left inactive as it was");
+        let mut fresh = load_class(bundle(), CLASS).unwrap();
+        fresh.load_state(&state).unwrap();
+        assert_eq!(fresh.param_value(GAIN).unwrap(), 0.25);
+        // And the plugin still plays from where it was set.
+        plugin.activate(R, 16).unwrap();
+        let midi = MidiEventBuffer::with_capacity(0);
+        let mut input = PlanarBuffer::new(2, 16);
+        input.fill(1.0);
+        let mut output = PlanarBuffer::new(2, 16);
+        plugin.process(&ctx(&midi, 16), &input, &mut output);
+        assert!((output.channel(0)[15] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn restart_flags_reach_the_control_handle_as_requests() {
+        use crate::primitives::plugins::PluginRequests;
+        use vst3::Steinberg::Vst::RestartFlags_ as F;
+        let plugin = Vst3Module::load(bundle())
+            .unwrap()
+            .instantiate(CLASS)
+            .unwrap();
+        let control = plugin.control().unwrap();
+        assert!(!control.take_requests().any());
+        plugin.raise_restart_for_test(F::kParamValuesChanged);
+        assert_eq!(
+            control.take_requests(),
+            PluginRequests {
+                reload: false,
+                values: true
+            }
+        );
+        for flag in [
+            F::kReloadComponent,
+            F::kIoChanged,
+            F::kLatencyChanged,
+            F::kParamTitlesChanged,
+            F::kParamIDMappingChanged,
+        ] {
+            plugin.raise_restart_for_test(flag);
+            assert!(control.take_requests().reload, "flag {flag}");
+        }
+        plugin.raise_restart_for_test(F::kMidiCCAssignmentChanged);
+        assert!(!control.take_requests().any(), "nothing to act on");
+    }
+
+    #[test]
     fn parameters_are_plain_and_land_on_their_frame() {
         let mut plugin = load_class(bundle(), CLASS).unwrap();
         assert_eq!(
@@ -384,5 +436,138 @@ mod tests {
             editor.try_reclaim();
             assert_eq!(live.swap_count(), round + 2);
         }
+    }
+
+    fn note(on: bool, frame: u32) -> MidiEventBuffer {
+        use crate::primitives::midi::{MidiChannel, MidiEvent, MidiMessage};
+        let channel = MidiChannel::new(0).unwrap();
+        let message = if on {
+            MidiMessage::note_on(channel, 60, 100)
+        } else {
+            MidiMessage::note_off(channel, 60, 0)
+        };
+        let mut midi = MidiEventBuffer::with_capacity(1);
+        midi.push(MidiEvent {
+            frame,
+            message: message.unwrap(),
+        })
+        .unwrap();
+        midi
+    }
+
+    /// `examples/plugins/drive`, a `dsp::Effect` exported with `Fx`, hosted
+    /// as an effect: an input bus, and the input changed in place.
+    #[test]
+    fn the_exported_drive_effect_processes_its_input() {
+        let bundle = super::test_bundle::drive_bundle();
+        let found = descriptors(&bundle).unwrap();
+        let drive = &found[0];
+        assert_eq!(drive.name, "Drive");
+        assert!(drive.is_audio_effect() && !drive.is_instrument());
+        let mut plugin = load_class(&bundle, &drive.id).unwrap();
+        assert_eq!(
+            plugin.ports(),
+            AudioPortLayout {
+                inputs: 2,
+                outputs: 2
+            }
+        );
+        plugin.activate(R, 64).unwrap();
+        let none = MidiEventBuffer::with_capacity(0);
+        let mut input = PlanarBuffer::new(2, 64);
+        input.fill(0.25);
+        let mut out = PlanarBuffer::new(2, 64);
+        plugin.process(&ctx(&none, 64), &input, &mut out);
+        let driven = (0.25f32 * 10f32.powf(12.0 / 20.0)).tanh();
+        assert!(
+            (out.channel(0)[10] - driven).abs() < 1e-4,
+            "{}",
+            out.channel(0)[10]
+        );
+        plugin.set_param(0, 0.0).unwrap();
+        plugin.process(&ctx(&none, 64), &input, &mut out);
+        plugin.process(&ctx(&none, 64), &input, &mut out);
+        assert!(
+            (out.channel(1)[10] - 0.25f32.tanh()).abs() < 1e-4,
+            "no drive"
+        );
+    }
+
+    /// The website's plugin (`examples/plugins/subtractive`, made with
+    /// `export_vst3!`) hosted here: described, played, released, saved.
+    #[test]
+    fn the_exported_subtractive_synth_plays_through_the_host() {
+        let bundle = super::test_bundle::sub_bundle();
+        let found = descriptors(&bundle).unwrap();
+        assert_eq!(found.len(), 1);
+        let sub = &found[0];
+        assert_eq!(
+            (sub.name.as_str(), sub.vendor.as_str(), sub.version.as_str()),
+            ("Sub", "Superb", "0.1.0")
+        );
+        assert!(sub.is_instrument() && !sub.is_audio_effect());
+        assert_eq!(sub.id.len(), 32);
+
+        let mut plugin = load_class(&bundle, &sub.id).unwrap();
+        assert_eq!(
+            plugin.ports(),
+            AudioPortLayout {
+                inputs: 0,
+                outputs: 2
+            }
+        );
+        let names: Vec<&str> = plugin.params().iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Cutoff", "Release"]);
+        let cutoff = &plugin.params()[0];
+        assert_eq!((cutoff.min, cutoff.max), (20.0, 20_000.0), "plain Hz");
+        assert!((cutoff.default - 1_200.0).abs() < 0.01);
+
+        plugin.activate(R, 64).unwrap();
+        let none = MidiEventBuffer::with_capacity(0);
+        let input = PlanarBuffer::new(0, 64);
+        let mut out = PlanarBuffer::new(2, 64);
+        plugin.process(&ctx(&none, 64), &input, &mut out);
+        assert!(
+            out.channel(0).iter().all(|&s| s == 0.0),
+            "silent until a note"
+        );
+        plugin.process(&ctx(&note(true, 16), 64), &input, &mut out);
+        assert!(out.channel(0)[..16].iter().all(|&s| s == 0.0));
+        assert!(
+            out.channel(0)[16..].iter().any(|&s| s != 0.0),
+            "the note starts on its frame"
+        );
+        assert_eq!(out.channel(0), out.channel(1));
+
+        // No release time: the note-off silences it at once.
+        plugin.set_param(1, 0.0).unwrap();
+        plugin.process(&ctx(&none, 64), &input, &mut out);
+        assert_eq!(plugin.param_value(1).unwrap(), 0.0);
+        plugin.process(&ctx(&note(false, 0), 64), &input, &mut out);
+        plugin.process(&ctx(&none, 64), &input, &mut out);
+        assert!(out.channel(0).iter().all(|&s| s == 0.0), "released");
+
+        // State is the parameters, in plain units.
+        plugin.set_param(0, 440.0).unwrap();
+        plugin.process(&ctx(&none, 64), &input, &mut out);
+        let state = plugin.save_state().unwrap();
+        let mut other = load_class(&bundle, &sub.id).unwrap();
+        other.load_state(&state).unwrap();
+        assert!((other.param_value(0).unwrap() - 440.0).abs() < 0.01);
+        assert_eq!(other.param_value(1).unwrap(), 0.0);
+        assert_eq!(
+            other.save_state().unwrap(),
+            state,
+            "getState after setState gives the same state back"
+        );
+        // The restored instance plays with the restored values: no release.
+        other.activate(R, 64).unwrap();
+        other.process(&ctx(&note(true, 0), 64), &input, &mut out);
+        assert!(out.channel(0).iter().any(|&s| s != 0.0));
+        other.process(&ctx(&note(false, 0), 64), &input, &mut out);
+        other.process(&ctx(&none, 64), &input, &mut out);
+        assert!(out.channel(0).iter().all(|&s| s == 0.0), "released at once");
+        other.deactivate();
+        plugin.deactivate();
     }
 }

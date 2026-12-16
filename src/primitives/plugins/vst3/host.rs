@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::ptr;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use vst3::Steinberg::Vst::{
     Event, IAttributeList, IAttributeListTrait, IAttributeList_::AttrID, IComponentHandler,
@@ -355,7 +355,9 @@ pub(crate) enum Edit {
 pub(crate) struct ComponentHandler {
     /// Edits come from the controller's thread, one at a time.
     edits: Mutex<Producer<Edit>>,
-    restart: AtomicI32,
+    /// Shared with the instance's `Vst3Control`, which hands them to the
+    /// session as `PluginRequests`.
+    restart: Arc<AtomicI32>,
     dropped: AtomicUsize,
 }
 
@@ -366,7 +368,7 @@ impl ComponentHandler {
         (
             Self {
                 edits: Mutex::new(producer),
-                restart: AtomicI32::new(0),
+                restart: Arc::new(AtomicI32::new(0)),
                 dropped: AtomicUsize::new(0),
             },
             consumer,
@@ -387,6 +389,11 @@ impl ComponentHandler {
     /// The `RestartFlags` raised since the last call, cleared.
     pub(crate) fn take_restart(&self) -> i32 {
         self.restart.swap(0, Ordering::AcqRel)
+    }
+
+    /// The flags themselves, for a handle that reads them elsewhere.
+    pub(crate) fn restart_flags(&self) -> Arc<AtomicI32> {
+        Arc::clone(&self.restart)
     }
 
     /// Edits lost to a full queue.

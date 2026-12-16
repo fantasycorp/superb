@@ -62,6 +62,7 @@ use crate::primitives::{
     NodeId, Progress, Result, SampleRate, SuperbError, TimeDuration, TimePosition,
 };
 use crate::session;
+use crate::session::steps::Place;
 use crate::session::Session;
 
 /// What to bounce and how. [`Bounce::default()`] is the whole session,
@@ -160,8 +161,9 @@ pub(crate) fn render(
 ) -> Result<PlanarBuffer> {
     let channels = session.channels;
     let (mixer, handles, _) = {
-        let (slots, loader, warnings) = (
+        let (slots, instruments, loader, warnings) = (
             &mut session.plugins,
+            &mut session.instrument_plugins,
             &mut session.plugin_loader,
             &mut session.warnings,
         );
@@ -169,7 +171,18 @@ pub(crate) fn render(
             &session.memory,
             &session.audio,
             channels,
-            &mut |insert| session::plugins::place_copy(slots, loader, insert, channels, warnings),
+            &mut |what| match what {
+                Place::Insert(insert) => {
+                    session::plugins::place_copy(slots, loader, insert, channels, warnings)
+                }
+                Place::Instrument(track) => session::plugins::place_instrument_copy(
+                    instruments,
+                    loader,
+                    track,
+                    channels,
+                    warnings,
+                ),
+            },
         )?
     };
     handles.click.set_enabled(false);
@@ -402,8 +415,9 @@ fn write_stems(
     let channels = session.channels;
     let block = session.engine.max_frames();
     let (mixer, handles, strips) = {
-        let (slots, loader, warnings) = (
+        let (slots, instruments, loader, warnings) = (
             &mut session.plugins,
+            &mut session.instrument_plugins,
             &mut session.plugin_loader,
             &mut session.warnings,
         );
@@ -411,7 +425,18 @@ fn write_stems(
             &session.memory,
             &session.audio,
             channels,
-            &mut |insert| session::plugins::place_copy(slots, loader, insert, channels, warnings),
+            &mut |what| match what {
+                Place::Insert(insert) => {
+                    session::plugins::place_copy(slots, loader, insert, channels, warnings)
+                }
+                Place::Instrument(track) => session::plugins::place_instrument_copy(
+                    instruments,
+                    loader,
+                    track,
+                    channels,
+                    warnings,
+                ),
+            },
         )?
     };
     mixer.clear_solo();
