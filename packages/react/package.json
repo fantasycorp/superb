@@ -1,0 +1,25 @@
+{
+  "name": "@superb/react",
+  "version": "0.0.0",
+  "private": true,
+  "description": "React for Superb: components and a reconciler that draw a Superb session through the native renderer (spike).",
+  "license": "Apache-2.0 OR MIT",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "types:check": "tsc --noEmit",
+    "bundle:hermes": "bun build demo/hermes.tsx --outfile ${OUT:-/tmp/superb-native-ui/app.js} --target browser --format iife --production --keep-names",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "react": "^19.3.0",
+    "react-reconciler": "^0.34.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-reconciler": "^0.34.1",
+    "typescript": "^5.9.0",
+    "@types/bun": "latest"
+  }
+}

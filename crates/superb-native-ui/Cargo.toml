@@ -1,0 +1,50 @@
+[package]
+name = "superb-native-ui"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.95"
+description = "Spike: Superb's native renderer for React screens (vello, taffy, parley, baseview, Hermes)"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[features]
+default = []
+# A window through baseview: standalone, or parented inside a host's window
+# like a plugin editor. Not for wasm32.
+window = ["dep:baseview", "dep:raw-window-handle", "dep:pollster"]
+# The Hermes JS engine, linked from a build of facebook/hermes (HERMES_SRC and
+# HERMES_BUILD point at the source and build trees; see build.rs).
+hermes = ["dep:cc"]
+
+[dependencies]
+vello = "0.12"
+taffy = "0.16"
+parley = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+baseview = { version = "0.4", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+pollster = { version = "0.4", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "0.4"
+png = "0.18"
+
+[dev-dependencies]
+# The React example drives a real session through the bridge.
+superb = { path = "../..", default-features = false, features = ["bridge", "devices"] }
+
+[[example]]
+name = "react"
+required-features = ["hermes"]
+
+[[example]]
+name = "window"
+required-features = ["window"]
+
+[[example]]
+name = "react_window"
+required-features = ["window", "hermes"]
+
+[build-dependencies]
+cc = { version = "1", optional = true }

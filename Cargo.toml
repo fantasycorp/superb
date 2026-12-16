@@ -11,14 +11,14 @@ keywords = ["audio", "daw", "realtime", "midi"]
 categories = ["multimedia::audio"]
 autoexamples = false
 # The website, docs source and internal notes are not part of the crate.
-exclude = ["/.github", "/www", "/docs", "/scripts", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
+exclude = ["/.github", "/www", "/docs", "/scripts", "/crates", "/packages", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
 
 # The SDK is the root package; cargo test, clippy and doc here still mean
 # superb alone. The native renderer is a separate crate beside it (cargo
 # ... -p superb-native-ui). The example plugin crates and the VST3 test
 # fixture keep their own workspaces.
 [workspace]
-members = ["."]
+members = [".", "crates/superb-native-ui"]
 exclude = ["examples/plugins/subtractive", "examples/plugins/drive", "tests/fixtures/vst3-test-plugin"]
 
 [features]
