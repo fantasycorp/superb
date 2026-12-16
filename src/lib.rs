@@ -22,10 +22,12 @@
 //! (audio input and output through cpal), `midi-io` (hardware MIDI input
 //! through midir), `hardware` (both), `files` (audio file decoding,
 //! resampling and bounce helpers), `vst3` (VST3 effect hosting),
-//! `vst3-export` (a `dsp` processor as a VST3 plugin, `export_vst3!`) and
-//! `geometry` (pixel maths for Rust renderers, `state::geometry`). Screens can be
-//! built with any Rust UI over [`state`], which needs no feature.
-//! Hardware
+//! `vst3-export` (a `dsp` processor as a VST3 plugin, `export_vst3!`),
+//! `geometry` (pixel maths for Rust renderers, `state::geometry`) and
+//! `bridge` (state, events and commands for a React screen,
+//! `superb::bridge`; off by default and costs nothing when off). The SDK
+//! draws nothing: screens are built with `@superb/react` over the bridge,
+//! or with any Rust UI over [`state`], which needs no feature. Hardware
 //! and codecs are off by default so the crate builds and tests without
 //! audio hardware.
 //!
@@ -82,6 +84,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "bridge")]
+pub mod bridge;
 pub mod clip;
 pub mod devices;
 pub mod dsp;
