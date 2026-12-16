@@ -96,8 +96,15 @@ Every signature, argument, error and undo step: [plugin reference](plugin.ref.md
 * `export::bounce` and `export::stems` run a second instance of each
   plugin, brought to the state the running one has, so a bounce does not
   disturb what is playing.
-* A plugin needs as many input and output channels as the session
-  (stereo). An instrument, which has no audio input, is refused for now.
+* An insert needs as many input and output channels as the session
+  (stereo). An instrument is a MIDI track's source instead
+  (`track::instrument` with `Instrument::Plugin`): it needs as many
+  outputs as the session has channels, and gets silence on any input.
+* `service` acts on what plugins ask for: a reload (channels, latency or
+  parameter list changed; VST3 `restartComponent`, CLAP `request_restart`
+  or `params.rescan`) loads a new instance from the saved state; values
+  the plugin moved itself go into the memory as one undo step. Call it
+  regularly (each UI frame).
 * To host another format, or load from somewhere else, replace
   `session.plugin_loader`: a function from a `PluginRef` to a
   `Box<dyn PluginInstance>`.

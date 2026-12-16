@@ -242,6 +242,23 @@ for warning in session::warnings(&mut session) {
 }
 ```
 
+### `new`
+
+```rust
+pub fn new() -> Result<Session>
+```
+
+A new session in a fresh folder under the system temp directory, at 48 kHz
+with 256-frame blocks: the quickest way to start, for a sketch or an
+example. Use `create` to choose where it is saved.  ``` let mut set =
+superb::session::new()?; assert_eq!(set.memory.track_count(), 0); let _ =
+std::fs::remove_dir_all(&set.folder); # Ok::<(),
+superb::primitives::SuperbError>(()) ```
+
+**Returns** `Result<Session>`
+
+**Made of** `create` in `temp_dir()/superb/Untitled-<process>-<n>`.
+
 ### `tempo`
 
 ```rust
@@ -442,6 +459,7 @@ does not do exactly what you want.
 - `midi_inputs: Vec<crate::primitives::midi::input::MidiInputBridge>` — Hardware MIDI inputs connected so far. Dropping one disconnects it.
 - `state_file: Option<PathBuf>` — Where state is kept, once `state_file` named a file; `None` means state is not saved.
 - `plugins: Vec<(InsertId, plugins::PluginSlot)>` — The plugin inserts that have been asked for: each loaded, or the reason it is missing. A plugin is loaded when its insert is added, or at the first rebuild after the session is opened.
+- `instrument_plugins: Vec<plugins::InstrumentSlot>` — The plugin instruments tracks play through: each loaded, or the reason it is missing. Loaded when the track takes it, or at the first rebuild after the session is opened.
 - `plugin_loader: plugins::PluginLoader` — What turns a plugin reference into an instance; CLAP by default (`plugins::default_loader`).
 
 **Methods**
@@ -463,10 +481,15 @@ are stale: look them up again.
 - `inserts: Vec<(InsertId, InsertParams)>` — An insert in the memory → the live controls of its effect. Bypassed inserts and plugins have none: they are not in the mixer.
 - `plugins: Vec<(InsertId, PluginHandle)>` — A plugin insert in the mixer → its parameter queue and its bypass.
 - `click: Arc<ClickParams>` — The metronome's click on the master: on/off, level, count-in.
+- `instruments: Vec<(TrackId, Arc<crate::dsp::InstrumentControls>)>` — A MIDI track's built-in instrument → its live parameters.
+- `instrument_plugins: Vec<(TrackId, PluginHandle)>` — A MIDI track's plugin instrument in the mixer → its parameter queue and its bypass.
 
 **Methods**
 - `fn strip(&self, track: TrackId) -> Option<&Arc<StripParams>>` — The live strip of a track or bus.
+- `fn instrument(&self, track: TrackId) -> Option<&Arc<crate::dsp::InstrumentControls>>` — The live parameters of a track's instrument, if it is in the mixer.
 - `fn send(&self, send: SendId) -> Option<&Arc<SendParams>>` — The live controls of a send.
+- `fn instrument_plugin(&self, track: TrackId) -> Option<&PluginHandle>` — The live controls of a track's plugin instrument, if it is in the mixer.
+- `fn instrument_plugin_mut(&mut self, track: TrackId) -> Option<&mut PluginHandle>` — Mutable access to a track's plugin instrument controls.
 - `fn plugin(&self, insert: InsertId) -> Option<&PluginHandle>` — The live controls of a plugin insert, if it is in the mixer.
 - `fn plugin_mut(&mut self, insert: InsertId) -> Option<&mut PluginHandle>` — The live controls of a plugin insert, to push a parameter change.
 - `fn insert(&self, insert: InsertId) -> Option<&InsertParams>` — The live controls of an insert, if it is in the mixer.
@@ -492,6 +515,7 @@ reads on the audio thread, so a value set here is heard at the next block.
 - `Leveler(Arc<LevelerParams>)` — A leveler's controls.
 
 **Methods**
+- `fn get(&self, param: EffectParam) -> Option<f32>` — The running effect's value of `param`, if it has one.
 - `fn set(&self, param: EffectParam, value: f32) -> Result<()>` — Sets one parameter on the running effect. Fails if the effect has no such parameter.
 - `fn reduction_db(&self) -> f32` — How much the effect was turning the signal down at the end of the last block, in dB, for a gain-reduction meter. Zero or more, except a leveler that is turning the signal up, which reads below zero.
 
@@ -566,5 +590,9 @@ it carried on; each one is also written to the log.
 - `PluginMissing { insert: InsertId, error: SuperbError }` — A plugin insert's plugin could not be loaded. The insert stays in the session, is saved as it was and is left out of the mixer; it is also in `plugin::missing`.
 - `PluginStateRefused { insert: InsertId, error: SuperbError }` — A plugin refused the state saved for it and starts from its defaults.
 - `PluginLeftOutOfBounce { insert: InsertId, error: SuperbError }` — A plugin could not be loaded a second time for a bounce, so the bounce was rendered without it.
+- `InstrumentMissing { track: TrackId, error: SuperbError }` — A track's plugin instrument could not be loaded. The track keeps it in the memory, is saved as it was, and stays silent.
+- `InstrumentStateRefused { track: TrackId, error: SuperbError }` — A plugin instrument refused the state saved for it and starts from its defaults.
+- `InstrumentLeftOutOfBounce { track: TrackId, error: SuperbError }` — A plugin instrument could not be loaded a second time for a bounce, so the bounce was rendered without it.
+- `PluginReloadFailed { plugin: String, error: SuperbError }` — A plugin asked to be reloaded (its channels, latency or parameter list changed) and the reload failed; it is left out of the mixer.
 - `RecordingNotRecovered { key: AudioKey, error: SuperbError }` — `record::recover` left an unfinished recording where it is: its track is gone, or its file cannot be repaired, read, or is at another sample rate.
 - `Dropped { count: usize }` — More warnings arrived than the session keeps (`WARNINGS_KEPT`) before they were asked for; this many of the oldest were dropped. Comes first when it comes.

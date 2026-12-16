@@ -5,6 +5,15 @@ and the DAW idea side by side. Everything runs without hardware unless
 hardware is the point, and every example is registered in `Cargo.toml`, so
 `cargo run --example <name>` is all you need.
 
+## Showcase
+
+| example | uses | shows | run |
+|---|---|---|---|
+| `daw` | `prelude`, `transport` | the website's DAW session in one file: two MIDI tracks with the built-in subtractive synth, clips written as notes, a compressor, the sound card, looped until Enter. No window: screens come from `@superb/react` over `superb::bridge`, or any Rust UI over `superb::state` | `cargo run --example daw --features devices` |
+| `plugins/subtractive` | `dsp`, `export_vst3!` | the website's plugin: a subtractive synth as a VST3 instrument in one 22-line file, its own `cdylib` crate | (built by `bundle`) |
+| `plugins/drive` | `dsp::Effect`, `Fx`, `export_vst3!` | a saturating drive written once as a `dsp::Effect` and exported as a VST3 effect, its own `cdylib` crate | (built by `bundle`) |
+| `bundle` | `primitives::plugins::vst3` | builds a plugin crate, lays it out as `Name.vst3` in `target/plugins/bundles`, loads it back through the VST3 host and plays a chord (an instrument) or a tone (an effect) through it | `cargo run --example bundle --features vst3 -- examples/plugins/subtractive` |
+
 ## Flows
 
 One per flow module, in the order you would use them to make a session.

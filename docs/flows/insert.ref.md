@@ -123,6 +123,25 @@ insert::param(&mut session, comp, EffectParam::Threshold, -24.0)?;
 insert::param(&mut session, comp, EffectParam::Ratio, 4.0)?;
 ```
 
+### `value`
+
+```rust
+pub fn value(session: &Session, insert: InsertId, param: EffectParam) -> Option<f32>
+```
+
+The current value of one parameter of a built-in effect: the running
+effect's, or the saved one before the mixer is built. `None` when the effect
+has no such parameter or is not built and was never set.
+
+**Takes**
+- `session: &Session` — the open session, borrowed
+- `insert: InsertId` — the insert's id, from `insert::add` or `track.inserts()`
+- `param: EffectParam`
+
+**Returns** `Option<f32>`
+
+**Made of** `MixerHandles::insert` → `InsertParams::get`, else `InsertState::params`.
+
 ### `bypass`
 
 ```rust

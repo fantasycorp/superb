@@ -168,6 +168,30 @@ for change in plugin::changes(&mut session, verb)? {
 }
 ```
 
+### `service`
+
+```rust
+pub fn service(session: &mut Session) -> Result<Vec<plugins::Serviced>>
+```
+
+Acts on what the session's plugins (inserts and instruments) asked their
+host for since the last call, and says what it did for each:  - one whose
+channels, latency or parameter list changed (VST3 `restartComponent`, CLAP
+`request_restart` or a `params.rescan` of its infos) is saved, loaded again
+from that state and put in the mixer in place of the old one; read its
+`params` again. - one that moved its own values (a preset loaded in its own
+view) has them read into the memory, as one undo step.  What plugins
+reported changing (`changes`) is taken in first. Call it regularly, each
+frame of a UI or every few hundred milliseconds; it does nothing when
+nothing was asked.
+
+**Takes**
+- `session: &mut Session` — the open session, borrowed mutably
+
+**Returns** `Result<Vec<plugins::Serviced>>`
+
+**Made of** `PluginControl::take_requests` per loaded plugin → `Session::plugin_loader` (a reload) → `set_insert_param` / `set_track_instrument_param` in one undo group (values).
+
 ### `missing`
 
 ```rust

@@ -8,6 +8,12 @@ code. Anything marked **(guess)** is my estimate or a belief I did not verify;
 check it before building on it. Sizes are for one person who knows the code:
 **S** is up to 3 days, **M** about a week, **L** two to three weeks, **XL** more.
 
+> **Re-planned Dec 15, 2026:** [showcase.md](showcase.md) reorders the
+> phases below around the website's two programs (an Ableton-style DAW
+> and a VST3 synth): a voice-level authoring kit (`superb::dsp`), instruments
+> as track sources, then VST3 export, with the crate split moved last.
+> Sections 3 to 6 still describe the target shape underneath.
+
 ## Decisions
 
 Decided by Joe on Dec 14, 2026.
@@ -948,7 +954,9 @@ the plan above turned out wrong or vague, the code does this instead:
   was not built. The SDK's "Advanced Tutorial" class in the AGain Sample
   Accurate bundle refuses its own saved state (its `getState` writes a double,
   its `setState` first reads a count); that is the sample's bug.
-- **Not yet:** a parameter set while inactive reaches the processor at its
-  first block (a save before any block misses it); extra buses get silence;
+- **Since (Dec 15):** a parameter set while inactive is flushed to the
+  processor with a zero-sample block before a save; instruments are track
+  sources; `restartComponent` reaches `plugin::service`.
+- **Not yet:** extra buses get silence;
   a component with no controller is refused; Linux and Windows paths are
   written from the spec but not yet compiled or run.

@@ -52,6 +52,7 @@ Run `cargo run --example new_session` for the same thing without a file on disk.
 | verb | does | undo |
 |---|---|---|
 | `create(folder, rate, block_size) -> Session` | a new session folder, `memory.json` written at once | — |
+| `new() -> Session` | a scratch session in a fresh temp folder, 48 kHz, 256-frame blocks: `create` for a sketch or an example | — |
 | `open(folder, block_size) -> Session` | read it back, audio and plugin state included | — |
 | `save(session)` | write `memory.json`, any audio not on disk yet, and each plugin's state | — |
 | `layout(session) -> Layout` | paths in the folder: `memory()`, `state()`, `audio()`, `plugin_state(insert)`, `bounce(name)`, `stem_set(name)` | — |

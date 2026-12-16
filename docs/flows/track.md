@@ -70,6 +70,12 @@ fn main() -> Result<()> {
 | `arm(session, track, on)` | gets a clip when a recording stops | state |
 | `monitor(session, track, on)` | MIDI track: a synth so incoming notes become audio; audio track: the audio input | state |
 | `input(session, track, Option<Input>)` | `Input::Mono(ch)`, `Input::Stereo(l, r)`, or `None` for everything captured | state |
+| `instrument(session, track, Option<Instrument>)` | MIDI track: what plays its notes (`Instrument::Subtractive`, the built-in synth, or `Instrument::Plugin`, a hosted VST3 / CLAP instrument, loaded here and refused if it does not load); without one, the simple sine synth. A different instrument starts at its defaults; the one replaced is kept, state and all, in the undo step. The same instrument again changes nothing | one |
+| `add_instrument(session, name, Instrument) -> TrackId` | a MIDI track with its instrument: `add` then `instrument` (two undo steps) | |
+| `instrument_params(session, track) -> &[Param]` | the built-in instrument's parameters (name, range, unit, default), for a device panel | |
+| `instrument_plugin_params(&mut session, track) -> Vec<ParamInfo>` | a plugin instrument's parameters (id, name, plain range, default) | |
+| `instrument_param(session, track, n, value)` | parameter `n` (its place in the list; a plugin's parameter id) in plain units, clamped; heard at the next block, saved with the session | drag |
+| `instrument_value(session, track, id) -> Option<f32>` | the running value, else the saved one, else the default | |
 | `midi_channel(session, track, Option<0..=15>)` | which channel the track listens to; `None` for all | state |
 | `peak(session, track) -> Option<[f32; 2]>` | the strip's peak since the last read | |
 
@@ -81,8 +87,9 @@ Every signature, argument, error and undo step: [track reference](track.ref.md).
   `rename` and `peak` work on it; archive, solo, arm, monitor, input,
   routing and sends are refused.
 * Solo silences every other track; buses ignore solo.
-* A monitoring MIDI track gets `MonoSynthNode`, a simple synth for hearing
-  that MIDI arrives. Instrument plugins come later.
+* A monitoring MIDI track without an instrument gets `MonoSynthNode`, a
+  simple synth for hearing that MIDI arrives; with one, its instrument
+  (built-in or plugin) plays the live MIDI.
 * Monitoring an audio track needs the input open (`devices::input`).
 * Pan law is a live-strip setting, `StripParams::set_pan_law`
   (`session.mixer.strip(track)`): tracks default to constant power, buses

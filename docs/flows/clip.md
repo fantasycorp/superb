@@ -62,6 +62,8 @@ fn main() -> Result<()> {
 | `mute(session, clip, on)` | | state |
 | `rename(session, clip, name)` | | merges |
 | `archive(session, clip)` / `restore(session, clip)` | off the timeline and back | one |
+| `write(session, track, text) -> ClipId` | `notes` in eighth notes as a MIDI clip at the start of the track | |
+| `notes(text, beats) -> Vec<MidiNote>` | notes as text for `add`: `"C2 . Eb2+G2 - Bb1"`, one step of `beats` per word; `.` rest, `-` hold, `+` chord | |
 | `add_note(session, clip, MidiNote)` | a note past the end extends the clip | one |
 | `remove_note(session, clip, MidiNote)` | the first note equal to it | one |
 | `change_note(session, clip, from, to)` | replace a note | drag |

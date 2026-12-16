@@ -209,17 +209,19 @@ thread; `process`/`reset`/`set_param` on the audio thread once active.
 
 * **VST3 needs the `vst3` feature**; without it `vst3::AVAILABLE == false`
   and every call returns `vst3::unsupported()`. With it: effects only (an
-  instrument is refused as an insert), main buses only (side chains get
-  silence), no editor, `restartComponent` recorded but not acted on, 32-bit
-  float only. A parameter set while the plugin is inactive reaches the
-  processor at its first block, so a save before any block holds the
-  processor's old value. The Linux and Windows paths are written but not
-  yet compiled or run (macOS only so far).
-* **No host extensions** yet: the plugin cannot ask for `params.rescan`
-  notifications, thread checks, timers, GUI, or logging — `get_extension`
-  returns null. Request flags (`restart`/`process`/`callback`) are recorded
-  and readable but the application must act on them (re-`prepare`, call
-  `on_main_thread`).
+  instrument is refused as an insert; it is a track's source through
+  `PluginInstrumentNode`), main buses only (side chains get silence), no
+  editor, 32-bit float only. `restartComponent` flags reach
+  `PluginControl::take_requests`. A parameter set while the plugin is
+  inactive is flushed to the processor (a zero-sample block) before a
+  save. The Linux and Windows paths are written but not yet compiled or
+  run (macOS only so far).
+* **One host extension**, `params`: a `rescan` is recorded and, with
+  `request_restart`, reaches `PluginControl::take_requests` as
+  `PluginRequests` (a session acts on them in `plugin::service`). No thread
+  checks, timers, GUI or logging yet. `process`/`callback` requests are
+  recorded and readable through `ClapPlugin::take_requests`; the
+  application acts on them.
 * **Main ports only**: one input and one output port (index 0), 32-bit
   float; no sidechains, no 64-bit processing, no note ports for MIDI 2.
 * **Output events are discarded**, so parameter changes the plugin makes

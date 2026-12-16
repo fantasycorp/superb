@@ -9,6 +9,174 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `superb::dsp`, for writing an instrument once: a `Voice` (one note,
+  sample by sample) with a `const` list of `Param`s in plain units, each
+  numbered by its place in the list (`Param::hz`, `Param::ms` and
+  `Param::db` take a name and a default and carry the usual range, Hz on a
+  log scale; `Param::new`, `range` and `with_unit` for the rest), read all
+  at once with `Params::values` (`let [cutoff, release] = p.values();`);
+  `Voice::info()`, which defaults to the type's name and path
+  (`Info::of`), `Note`, and the
+  blocks of a subtractive synth (`Saw`, band-limited; `Lowpass`, a
+  resonant state-variable filter; `Adsr`, which returns `None` once
+  released). `Poly<V, N>` plays `N` voices from frame-stamped `Event`s
+  (notes, parameter changes) and implements `Processor`, the object-safe
+  trait a host drives; `process` does not allocate. `dsp::Subtractive` is
+  the built-in eight-voice synth, and `dsp::InstrumentNode` plays any
+  `Processor` in the graph from a track's clip notes and live MIDI.
+- Instruments as a MIDI track's source: `Instrument::{Subtractive,
+  Plugin}`, `track::instrument(session, track, Option<Instrument>)` (one
+  undo step; rebuilds), `Track::instrument` and
+  `commands::set_track_instrument`. A track with `Instrument::Subtractive`
+  plays its clips and, while monitoring, its live MIDI through the synth;
+  stopping or looping releases its notes.
+- Hosted plugin instruments as a MIDI track's source:
+  `track::instrument(session, track, Instrument::Plugin(plugin))` loads a
+  VST3 (feature `vst3`) or CLAP instrument there and then (refused if it
+  cannot be loaded or does not have as many outputs as the session has
+  channels), and it plays the track's clips and, while the track
+  monitors, live MIDI, through `primitives::plugins::PluginInstrumentNode`
+  (a `PluginNode` fed the block's notes and silence; held notes end on
+  stop and at the loop end). The instance is kept across rebuilds like a
+  plugin insert's. `track::instrument_plugin_params` lists its
+  parameters; `track::instrument_param` and `instrument_value` take the
+  plugin's parameter ids and plain units, live without a rebuild, with
+  undo. Its state is saved with the session (`plugins/<track id>.state`,
+  `Track::instrument_preset`, `TrackSnapshot::instrument_preset`) and the
+  instrument a track had is kept in the undo step that replaces it.
+  Bounces run a copy. `state::devices` shows its controls.
+  `Session::instrument_plugins`, `MixerHandles::instrument_plugins`,
+  `Warning::{InstrumentMissing, InstrumentStateRefused,
+  InstrumentLeftOutOfBounce}`. Tested end to end with the exported
+  `Sub.vst3` hosted back on a track: a clip and a live key sound, its
+  Cutoff is set, undone, saved and comes back on reopen.
+- `plugin::service(session)`: acts on what plugins ask their host for.
+  `PluginControl::take_requests` returns `PluginRequests { reload,
+  values }` for every format: VST3 `restartComponent` (reload for
+  `kReloadComponent`, `kIoChanged`, `kLatencyChanged`,
+  `kParamTitlesChanged`, `kParamIDMappingChanged`; values for
+  `kParamValuesChanged`) and CLAP `request_restart` and the new host
+  `params` extension (`rescan`). A reload saves the plugin, loads a new
+  instance from that state and rebuilds; values moved by the plugin go
+  into the memory as one undo step; a reload that fails leaves the plugin
+  missing with `Warning::PluginReloadFailed`. Returns a `Serviced` per
+  plugin that asked (`PluginAt::{Insert, Instrument}`).
+- `clip::notes(text, beats)`: notes as text for a MIDI clip, one step per
+  word (`"C2 . Eb2+G2 - Bb1"`: `.` rest, `-` hold, `+` chord).
+- `superb::prelude`: the flow modules and the types their calls take, in
+  one import.
+- `superb::state` (no feature, no UI dependency): a DAW screen's state and
+  commands in plain Rust, for any Rust UI. `Transport` (read model; play,
+  pause, stop that rewinds when stopped, record with `devices`, tempo,
+  loop, click), the arrangement in beats (`rows`, `clips` with their
+  notes, `playhead`, `end`, `beats_per_bar`; `seek` to a beat and
+  `move_clip` in one undo step), `devices` with `Device` and `Control`
+  (range, log curve, `display` text, `set` and `set_normal` through the
+  flows), `Meter` (peak with fall-off, 0..1), `Library` and `add_track`
+  (the browser's items and what choosing one does) and `Selection`.
+- Feature `geometry` (off by default, no dependencies):
+  `superb::state::geometry`, pixel maths for Rust renderers with nothing
+  drawn: `Arrangement` (beats to x, rows, clips and notes as rectangles,
+  grid, ruler, playhead, `hit`, `click`), `ClipDrag` (snapped to the beat
+  unless free, across tracks, one undo step), `Point`, `Rect`.
+- Feature `bridge` (off by default; compiles nothing and links nothing
+  when off, checked by `tests/bridge_off.rs`): `superb::bridge`, a
+  session's link to a React screen. `bridge::attach(&mut Session) ->
+  Bridge` opts one session in at run time (one bridge per session, no
+  globals, no shared ownership); `Bridge::snapshot` and `Bridge::events`
+  (a `Snapshot` at a revision, then `Changed` events: transport, tracks,
+  clips, one track's devices); `Bridge::apply` takes typed `Command`s
+  (transport, seek, mute/solo/arm, volume, pan, device parameters as
+  begin/perform/end `Gesture`s that make one undo step, device on/off,
+  move clip, undo, redo, resync); `bridge::encode` / `bridge::decode`
+  (JSON); `Bridge::frame` a binary high-rate frame (playhead and every
+  track's peaks, read from atomics the audio thread already writes;
+  `Frame::decode` reads it). TypeScript twins of the wire types are
+  generated with ts-rs (MIT) into `packages/react/generated`; a test fails
+  when they drift (`SUPERB_BLESS=1` regenerates).
+- `examples/daw`: the website's DAW session in one file, played through
+  the default output until Enter (`cargo run --example daw --features
+  devices`).
+- Shortcuts the DAW example is written with: `session::new()` (a scratch
+  session in the temp folder, 48 kHz, 256-frame blocks),
+  `track::add_instrument(session, name, Instrument)` (a MIDI track with its
+  instrument), `clip::write(session, track, text)` (`clip::notes` in
+  eighth notes, placed at the start).
+- `insert::value(session, insert, EffectParam)` (the running value, or
+  the saved one), `InsertParams::get`, and `EffectParam::{name, range}`
+  (a control's label, range and unit).
+- `scripts/site_examples.py`: checks the website's programs equal the
+  example files.
+- Effects in the dsp kit: `dsp::Effect` (a block of audio changed in place,
+  with `PARAMS` read through `Params` like a `Voice`; optional
+  `activate`, `reset` and `latency`) and `dsp::Fx<E>`, the `Processor`
+  over one, which applies parameter changes at their frames by splitting the
+  block. `Info::effect(name, id)` and `Info::kind`; `Processor::latency`
+  (0 by default). The built-in dynamics are kit effects too:
+  `dsp::{Compressor, Limiter, Gate, DeEsser, Leveler}` drive the same nodes
+  a track's inserts run, with the inserts' parameter names, ranges and
+  defaults (the kit's gate ratio defaults to 20:1, a finite stand-in for
+  the insert's hard gate), so `export_vst3!(Fx<Compressor>)` ships
+  Superb's compressor as a plugin.
+- `export_vst3!` exports effects: a processor whose `Info::kind` is
+  `Kind::Effect` gets a stereo audio input bus instead of the event bus,
+  is filed under `Fx`, processes its input in place, and reports its
+  `latency` to the host. Every exported plugin implements
+  `IProcessContextRequirements` (no context needed), which Steinberg's
+  validator requires; `Sub`, `Drive` and the exported compressor pass
+  its 47 tests (537 extensive). `examples/plugins/drive` is a 29-line saturating
+  drive exported as `Drive.vst3`; `examples/plugins/bundle.rs` plays a
+  tone through an effect (a chord through an instrument).
+- A plugin that says it is an audio effect and not an instrument is
+  refused as a track's instrument (`InvalidArgument`; add it with
+  `insert::add`).
+- VST3 export, feature `vst3-export` (the `vst3` crate, pinned `=0.3.0`; no
+  hosting code): `export_vst3!(P)` makes a `cdylib` crate a VST3 plugin of
+  any `dsp::Processor` `P` (usually `Poly<YourVoice, N>`), and
+  `superb::dsp::vst3` is the wrapper it expands to: one single-component
+  class (processor and controller in one object), a stereo output and a
+  MIDI input bus, note on/off and sample-accurate parameter changes as
+  `dsp::Event`s, parameters in the processor's own units (VST3's 0..1 mapped
+  through `Param`, Hz on a log scale) with display and parsing, state as
+  the parameters' values, and a class id derived from `Info::id`
+  (`dsp::vst3::class_id`). `process` does not allocate.
+- `examples/plugins/subtractive`: the website's plugin program as its own
+  crate, and `examples/plugins/bundle.rs`
+  (`cargo run --example bundle --features vst3 -- examples/plugins/subtractive`),
+  which builds a plugin crate, lays it out as `Name.vst3` for the platform
+  (with `Info.plist` on macOS), loads it back through Superb's VST3 host and
+  plays a chord through it. The plugin is 22 lines with two parameters
+  (Cutoff, Release). A test builds the plugin and hosts it: scanned
+  as an instrument, notes on their frames, release, parameters in plain
+  units, state round trip.
+- Instrument parameters in the session: `track::instrument_params`,
+  `track::instrument_param` (plain units, clamped, heard at the next block,
+  a drag is one undo step) and `track::instrument_value`;
+  `commands::set_track_instrument_param`, `Track::instrument_params` /
+  `instrument_param` / `set_instrument_param`; `dsp::InstrumentControls`
+  (an instrument's live values, read by `InstrumentNode::controls` at the
+  start of each block) and `MixerHandles::instruments` /
+  `MixerHandles::instrument`. Saved as `instrument_params` on a track
+  (format version 2). `state::devices` shows the synth's controls.
+- `docs/design/react.md`: UIs for Superb are written with `@superb/react`
+  (React over the `bridge` feature, drawn by a native renderer: baseview,
+  wgpu and vello, taffy, parley, Hermes), or with any Rust UI over
+  `superb::state`. The egui `ui` feature, tried during this release, was
+  removed on Dec 16 before shipping.
+- `crates/superb-native-ui` (not published): the renderer spike.
+- `docs/design/showcase.md` section 8: a review of UI as headless,
+  renderer-agnostic components (state, layout, hit-testing and drags from
+  Superb; drawing from the application), with the DAW example rewritten on
+  them and a recommendation.
+- `docs/design/showcase.md`: the plan for the website's two programs (an
+  Ableton-style DAW, a VST3 subtractive synth) and the re-ordered phases.
+- The website (`www/`) has a DAW / Plugins toggle showing the two
+  programs, which are the example files and build, with a small Rust
+  highlighter in place of hand-written tokens. Toggling moves nothing: the
+  taglines, install lines and programs are each stacked in one grid cell,
+  sized by the larger. The type is quieter around the Radwave wordmark
+  (unchanged): a light tagline, Berkeley Mono at regular weight for code,
+  no bold tokens and an underline for the selected tab. Not deployed.
 - VST3 effect hosting behind the new `vst3` feature (off by default),
   through the same `PluginInstance` / `PluginLoader` path as CLAP:
   `primitives::plugins::vst3::{Vst3Module, Vst3Plugin, Vst3Control,
@@ -24,8 +192,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Apache-2.0, generated from the VST 3 SDK headers, MIT from 3.8.0).
   Tested against Superb's own VST3 test plugin
   (`tests/fixtures/vst3-test-plugin`, built by the tests) and by hand with
-  the SDK's ADelay and AGain Sample Accurate. Instruments, editors, side
-  chains and acting on `restartComponent` are not in this step.
+  the SDK's ADelay and AGain Sample Accurate. Editors and side chains are
+  not in this step (instruments and `restartComponent`: see above).
 - `AudioKey` (`primitives::AudioKey`): the name audio is held under in
   `session.audio` and a clip refers to it by. Reads as a `Path`
   (`as_path`, `Display`, `Deref<Target = Path>`), converts from `&str`,
@@ -104,6 +272,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- VST3: a parameter set while the plugin is inactive is in the state
+  saved before its first block. `save_state` hands the queued changes to
+  the processor first with a block of no samples (the VST3 way to flush
+  parameters) and leaves the plugin inactive again; before, the
+  processor's part of the state held the old value.
+- A MIDI track whose plugin instrument is missing is silent rather than
+  played by the sine stand-in.
+- The CLAP host answers `get_extension` for `params` (`rescan` is
+  recorded; `clear` and `request_flush` need nothing).
+- The minimum Rust version is 1.95 (was 1.86).
+- `commands::set_track_instrument` takes the parameters the instrument
+  starts from, and its value is `commands::InstrumentSetting` (instrument
+  parameters and a plugin instrument's saved state), so undoing a change
+  of instrument brings back the old one as it was. `track::instrument`
+  with the instrument the track already has changes nothing (no undo
+  step); another instrument starts from its defaults.
+- The website (`www/`) builds and lints with TypeScript 7: `tsc` is
+  TypeScript 7.0 (`@typescript/native`, aliased from `typescript@7`) and
+  `types:check` runs it; the `typescript` package is TypeScript 6.0 for the
+  tools that need its API (typescript-eslint, Next's build), as the
+  TypeScript 7.0 release notes recommend until 7.1 ships an API. `bun run
+  lint` passes again.
+- Session files are format version 2 (`FORMAT_VERSION`): a track may carry
+  an `instrument`. Version 1 files load unchanged; an older Superb refuses a
+  version 2 file with "newer than supported".
 - `primitives::plugins::vst3` is a module directory; without the `vst3`
   feature it is the same stub as before (`AVAILABLE == false`, the same
   `unsupported()` message). With it, `AVAILABLE` is `true` and `load`

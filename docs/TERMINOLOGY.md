@@ -107,7 +107,7 @@ backends live under `primitives::plugins`.
 | Say | Notes |
 |---|---|
 | CLAP | Open plugin format; the one Superb hosts today |
-| VST3 | The most widely used commercial format; not hosted yet |
+| VST3 | The most widely used commercial format; hosted with the `vst3` feature |
 | Audio Units (AU) | Apple platforms only |
 | LV2 | Open format, most common on Linux |
 | AAX | Pro Tools only |

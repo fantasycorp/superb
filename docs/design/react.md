@@ -1,0 +1,503 @@
+# React for Superb: a UI library over the SDK
+
+Status: **steps 1 to 3 built (Dec 16, section 9); the rest is design.** Written Dec 16, 2026, against the
+working tree at `101529d` plus its uncommitted work (the egui `ui` atoms, the
+dsp kit, VST3 export). **Revised Dec 16, 2026, 11:44 AM CT** for Joe's
+decisions: `@superb/react` is a public package; a native renderer only, no
+webview; Mac, Windows and Linux together; no UI code in the `superb` crate;
+the browser is a target. **Revised again Dec 16, 2026, 11:52 AM CT:** the
+Rust SDK stays fully usable on its own, and the bridge becomes an optional
+`bridge` feature of `superb`, off by default (decision 6, 1.3). Nothing
+here changes code. Anything marked
+**(guess)** is my estimate or a belief I did not check.
+
+## Decisions
+
+Decided by Joe on Dec 16, 2026.
+
+1. **Public.** `@superb/react` is a public package for outside app and
+   plugin authors.
+2. **Native renderer only.** React runs in an embedded JS engine; Rust lays
+   out and draws. The system webview (`wry`) is dropped (2.4).
+3. **Platforms:** macOS, Windows and Linux together, plus the browser.
+4. **No UI in `superb`.** The egui `ui` feature was removed on Dec 16
+   (archived in `~/superb-egui-archive`). `superb::view` became
+   `superb::state`, a plain Rust state and commands API; snapshots
+   with revisions, change events and typed command decoding belong to the
+   `bridge` feature. Pixel geometry and layout (`Point`,
+   `Rect`, the arrangement's mapping of beats to pixels) are the React
+   side's job; for Rust UIs they stay as the optional `state::geometry`
+   module (feature `geometry`).
+5. **The browser is a target:** React runs in the page's own JS, and the
+   Rust renderer compiled to WASM draws into a `<canvas>` (3.1).
+6. **The SDK stands alone.** The Rust SDK stays fully usable on its own to
+   build any interface, with no dependency on React or any renderer.
+   Sharing state with a UI is a Cargo feature, `bridge`, off by default,
+   and even then a runtime opt-in (1.3). Joe asked for this on Dec 16
+   (11:52 AM CT).
+
+**Direction:** the Rust crate is purely the SDK. The companion React
+library, `@superb/react`, is how people build DAW apps and plugin editors,
+and it talks to the SDK through a bridge.
+
+## 1. Three layers
+
+```
+@superb/react     hooks (useTransport, useTrack, useParam, ...)
+                  unstyled primitives (<View>, <Text>, <Image>, <Pressable>, <Knob>, <Fader>, <Meter>, <Lane>, ...)
+                  pixel geometry and layout (beats to pixels, hit testing of clips)
+                  optional styled set (@superb/react/styled)
+      |
+bridge            view state out: snapshot + change events (with revisions)
+                  commands in: typed, with begin/perform/end gestures
+                  high-rate binary channel (~60 Hz): meters, playhead, waveforms
+                  TypeScript types generated from Rust (ts-rs)
+      |
+Rust SDK          engine, session, plugins, dsp, export, superb::state (plain Rust state + commands)
+                  feature "bridge" (off by default): snapshots, events, command decoding, high-rate channel
+```
+
+### 1.1 Rust SDK and `superb::state` (was `superb::view`)
+
+The SDK knows nothing about React, and stays fully usable on its own to
+build any interface (1.3). `superb::state` (built Dec 16) is plain Rust state plus
+commands, with no pixels:
+
+- **State:** `Transport` (`read`, `play`, `pause`, `stop`,
+  `record`, `set_tempo`), tracks (name, colour, mute, solo, arm,
+  volume), clips (track, start and length in beats, name, muted), devices
+  and their `Control`s (value, range, unit, display text), `Library`,
+  meters.
+- **Commands:** the intents behind the old `view` (`play`, `arm`,
+  `Control::set`, moving a clip to a beat on a track, ...), as plain Rust
+  calls, plus gestures (begin, perform, end) for one undo step per drag.
+  A Rust UI calls them directly.
+- **Leaves `state` (into `state::geometry`):** `Point`, `Rect`, `px_per_beat`,
+  `row_height`, `x_of`, `beat_at`, `hit`, and the pixel parts of
+  `ClipDrag`. Each UI maps beats to pixels, finds what is under the
+  pointer and snaps a drag to the grid itself; a React UI then calls
+  `MoveClip { clip, track, beat }`. Dropping these helpers is a loss for
+  other Rust UIs, so they stay as the optional `superb::state::geometry`
+  module (feature `geometry`), with no drawing in it.
+
+The egui `ui` module was removed on Dec 16, ahead of step 10.
+
+### 1.2 Bridge
+
+The bridge (`superb::bridge`, behind the `bridge` feature, 1.3) connects
+one UI to one plugin or session instance. It is
+per-instance, never global: a host can load many copies of a plugin into
+one process.
+
+**View state out.** On connect, the UI gets a snapshot of the view state
+it shows (transport, tracks, clips, devices and their parameters). After
+that it gets change events, coalesced to the UI's frame rate, each one
+saying what changed rather than re-sending everything. Every snapshot and
+event carries a revision number; if the UI sees a gap it asks for a new
+snapshot.
+
+**Commands in.** A closed, typed list: `Play`, `Pause`, `Stop`,
+`Record`, `SetTempo`, `SetParam`, `Arm`, `Mute`, `MoveClip` and so
+on, each mapped onto the existing verbs. Parameter and tempo changes come
+as gestures, `Begin` / `Perform` / `End`, so a drag is one undo step and
+a host records it as one automation move. Today consecutive changes to one
+control already merge into one undo step (`state::Control::set`); the
+gesture marks the start and end explicitly so a plugin host can tell a
+touch from a release.
+
+**High-rate channel.** Meters, the playhead and waveform overviews change
+every frame and do not belong in events. They go over a separate binary
+channel at about 60 Hz: one packed frame per tick, read by the renderer to
+draw them without going through React.
+
+**Types.** The TS types of the snapshot, events and commands are
+generated from the Rust types (with `ts-rs` or `specta`), so the two
+sides cannot drift. A test compares the generated files with the ones
+checked in, as `scripts/site_examples.py` does for the website.
+
+**Threads.** The audio thread never touches the UI: the bridge reads
+meters from the atomics and peak holds the mixer already keeps, and
+commands reach the engine through the command queue it already uses.
+
+**Transport depends on where it runs.** In a DAW app or plugin the bridge
+is direct calls between the embedded JS engine and Rust. In the browser it
+is calls into the WASM module.
+
+**Selection** (which track or clip is selected) is UI state, so it lives on
+the UI side, not in the bridge.
+
+### 1.3 The SDK on its own, and the `bridge` feature
+
+**Default `superb`** is the engine, sessions, plugins, and a plain Rust
+state and commands API (`superb::state`). It has no bridge, no
+serialization for a UI and no renderer code. Anyone can build any
+interface on it directly: egui, iced, a terminal UI, a hardware
+controller, or nothing at all (a script, a server).
+
+**The `bridge` feature**, off by default, adds:
+
+- snapshots of the view state with revision numbers, and change events;
+- command decoding: typed commands (from JS, JSON or bytes) applied to the
+  session;
+- the binary high-rate channel, with its taps on meters and the playhead;
+- TypeScript type export.
+
+With the feature off, none of this is compiled: no extra dependencies and
+no runtime cost.
+
+**Runtime opt-in.** Even with the feature on, nothing is shared until the
+user attaches a bridge to a session. A session without a bridge behaves
+exactly as before.
+
+```rust
+// Cargo: superb = { version = "...", features = ["bridge"] }
+let mut session = session::new()?;
+let mut bridge = bridge::attach(&mut session);   // starts tracking changes
+let snapshot = bridge.snapshot();               // full state, with its revision
+// ... each UI tick:
+for event in bridge.events() { /* changes since the last call */ }
+bridge.apply(command)?;                         // a typed command, or
+bridge.decode(bytes)?;                          // one decoded from JS / JSON / bytes
+let frame = bridge.high_rate_frame();           // meters, playhead, ~60 Hz
+bridge.detach();                                // stop tracking
+```
+
+The signatures are a sketch. `attach` borrows or shares the session;
+whether it takes `&mut Session` or an `Arc` is left open **(guess)**.
+
+**Dependency direction.** The renderer crate(s) and `@superb/react`
+depend on `superb` with `features = ["bridge"]`. `superb` never
+depends on them.
+
+**Plugins.** `vst3-export` alone builds a plugin with no editor, or with
+the author's own editor. Adding the renderer crate (and `bridge`) gives
+it a React editor.
+
+**Where the bridge lives.** As a feature inside `superb`, as Joe
+described, not as the separate `superb-bridge` crate proposed earlier:
+one crate to depend on, and the feature switch is the option Joe asked
+for. The renderer stays a separate crate.
+
+### 1.4 `@superb/react`
+
+**Hooks** read view state and return intents:
+
+| hook | gives |
+|---|---|
+| `useTransport()` | `{ playing, recording, looping, tempo, position, play(), pause(), stop(), record(), setTempo() }` |
+| `useTracks()`, `useTrack(id)` | name, colour, mute, solo, arm, volume, clips; `arm()`, `mute()`, ... |
+| `useParam(target)` | value, range, unit, display text, `begin()` / `set()` / `end()` |
+| `useMeter(track)`, `usePlayhead()` | high-rate values, drawn by Rust without re-rendering |
+| `useSelection()` | the selected track and clip (React-side state) |
+| `useDevices(track)`, `useLibrary()` | the device chain and the browser |
+
+**Primitives** are unstyled, in the style of React Native: `<View>`,
+`<Text>`, `<Image>`, `<Pressable>`, `<ScrollView>`, `<TextInput>`,
+`<Knob>`, `<Fader>`, `<Meter>`, `<Lane>`, `<Ruler>`, `<Clip>`,
+`<Waveform>`. Each takes `style` (a flexbox subset: sizes, flex, gap,
+padding, position, colours, fonts, borders, radius) and behaviour props
+(`value`, `onChange`, `onGesture`). An optional styled set,
+`@superb/react/styled`, puts a look on top: play, stop, arm, tempo and
+track pieces like the egui atoms have today, as short components people
+can copy and change.
+
+## 2. The native renderer
+
+### 2.1 How it works
+
+An embedded JS engine runs React with a custom `react-reconciler`. The
+reconciler sends the node tree and its changes (create, update, insert,
+remove) to Rust. Rust keeps the tree, lays it out with `taffy`
+(flexbox), and draws it on the GPU with `vello` or `skia` through
+`wgpu`, into the app window, the plugin window the host gives us (VST3
+`IPlugView`, AU's view), or a browser `<canvas>`. `baseview` opens a
+window or child view on the three desktop OSes.
+
+- **High-rate visuals** (meters, playhead, waveforms) are drawn by Rust
+  directly from the bridge's binary channel, so they do not go through
+  React or JS.
+- **Text** is shaped and laid out with `parley` or `cosmic-text`.
+- **Input**: pointer, keyboard, drag and focus are handled in Rust,
+  hit-tested against the laid-out tree, and sent to JS as events.
+- **Accessibility** through AccessKit; **debugging** through the JS
+  engine's debugger (Hermes, the chosen engine, speaks the Chrome DevTools
+  protocol).
+
+### 2.2 What it is built from, and the effort
+
+Candidates:
+
+| part | crate |
+|---|---|
+| window / child view in hosts | `baseview` |
+| layout | `taffy` |
+| text shaping and layout | `parley` or `cosmic-text` |
+| GPU drawing | `vello`, or `skia-safe` (Skia bindings), through `wgpu` |
+| accessibility | `accesskit` |
+| JS engine | Hermes (decided Dec 16) |
+
+**Rough guess: about 10,000 to 20,000 lines of Rust plus a few thousand
+lines of TypeScript for a usable v1** (primitives, flexbox subset, input,
+the DAW components, VST3 editors on three OSes). This is a labelled
+estimate, not a measurement; the spikes in steps 3 and 4 should firm it
+up. The hard parts are text input and IME, accessibility, HiDPI and
+matching behaviour across the three OSes.
+
+### 2.3 How JUCE does it
+
+JUCE draws its own native C++ UI (its `Component` classes), not React.
+**React-JUCE** (Tom Duncalf) and **Blueprint** (Nick Thompson) were
+third-party projects that ran React with a reconciler driving JUCE
+components: proof that the pattern works for audio plugins. **JUCE 8 added
+WebView UI** as an option, hosting a web page inside the plugin.
+
+### 2.4 Rejected options
+
+- **System webview (`wry`: WKWebView, WebView2, WebKitGTK):** dropped
+  by Joe on Dec 16. Reasons: a process and its memory per webview, latency
+  on first open, two engines (WebKit and Chromium) to test, keyboard focus
+  and key handling that vary by host, the WebView2 runtime possibly
+  missing on Windows 10, and a UI that is HTML rather than a toolkit we
+  control.
+- **React Native for macOS / Windows:** assumes it owns the process and
+  its event loop, and hosting several instances in one host process is a
+  poor fit.
+- **CEF (Chromium Embedded Framework):** size, tens to hundreds of MB per
+  plugin.
+- **egui:** kept only until step 10, then removed, because `superb`
+  carries no UI code and the UI language is React.
+
+## 3. Where it runs
+
+| where | engine | UI |
+|---|---|---|
+| DAW app | the session and engine in the app process | one window drawn by the native renderer; JS in the embedded engine |
+| VST3 / AU plugin in any host (Logic, Live, Cubase, Reaper) | the host calls `process`; the plugin owns its parameters and state | the editor drawn by the native renderer into the host's window; gestures reach the host for automation |
+| browser | the audio engine as WASM in an AudioWorklet **(guess: the engine builds for `wasm32` with little change; to check)**; no VST3 hosting (browsers cannot load native plugins) | React in the page's own JS; the renderer compiled to WASM draws into a `<canvas>` |
+
+All three run the same `@superb/react` app.
+
+### 3.1 Browser caveats
+
+- **Accessibility, text selection and IME** need a hidden DOM layer over
+  the canvas that mirrors focusable and editable elements, as Flutter
+  web and CanvasKit do.
+- **GPU backend:** `vello` needs WebGPU; `skia` / CanvasKit also runs on
+  WebGL, which more browsers support **(guess: WebGPU support varies by
+  browser; to check)**.
+- **Size:** the WASM renderer is a few MB **(guess)**.
+- **Audio:** WASM in an AudioWorklet, and no VST3 hosting.
+
+## 4. Package and crate layout (proposal)
+
+```
+superb/                       the SDK crate: engine, session, plugins, dsp,
+                              export, superb::state (plain Rust state + commands); no UI
+                              feature "bridge" (off by default): superb::bridge,
+                              snapshots, events, commands, high-rate frames, TS types
+crates/superb-native-ui/      JS engine, tree ops, taffy, text, wgpu drawing,
+                              input, AccessKit, baseview windows; WASM build
+packages/react/               npm @superb/react: hooks, primitives, geometry
+packages/react-native/        @superb/react/native: entry for the embedded engine
+packages/react-web/           @superb/react/web: entry for the browser canvas
+packages/react-styled/        @superb/react/styled (or a subpath export)
+examples/react-daw/           the website's DAW in TSX
+examples/plugins/*/ui/        a plugin editor in TSX
+```
+
+Names are suggestions. `superb-native-ui` and `@superb/react` depend
+on `superb` with the `bridge` feature; nothing in `superb` depends on
+the renderer or React.
+
+## 5. Code sketches
+
+### 5.1 The DAW example in TSX
+
+The same custom transport as `examples/daw/main.rs`: play, arm for
+Keys, tempo, no pause; the transport in a column on the left.
+
+```tsx
+import { createRoot } from "@superb/react/native";
+import {
+  View, Play, Arm, Tempo, Clock, Arrangement, DeviceChain, useTracks,
+} from "@superb/react/styled";
+
+function Daw() {
+  const keys = useTracks().find((t) => t.name === "Keys")!;
+  return (
+    <View style={{ flex: 1, flexDirection: "row" }}>
+      <View style={{ width: 64, gap: 8, padding: 8 }}>
+        <Play size={48} />
+        <Arm track={keys.id} size={48} />
+        <Tempo width={48} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Arrangement style={{ flex: 1 }} />
+        <DeviceChain />
+      </View>
+      <Clock style={{ position: "absolute", right: 16, bottom: 16, fontSize: 18 }} />
+    </View>
+  );
+}
+
+// The embedded engine has no document: the root is the window (or the
+// plugin's editor view). In the browser, import { createRoot } from
+// "@superb/react/web" and pass the <canvas>: createRoot(canvas).
+createRoot(window).render(<Daw />);
+```
+
+And the pieces are made of primitives, so a transport can be anything:
+
+```tsx
+import { Pressable, Text, useTransport } from "@superb/react";
+
+function MyPlay() {
+  const { playing, play, pause } = useTransport();
+  return (
+    <Pressable onPress={() => (playing ? pause() : play())}
+               style={{ width: 48, height: 48, borderRadius: 24,
+                        backgroundColor: playing ? "#3ddc84" : "#333" }}>
+      <Text style={{ color: "white" }}>{playing ? "pause" : "play"}</Text>
+    </Pressable>
+  );
+}
+```
+
+### 5.2 The Rust side
+
+```rust
+// A DAW app: the session, a bridge over it, a native window running the UI bundle.
+let session = session::new()?;
+let bridge = Bridge::new(session);
+native_ui::app("My DAW", bridge, Bundle::embedded("daw.js"))?;
+
+// A plugin editor: the wrapper asks the plugin for its view.
+impl PluginEditor for Drive {
+    fn view(&mut self) -> Box<dyn EditorView> {
+        Box::new(native_ui::child_view(self.bridge(), Bundle::embedded("editor.js")))
+    }
+}
+```
+
+```rust
+// superb::state / superb::bridge: serializable state and typed commands.
+pub struct Snapshot { pub revision: u64, pub transport: Transport, pub tracks: Vec<Track>, pub clips: Vec<Clip> }
+
+pub enum Event {
+    Snapshot(Snapshot),
+    Changed { revision: u64, changes: Vec<Change> },
+}
+
+pub enum Command {
+    Play, Pause, Stop, Record,
+    SetTempo { bpm: f64 },
+    Arm { track: TrackId, on: bool },
+    Param { target: ParamTarget, gesture: Gesture },
+    MoveClip { clip: ClipId, track: TrackId, beat: f64 },
+    // ...
+}
+pub enum Gesture { Begin, Perform { value: f32 }, End }
+```
+
+## 6. Build steps
+
+Each step leaves the tree green.
+
+| # | step | what | size (guess) |
+|---|---|---|---|
+| 1 | **Strip UI from `superb`** (done Dec 16) | remove the egui `ui` feature and its dependencies; make `superb::view` a plain Rust state and commands API with gestures (1.1), usable by any UI; the egui DAW example keeps building on a branch or is parked until step 10 | M |
+| 2 | **The `bridge` feature** (done Dec 16) | `superb::bridge` behind `bridge`, off by default: `attach` / `detach`, snapshots with revisions, change events, typed commands and decoding, gestures, the binary high-rate channel, generated TS types with a drift test, one bridge per instance; a test that the default build compiles none of it | L |
+| 3 | **Renderer spike** (spike done Dec 16; hosts and other OSes open) | `baseview` + `wgpu` + `taffy` + `parley` drawing boxes and text in a real plugin window in Live, Logic and Reaper on macOS, Windows and Linux, and in a browser canvas; decide vello vs skia | M |
+| 4 | **JS engine** | embed Hermes (prebuilt per platform), measure startup and memory per instance | S |
+| 5 | **Reconciler and primitives** | a custom `react-reconciler` sending tree ops to Rust; `View`, `Text`, `Image`, `Pressable`; the flexbox style subset; input, hit-testing, drag, focus | L |
+| 6 | **DAW and plugin components** | `Play`, `Arm`, `Tempo`, `Knob`, `Fader`, `Meter`, `Lane`, `Arrangement`; beats-to-pixels and clip hit testing on the React side; high-rate visuals drawn by Rust; the hooks | L |
+| 7 | **Plugin editors** | VST3 export opens the React UI in the host window; then AU | L |
+| 8 | **Browser build** | the renderer as WASM drawing into a `<canvas>`; `@superb/react/web`; the hidden DOM layer for accessibility and IME | L |
+| 9 | **Hard parts** | text input and IME, accessibility (AccessKit), HiDPI, CI on all three OSes | L |
+| 10 | **Port and clean up** | port the DAW example and the website to `@superb/react`; delete the egui code | M |
+
+Steps 3 and 4 can run alongside 1 and 2.
+
+## 7. Trade-offs
+
+| | egui `ui` (removed Dec 16) | native React renderer | webview (`wry`), rejected |
+|---|---|---|---|
+| language of the UI | Rust | TSX | TSX, CSS |
+| look | egui's, styled by props | anything the style subset can do | anything CSS can do |
+| UI code in `superb` | yes (behind a feature) | none | none |
+| dependencies | egui, eframe | JS engine, taffy, text, wgpu, baseview | the OS webview |
+| memory / startup | low | low, fast **(guess)** | a process per webview, slower first open |
+| same everywhere | yes | yes | two engines |
+| browser | not planned | WASM and canvas | the browser itself |
+| work left | removal | steps 1 to 10 | none: rejected |
+
+## 8. Open questions for Joe
+
+Decided Dec 16: audience (public), renderer (native only), platforms (all
+three plus the browser), egui (removed eventually, no UI in `superb`),
+AU editors (after VST3, step 7), JS engine (Hermes; step 4 embeds it and
+measures startup and memory per instance).
+
+1. ~~**JS engine:** Hermes or QuickJS?~~ **Decided: Hermes** (Dec 16).
+2. ~~**GPU library:** `vello` or `skia`?~~ **Decided: vello** (Dec 16),
+   behind the `Painter` trait so `skia` can be swapped in.
+3. ~~**Type generator:** `ts-rs` or `specta`?~~ **Chosen: ts-rs** (Dec 16;
+   stable, MIT, follows the serde attributes; specta 2 is a release
+   candidate).
+4. **Styling:** how much CSS-like styling (flexbox only, or grid, shadows,
+   transforms)?
+5. **Styled set:** ship `@superb/react/styled` with a Live-like look, or
+   only unstyled primitives plus examples?
+6. **Hosted third-party plugins:** editors for exported plugins only, or
+   also show the editors of hosted third-party plugins (their own native
+   windows) inside a Superb app?
+7. **Names:** the `bridge` feature, `superb-native-ui`, `@superb/react` and
+   its `/native` and `/web` entries?
+
+## 9. Progress
+
+**Dec 16, 2026 (12:07 PM to ~1 PM CT): steps 1 to 3 built, uncommitted.**
+Joe approved vello and the plan at 12:07 and, at 12:20, moved the egui
+removal from step 10 to now.
+
+- **Step 1, done.** `superb::view` is now `superb::state`: plain state and
+  commands (`Transport`, `rows`, `clips`, `playhead`, `end`,
+  `beats_per_bar`, `seek`, `move_clip`, `devices`, `Meter`, `Library`,
+  `Selection`). The pixel helpers stayed, as the optional
+  **`superb::state::geometry`** module behind a dependency-free
+  `geometry` feature (`Arrangement`, `ClipDrag`, `Hit`, `Point`, `Rect`),
+  built on `state`. **egui is gone** (Dec 16): the `ui` feature, eframe and
+  `src/ui` are removed and archived outside the repository in
+  `~/superb-egui-archive` (files plus `ui.patch`). `examples/daw` is
+  SDK-only (build the session, loop it until Enter) and the website's DAW
+  tab shows it.
+- **Step 2, done.** Feature `bridge` (off by default; `tests/bridge_off.rs`
+  checks the default dependency tree has none of it).
+  **`bridge::attach(&mut Session) -> Bridge`**: the bridge holds no
+  reference, every call takes the session, so the SDK keeps sole
+  ownership, no `Arc<Mutex<Session>>` is forced on anyone, and each
+  session (plugin instance) gets its own bridge with no globals; `&mut`
+  because opting in seals the undo history. `snapshot`, `events`
+  (`Snapshot`, then `Changed { revision, changes }`), `apply(Command)`
+  with `Gesture::{Begin, Perform, End}` (one undo step per drag),
+  `encode` / `decode` (JSON), `frame` (binary: playhead plus every
+  track's peaks from atomics the audio thread already writes; the audio
+  thread does nothing new). **ts-rs** (MIT, stable 12.x; specta 2 is
+  still a release candidate) writes `packages/react/generated`; a test
+  fails on drift.
+- **Step 3, spike done** in `crates/superb-native-ui` (workspace member,
+  unpublished; `superb` stays the root package and builds as before).
+  Tree ops from the reconciler, taffy flexbox, parley text, vello paint
+  behind a `Painter` trait, offscreen PNG, baseview standalone and
+  parented windows. Hermes built from source (`facebook/hermes` main,
+  cmake + ninja, `libhermesvm.dylib` 3.0 MB) and embedded through a C++
+  JSI shim; it needs block scoping and ES6 classes switched on for
+  bundler output. `packages/react` has a react-reconciler 0.34 host config
+  emitting ops; the end-to-end example runs a real session's snapshot
+  through the bridge, React in Hermes, the ops into the tree, layout,
+  paint and a PNG, including an update after a press. The paint and layout
+  path checks for `wasm32-unknown-unknown`. Not verified: a window
+  actually presenting frames (macOS reported the surface occluded with no
+  one at the screen), plugin hosts (Live, Logic, Reaper cannot be driven
+  headless), Windows and Linux, the browser at run time, input and
+  hit-testing.

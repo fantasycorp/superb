@@ -418,3 +418,52 @@ it goes undoes in one. A note that ends past the clip end extends the clip.
 clip::change_note(&mut session, m, note, MidiNote { beat: note.beat + 0.25, ..note })?;   // nudge it later
 ```
 
+### `notes`
+
+```rust
+pub fn notes(text: &str, beats: f64) -> Result<Vec<MidiNote>>
+```
+
+Notes written as text, for a MIDI clip: one step per word, each step `beats`
+long. A word is a note name with its octave (`C4` is middle C, note 60;
+`Eb2`, `F#3`, `Bb-1`), several joined by `+` for a chord, `.` for a rest, or
+`-` to hold the step before one step longer. Velocity 100, channel 0.  ```
+use superb::clip;  let notes = clip::notes("C2 . Eb2+G2 - Bb1", 0.5)?;
+assert_eq!(notes.len(), 4); assert_eq!((notes[0].note, notes[0].beat,
+notes[0].length), (36, 0.0, 0.5)); assert_eq!((notes[1].note, notes[1].beat,
+notes[1].length), (39, 1.0, 1.0)); // held assert_eq!(notes[3].note, 34);
+assert!(clip::notes("H2", 0.5).is_err()); # Ok::<(),
+superb::primitives::SuperbError>(()) ```
+
+**Takes**
+- `text: &str`
+- `beats: f64`
+
+**Returns** `Result<Vec<MidiNote>>`
+
+**Made of** parsing only; hand the result to `add`.
+
+### `write`
+
+```rust
+pub fn write(session: &mut Session, track: TrackId, text: &str) -> Result<ClipId>
+```
+
+`C4` → 60. Letters A to G, an optional `#` or `b`, an octave from -1 to 9.
+Writes notes as text (as `notes`, eighth notes: half a beat per step) as a
+MIDI clip at the start of `track`. One undo step.  ``` use
+superb::prelude::*;  let mut set = session::new()?; let bass =
+track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?; let riff
+= clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1")?;
+assert_eq!(set.memory.clip(riff).unwrap().start().samples(), 0); let _ =
+std::fs::remove_dir_all(&set.folder); # Ok::<(), SuperbError>(()) ```
+
+**Takes**
+- `session: &mut Session` — the open session, borrowed mutably
+- `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
+- `text: &str`
+
+**Returns** `Result<ClipId>`
+
+**Made of** `notes` then `add` at `TimePosition::ZERO`.
+

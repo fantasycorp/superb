@@ -53,6 +53,7 @@ fn main() -> Result<()> {
 | `move_to(session, insert, index)` | `0` is first | one |
 | `param(session, insert, EffectParam, value)` | heard at once | drag |
 | `bypass(session, insert, on)` | the mixer is rebuilt without it | state |
+| `value(session, insert, EffectParam) -> Option<f32>` | the running value, or the saved one before a rebuild; `EffectParam::range()` gives a control's range and unit | |
 | `reduction(session, insert) -> Option<f32>` | dB being taken off, for a meter | |
 
 Every signature, argument, error and undo step: [insert reference](insert.ref.md).

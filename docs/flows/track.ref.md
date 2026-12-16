@@ -36,6 +36,152 @@ let keys = track::add(&mut session, "keys", TrackKind::Midi)?;
 let verb = track::add(&mut session, "reverb", TrackKind::Bus)?;
 ```
 
+### `add_instrument`
+
+```rust
+pub fn add_instrument(session: &mut Session, name: &str, source: Instrument) -> Result<TrackId>
+```
+
+Adds a MIDI track played by `source`: `add` then `instrument()`. Two undo
+steps.  ``` use superb::prelude::*;  let mut set = session::new()?; let bass
+= track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?;
+assert_eq!(set.memory.track(bass)?.instrument(),
+Some(&Instrument::Subtractive)); let _ =
+std::fs::remove_dir_all(&set.folder); # Ok::<(), SuperbError>(()) ```
+
+**Takes**
+- `session: &mut Session` — the open session, borrowed mutably
+- `name: &str` — the new name
+- `source: Instrument`
+
+**Returns** `Result<TrackId>`
+
+### `instrument`
+
+```rust
+pub fn instrument( session: &mut Session, track: TrackId, instrument: impl Into<Option<Instrument>>, ) -> Result<()>
+```
+
+Gives a MIDI track an instrument, the source that plays its notes, or takes
+it away with `None`. One undo step; rebuilds the mixer.
+`Instrument::Subtractive` is the built-in subtractive synth
+(`crate::dsp::Subtractive`). `Instrument::Plugin` hosts a VST3 (feature
+`vst3`) or CLAP instrument: it is loaded here, so one that cannot be loaded,
+or does not have as many outputs as the session has channels, is refused; it
+then plays the track's clips and, while the track monitors, live MIDI, and
+keeps running across rebuilds. Its parameters are
+`instrument_plugin_params`. The instrument it replaces has its state kept in
+the undo step, so undo brings it back as it was. Giving a track the
+instrument it already has changes nothing.  ``` use
+superb::primitives::session::{Instrument, MidiNote, TrackKind}; use
+superb::primitives::{SampleRate, TimePosition}; use superb::{clip, session,
+track, transport};  let folder = std::env::temp_dir().join(format!("superb-
+instrument-{}", std::process::id())); let mut session =
+session::create(&folder, SampleRate::HZ_48K, 256)?; let bass =
+track::add(&mut session, "bass", TrackKind::Midi)?; track::instrument(&mut
+session, bass, Instrument::Subtractive)?; clip::add(&mut session, bass,
+clip::notes("A2 C3 E3", 0.5)?, TimePosition::ZERO)?; transport::start(&mut
+session)?; let heard = session::steps::render_blocks(&mut session, 8)?;
+assert!(heard.peak() > 0.05); let _ = std::fs::remove_dir_all(&folder); #
+Ok::<(), superb::primitives::SuperbError>(()) ```
+
+**Takes**
+- `session: &mut Session` — the open session, borrowed mutably
+- `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
+- `instrument: impl Into<Option<Instrument>>`
+
+**Returns** `Result<()>`
+
+**Made of** `session::plugins::store_instrument_state` (the plugin being replaced) → `Session::plugin_loader` (a new plugin) → `commands::set_track_instrument` through `session::structural`.
+
+### `instrument_plugin_params`
+
+```rust
+pub fn instrument_plugin_params(session: &mut Session, track: TrackId) -> Result<Vec<ParamInfo>>
+```
+
+The parameters of a track's plugin instrument, in the plugin's order: each
+one's id, name, range (plain units) and default. Set one with
+`instrument_param` by its id. Loads the plugin if the session has not yet;
+refused for a track whose instrument is not a plugin.
+
+**Takes**
+- `session: &mut Session` — the open session, borrowed mutably
+- `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
+
+**Returns** `Result<Vec<ParamInfo>>`
+
+**Made of** `Session::plugin_loader` when needed → `LoadedPlugin::params`.
+
+### `instrument_params`
+
+```rust
+pub fn instrument_params(session: &Session, track: TrackId) -> Result<&'static [Param]>
+```
+
+The parameters of a track's instrument: what a device panel shows. Empty for
+a track with no instrument.
+
+**Takes**
+- `session: &Session` — the open session, borrowed
+- `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
+
+**Returns** `Result<&'static [Param]>`
+
+**Made of** `Track::instrument` → the instrument's `Processor::params`.
+
+### `instrument_param`
+
+```rust
+pub fn instrument_param( session: &mut Session, track: TrackId, param: u32, value: f32, ) -> Result<()>
+```
+
+Sets one parameter of a track's instrument, in its plain units (Hz, ms,
+0..1), clamped to its range. Heard at the next block; saved with the
+session; a drag of one control is one undo step.  ``` use
+superb::prelude::*;  let folder = temp_dir().join(format!("superb-
+instrument-param-{}", std::process::id())); let mut set =
+session::create(&folder, SampleRate::HZ_48K, 256)?; let bass =
+track::add(&mut set, "Bass", TrackKind::Midi)?; track::instrument(&mut set,
+bass, Instrument::Subtractive)?; let cutoff = track::instrument_params(&set,
+bass)?[0]; // parameter 0 assert_eq!(cutoff.name, "Cutoff");
+track::instrument_param(&mut set, bass, 0, 400.0)?;
+assert_eq!(track::instrument_value(&set, bass, 0), Some(400.0));
+session::undo(&mut set)?; assert_eq!(track::instrument_value(&set, bass, 0),
+Some(cutoff.default)); let _ = std::fs::remove_dir_all(&folder); # Ok::<(),
+SuperbError>(()) ```  On a plugin instrument `param` is the plugin's
+parameter id (`instrument_plugin_params`) and the value is in the plugin's
+plain units.
+
+**Takes**
+- `session: &mut Session` — the open session, borrowed mutably
+- `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
+- `param: u32`
+- `value: f32`
+
+**Returns** `Result<()>`
+
+**Made of** `commands::set_track_instrument_param` through `session::edit`, then `MixerHandles::instrument` → `InstrumentControls::set` (built-in), or `MixerHandles::instrument_plugin` → its parameter queue (plugin).
+
+### `instrument_value`
+
+```rust
+pub fn instrument_value(session: &Session, track: TrackId, param: u32) -> Option<f32>
+```
+
+One parameter of a track's instrument: the running value, else the saved
+one, else the default. `None` for a parameter the instrument does not have.
+A plugin instrument's is read from the plugin, by its id.
+
+**Takes**
+- `session: &Session` — the open session, borrowed
+- `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
+- `param: u32`
+
+**Returns** `Option<f32>`
+
+**Made of** `MixerHandles::instrument` → `InstrumentControls::get`, else `Track::instrument_param`, else `Param::default`.
+
 ### `archive`
 
 ```rust

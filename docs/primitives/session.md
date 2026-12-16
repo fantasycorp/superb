@@ -157,7 +157,7 @@ assert_eq!(memory.send_track(send).unwrap(), vox);
 
 ## File format
 
-`to_json` writes a `MemorySnapshot`: `format_version` (currently 1), name,
+`to_json` writes a `MemorySnapshot`: `format_version` (currently 2: version 2 adds a MIDI track's `instrument`; version 1 files load with none), name,
 `sample_rate_hz`, tempo points (`beat`, `bpm`, `ramp` — the ramp flag is
 optional on read and defaults to `false`) and meters (`bar`,
 `numerator`, `denominator`), loop range as `[start, end)` samples, tracks

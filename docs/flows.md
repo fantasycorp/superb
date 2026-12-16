@@ -6,7 +6,7 @@ free functions over a `Session`. Every page opens with a full example.
 | flow | does | page |
 |---|---|---|
 | `session` | create, open, save; import audio; tempo, meter, loop range; undo | [session](flows/session.md) |
-| `track` | add, fader, pan, mute, solo, arm, monitor, route, meter, archive | [track](flows/track.md) |
+| `track` | add, instrument, fader, pan, mute, solo, arm, monitor, route, meter, archive | [track](flows/track.md) |
 | `clip` | audio or MIDI on a track: add, move, split, trim, fade, mute; notes | [clip](flows/clip.md) |
 | `marker` | named places on the timeline | [marker](flows/marker.md) |
 | `transport` | start, stop, seek, loop; the playhead | [transport](flows/transport.md) |
