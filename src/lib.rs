@@ -22,7 +22,9 @@
 //! (audio input and output through cpal), `midi-io` (hardware MIDI input
 //! through midir), `hardware` (both), `files` (audio file decoding,
 //! resampling and bounce helpers), `vst3` (VST3 effect hosting),
-//! and `vst3-export` (a `dsp` processor as a VST3 plugin, `export_vst3!`).
+//! `vst3-export` (a `dsp` processor as a VST3 plugin, `export_vst3!`) and
+//! `geometry` (pixel maths for Rust renderers, `state::geometry`). Screens can be
+//! built with any Rust UI over [`state`], which needs no feature.
 //! Hardware
 //! and codecs are off by default so the crate builds and tests without
 //! audio hardware.
@@ -94,6 +96,7 @@ pub mod primitives;
 pub mod record;
 pub mod send;
 pub mod session;
+pub mod state;
 pub mod track;
 pub mod transport;
 

@@ -31,6 +31,8 @@ pub use crate::{
 };
 pub use std::env::temp_dir;
 
+pub use crate::state;
+
 #[cfg(test)]
 mod tests {
     use super::*;

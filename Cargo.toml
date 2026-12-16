@@ -40,6 +40,9 @@ vst3 = ["dep:vst3", "dep:libloading"]
 # Exporting a superb::dsp Processor as a VST3 plugin (export_vst3!, superb::dsp::vst3),
 # through the same vst3 bindings. No hosting code; a plugin crate turns on only this.
 vst3-export = ["dep:vst3"]
+# Pixel maths for Rust renderers over superb::state (superb::state::geometry):
+# beats to x, hit-testing, a snapping clip drag. No dependencies, nothing drawn.
+geometry = []
 
 # Every default-feature dependency is Apache-2.0, MIT or ISC. The one MPL-2.0
 # crate (symphonia) is opt-in and imported from exactly one source file.

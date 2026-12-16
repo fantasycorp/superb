@@ -818,6 +818,25 @@ mod plugin_instrument_tests {
     }
 
     #[test]
+    fn the_device_view_shows_and_sets_a_hosted_instruments_controls() {
+        let mut set = session::new().unwrap();
+        let keys = add_instrument(&mut set, "Sub", Instrument::Plugin(sub())).unwrap();
+        let devices = crate::state::devices(&mut set, keys).unwrap();
+        let labels: Vec<&str> = devices[0]
+            .controls
+            .iter()
+            .map(|c| c.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Cutoff", "Release"]);
+        assert_eq!(devices[0].name, "Sub");
+        devices[0].controls[0].set(&mut set, 800.0).unwrap();
+        render_blocks(&mut set, 2).unwrap();
+        let again = crate::state::devices(&mut set, keys).unwrap();
+        assert!((again[0].controls[0].value - 800.0).abs() < 0.5);
+        let _ = std::fs::remove_dir_all(&set.folder);
+    }
+
+    #[test]
     fn a_hosted_instrument_plays_live_midi_while_its_track_monitors() {
         let folder = session::scratch("hosted-sub-live");
         let mut set = session::create(&folder, SampleRate::HZ_48K, 256).unwrap();
