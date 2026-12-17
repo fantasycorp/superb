@@ -1,9 +1,13 @@
 // Hermes has no event loop of its own. This gives React's scheduler the
-// timers it expects; the host calls __superbTick() to run the due ones.
+// timers it expects and the app requestAnimationFrame: the host calls
+// __superbTick(ms) about every 100 ms to run the due timers, and, after JS
+// called __superbFrame() to ask for one, __superbAnimationFrame(ms) right
+// before drawing a frame.
 
 type Timer = { id: number; at: number; fn: () => void };
 const g = globalThis as Record<string, unknown>;
 const queue: Timer[] = [];
+let frames = new Map<number, (t: number) => void>();
 let next = 1;
 let now = 0;
 
@@ -19,6 +23,19 @@ export function installTimers(): void {
     if (i >= 0) queue.splice(i, 1);
   };
   g.queueMicrotask ??= (fn: () => void) => void Promise.resolve().then(fn);
+  g.requestAnimationFrame = (fn: (t: number) => void) => {
+    const id = next++;
+    frames.set(id, fn);
+    (g.__superbFrame as (() => void) | undefined)?.();
+    return id;
+  };
+  g.cancelAnimationFrame = (id: number) => void frames.delete(id);
+  g.__superbAnimationFrame = (elapsedMs = 0) => {
+    now += Number(elapsedMs) || 0;
+    const due = frames;
+    frames = new Map();
+    for (const fn of due.values()) fn(now);
+  };
   g.__superbTick = (elapsedMs = 0) => {
     now += Number(elapsedMs) || 0;
     for (let round = 0; round < 100; round++) {

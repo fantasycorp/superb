@@ -1,53 +1,220 @@
 // The reconciler: React's host config for Superb's native renderer. Every
-// commit becomes a JSON array of ops (create, text, style, append, insert,
-// remove) sent to the renderer through __superbCommit, which
-// crates/superb-native-ui applies to its tree.
+// commit becomes a JSON array of ops (create, text, style, props, append,
+// insert, remove) sent to the renderer through __superbCommit, which
+// crates/superb-native-ui applies to its tree. Input comes back as a JSON
+// array of events through __superbEvents and is dispatched to the handler
+// props of the nodes on each event's path.
 
 import Reconciler from "react-reconciler";
 import type { ReactNode } from "react";
 
+/** A length: points, "N%" of the parent, or "auto". */
+export type Dim = number | `${number}%` | "auto";
+type Align = "flex-start" | "center" | "flex-end" | "stretch" | "baseline";
+
+/** React Native's style names, laid out by taffy and drawn by vello; text
+ * properties are shaped by parley. */
 export type Style = {
-  width?: number;
-  height?: number;
-  direction?: "row" | "column";
-  padding?: number;
+  display?: "flex" | "none";
+  flexDirection?: "row" | "column" | "row-reverse" | "column-reverse";
+  flexWrap?: "nowrap" | "wrap" | "wrap-reverse";
+  flex?: number;
+  flexGrow?: number;
+  flexShrink?: number;
+  flexBasis?: Dim;
+  alignItems?: Align;
+  alignSelf?: Align | "auto";
+  alignContent?: Align | "space-between" | "space-around";
+  justifyContent?: "flex-start" | "center" | "flex-end" | "space-between" | "space-around" | "space-evenly";
+  width?: Dim;
+  height?: Dim;
+  minWidth?: Dim;
+  minHeight?: Dim;
+  maxWidth?: Dim;
+  maxHeight?: Dim;
+  aspectRatio?: number;
+  margin?: Dim;
+  marginHorizontal?: Dim;
+  marginVertical?: Dim;
+  marginTop?: Dim;
+  marginRight?: Dim;
+  marginBottom?: Dim;
+  marginLeft?: Dim;
+  padding?: Dim;
+  paddingHorizontal?: Dim;
+  paddingVertical?: Dim;
+  paddingTop?: Dim;
+  paddingRight?: Dim;
+  paddingBottom?: Dim;
+  paddingLeft?: Dim;
   gap?: number;
-  grow?: number;
-  radius?: number;
-  background?: string;
+  rowGap?: number;
+  columnGap?: number;
+  position?: "relative" | "absolute";
+  top?: Dim;
+  right?: Dim;
+  bottom?: Dim;
+  left?: Dim;
+  overflow?: "visible" | "hidden" | "scroll";
+  borderWidth?: number;
+  borderColor?: string;
+  borderRadius?: number;
+  backgroundColor?: string;
+  opacity?: number;
   color?: string;
   fontSize?: number;
-  align?: "start" | "center" | "end" | "stretch";
-  justify?: "start" | "center" | "end" | "spaceBetween";
+  fontWeight?: "normal" | "bold" | "100" | "200" | "300" | "400" | "500" | "600" | "700" | "800" | "900" | number;
+  fontFamily?: string;
+  fontStyle?: "normal" | "italic";
+  lineHeight?: number;
+  letterSpacing?: number;
+  textAlign?: "auto" | "left" | "right" | "center" | "justify";
 };
 
+/** A style, or a list of them (later entries win; falsy entries skipped). */
+export type StyleProp = Style | null | undefined | false | readonly StyleProp[];
+
+/** Flattens a [StyleProp] into one style. */
+export function flatten(s: StyleProp): Style {
+  if (!s) return {};
+  if (Array.isArray(s)) return Object.assign({}, ...s.map(flatten));
+  return s as Style;
+}
+
+export type Kind = "view" | "text" | "image" | "scroll";
+type NativeProps = { focusable?: boolean; pointerEventsNone?: boolean; source?: string };
+
 export type Op =
-  | { op: "create"; id: number; kind: "view" | "text"; style: Style; text?: string }
+  | { op: "create"; id: number; kind: Kind; style: Style; text?: string; props?: NativeProps }
   | { op: "text"; id: number; text: string }
   | { op: "style"; id: number; style: Style }
+  | { op: "props"; id: number; props: NativeProps }
   | { op: "append"; parent: number; child: number }
   | { op: "insert"; parent: number; child: number; before: number }
   | { op: "remove"; parent: number; child: number };
 
-type Props = { style?: Style; children?: unknown; onPress?: () => void };
-type Instance = { id: number; kind: "view" | "text"; props: Props };
+/** A node's box, logical pixels. */
+export type Box = { id: number; x: number; y: number; w: number; h: number };
+
+/** What the renderer sends (superb_native_ui::UiEvent). */
+export type NativeEvent = {
+  type:
+    | "pointerdown"
+    | "pointermove"
+    | "pointerup"
+    | "pointerenter"
+    | "pointerleave"
+    | "wheel"
+    | "scroll"
+    | "keydown"
+    | "keyup"
+    | "focus"
+    | "blur";
+  path: Box[];
+  x: number;
+  y: number;
+  button?: number;
+  dx?: number;
+  dy?: number;
+  key?: string;
+  code?: string;
+  repeat: boolean;
+  mods: { shift: boolean; ctrl: boolean; alt: boolean; meta: boolean };
+  hits?: number[];
+};
+
+/** What a handler gets: the event, the node handling it and where the
+ * pointer is inside that node. */
+export type UiEvent = NativeEvent & {
+  target: Box;
+  locationX: number;
+  locationY: number;
+  /** On pointerup: whether the release was inside the node. */
+  inside: boolean;
+};
+
+type Handler = (e: UiEvent) => void;
+
+/** The handler props every host element takes. */
+export type EventProps = {
+  onPointerDown?: Handler;
+  onPointerMove?: Handler;
+  onPointerUp?: Handler;
+  onPointerEnter?: Handler;
+  onPointerLeave?: Handler;
+  onWheel?: Handler;
+  onScroll?: Handler;
+  onKeyDown?: Handler;
+  onKeyUp?: Handler;
+  onFocus?: Handler;
+  onBlur?: Handler;
+};
+
+export type HostProps = EventProps & {
+  style?: StyleProp;
+  children?: unknown;
+  focusable?: boolean;
+  pointerEvents?: "auto" | "none";
+  source?: string | { uri: string };
+};
+
+const names: Record<NativeEvent["type"], keyof EventProps> = {
+  pointerdown: "onPointerDown",
+  pointermove: "onPointerMove",
+  pointerup: "onPointerUp",
+  pointerenter: "onPointerEnter",
+  pointerleave: "onPointerLeave",
+  wheel: "onWheel",
+  scroll: "onScroll",
+  keydown: "onKeyDown",
+  keyup: "onKeyUp",
+  focus: "onFocus",
+  blur: "onBlur",
+};
+
+/** Events that go to every node they list rather than bubbling to the first
+ * handler. */
+const direct = new Set(["pointerenter", "pointerleave", "focus", "blur", "scroll"]);
+
+type Instance = { id: number; kind: Kind; props: HostProps };
 type Container = { id: 0; send: (ops: Op[]) => void };
 
 let nextId = 1;
 let pending: Op[] = [];
-const handlers = new Map<number, () => void>();
+const live = new Map<number, Instance>();
 
 const textOf = (children: unknown): string | undefined =>
   typeof children === "string" || typeof children === "number" ? String(children) : undefined;
 
-function make(kind: "view" | "text", props: Props, text?: string): Instance {
+const native = (p: HostProps): NativeProps => {
+  const n: NativeProps = {};
+  if (p.focusable) n.focusable = true;
+  if (p.pointerEvents === "none") n.pointerEventsNone = true;
+  if (p.source) n.source = typeof p.source === "string" ? p.source : p.source.uri;
+  return n;
+};
+
+function make(kind: Kind, props: HostProps, text?: string): Instance {
   const id = nextId++;
-  if (props.onPress) handlers.set(id, props.onPress);
-  pending.push({ op: "create", id, kind, style: props.style ?? {}, ...(text === undefined ? {} : { text }) });
-  return { id, kind, props };
+  const inst = { id, kind, props };
+  live.set(id, inst);
+  const n = native(props);
+  pending.push({
+    op: "create",
+    id,
+    kind,
+    style: flatten(props.style),
+    ...(text === undefined ? {} : { text }),
+    ...(Object.keys(n).length ? { props: n } : {}),
+  });
+  return inst;
 }
 
+const kindOf = (type: string): Kind =>
+  type === "text" || type === "image" || type === "scroll" ? type : "view";
+
 let priority = 32; // DefaultEventPriority
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const config: any = {
@@ -69,9 +236,9 @@ const config: any = {
     pending = [];
   },
   preparePortalMount: () => {},
-  shouldSetTextContent: (type: string, props: Props) => type === "text" && textOf(props.children) !== undefined,
-  createInstance: (type: string, props: Props) =>
-    make(type === "text" ? "text" : "view", props, type === "text" ? (textOf(props.children) ?? "") : undefined),
+  shouldSetTextContent: (type: string, props: HostProps) => type === "text" && textOf(props.children) !== undefined,
+  createInstance: (type: string, props: HostProps) =>
+    make(kindOf(type), props, type === "text" ? (textOf(props.children) ?? "") : undefined),
   createTextInstance: (text: string) => make("text", {}, text),
   appendInitialChild: (p: Instance, c: Instance) => pending.push({ op: "append", parent: p.id, child: c.id }),
   finalizeInitialChildren: () => false,
@@ -81,21 +248,15 @@ const config: any = {
     pending.push({ op: "insert", parent: p.id, child: c.id, before: b.id }),
   insertInContainerBefore: (_: Container, c: Instance, b: Instance) =>
     pending.push({ op: "insert", parent: 0, child: c.id, before: b.id }),
-  removeChild: (p: Instance, c: Instance) => {
-    handlers.delete(c.id);
-    pending.push({ op: "remove", parent: p.id, child: c.id });
-  },
-  removeChildFromContainer: (_: Container, c: Instance) => {
-    handlers.delete(c.id);
-    pending.push({ op: "remove", parent: 0, child: c.id });
-  },
+  removeChild: (p: Instance, c: Instance) => pending.push({ op: "remove", parent: p.id, child: c.id }),
+  removeChildFromContainer: (_: Container, c: Instance) => pending.push({ op: "remove", parent: 0, child: c.id }),
   commitTextUpdate: (t: Instance, _old: string, text: string) => pending.push({ op: "text", id: t.id, text }),
-  commitUpdate: (i: Instance, _type: string, old: Props, next: Props) => {
+  commitUpdate: (i: Instance, _type: string, old: HostProps, next: HostProps) => {
     i.props = next;
-    if (next.onPress) handlers.set(i.id, next.onPress);
-    else handlers.delete(i.id);
-    if (JSON.stringify(old.style ?? {}) !== JSON.stringify(next.style ?? {}))
-      pending.push({ op: "style", id: i.id, style: next.style ?? {} });
+    const style = flatten(next.style);
+    if (!same(flatten(old.style), style)) pending.push({ op: "style", id: i.id, style });
+    const n = native(next);
+    if (!same(native(old), n)) pending.push({ op: "props", id: i.id, props: n });
     const text = i.kind === "text" ? textOf(next.children) : undefined;
     if (text !== undefined && text !== textOf(old.children)) pending.push({ op: "text", id: i.id, text });
   },
@@ -105,7 +266,7 @@ const config: any = {
   unhideInstance: () => {},
   hideTextInstance: () => {},
   unhideTextInstance: () => {},
-  detachDeletedInstance: () => {},
+  detachDeletedInstance: (i: Instance) => void live.delete(i.id),
   getInstanceFromNode: () => null,
   beforeActiveInstanceBlur: () => {},
   afterActiveInstanceBlur: () => {},
@@ -136,13 +297,43 @@ const config: any = {
 
 const reconciler = Reconciler(config);
 
+/** Runs fn and flushes the React updates it schedules before returning,
+ * so a snapshot or event from the host is committed synchronously. */
+export function sync(fn: () => void): void {
+  reconciler.flushSyncFromReconciler(fn);
+}
+
+function call(e: NativeEvent, box: Box): boolean {
+  const fn = live.get(box.id)?.props[names[e.type]];
+  if (!fn) return false;
+  fn({ ...e, target: box, locationX: e.x - box.x, locationY: e.y - box.y, inside: e.hits?.includes(box.id) ?? false });
+  return true;
+}
+
+/** Dispatches the renderer's events: enter, leave, focus, blur and scroll
+ * go to each node listed; the others bubble from the innermost node to the
+ * first with a handler for them. Each event's updates are committed before
+ * the next event. */
+export function dispatch(events: NativeEvent[]): void {
+  // One flush per event, so the next event's handlers see the props the
+  // last one rendered.
+  for (const e of events) {
+    sync(() => {
+      if (direct.has(e.type)) e.path.forEach((b) => call(e, b));
+      else e.path.some((b) => call(e, b));
+    });
+  }
+}
+
 export type Root = { render(node: ReactNode): void };
 
 /** A root that sends each commit's ops to `send` (by default the native
- * renderer's __superbCommit). */
+ * renderer's __superbCommit), and takes the renderer's input through
+ * __superbEvents. */
 export function createRoot(send?: (ops: Op[]) => void): Root {
   const g = globalThis as Record<string, unknown>;
   const commit = g.__superbCommit as ((json: string) => void) | undefined;
+  g.__superbEvents = (json: string) => dispatch(JSON.parse(json) as NativeEvent[]);
   const container: Container = { id: 0, send: send ?? ((ops) => commit?.(JSON.stringify(ops))) };
   const report = (e: unknown) => console.error(String((e as Error)?.stack ?? e));
   const root = reconciler.createContainer(container, 0, null, false, null, "", report, report, report, () => {}, null);
@@ -152,18 +343,4 @@ export function createRoot(send?: (ops: Op[]) => void): Root {
       reconciler.flushSyncWork();
     },
   };
-}
-
-/** Runs fn and flushes the React updates it schedules before returning,
- * so a snapshot or event from the host is committed synchronously. */
-export function sync(fn: () => void): void {
-  reconciler.flushSyncFromReconciler(fn);
-}
-
-/** Runs a node's onPress (the renderer's hit test found `id`). */
-export function press(id: number): boolean {
-  const fn = handlers.get(id);
-  if (!fn) return false;
-  reconciler.flushSyncFromReconciler(fn);
-  return true;
 }

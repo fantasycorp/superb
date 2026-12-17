@@ -1,6 +1,10 @@
 //! The node tree a React reconciler builds, one [`Op`] at a time. Node 0 is
 //! the root container (the window); every other node is created, then
 //! appended or inserted under a parent.
+//!
+//! Styles use React Native's names (`flexDirection`, `marginHorizontal`,
+//! `borderRadius`, `backgroundColor`, ...), so a style object from
+//! `@superb/react` arrives as it was written.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -9,88 +13,258 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
-    /// A box: background, corners, padding, children.
+    /// A box: background, border, corners, padding, children.
     #[default]
     View,
-    /// A run of text.
+    /// A run of text (its own text, then its text children's).
     Text,
+    /// A picture from a PNG file (`Props::source`).
+    Image,
+    /// A view whose children scroll with the wheel and are clipped to it.
+    Scroll,
 }
 
-/// Main axis of a view's children.
+/// A length: points, a percentage of the parent (`"50%"`) or `"auto"`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Dim {
+    /// Logical pixels.
+    Points(f32),
+    /// `"auto"` or `"N%"`.
+    Text(String),
+}
+
+impl Dim {
+    /// A percentage as 0..1, if it is one.
+    pub fn percent(&self) -> Option<f32> {
+        match self {
+            Dim::Text(s) => s
+                .strip_suffix('%')?
+                .trim()
+                .parse::<f32>()
+                .ok()
+                .map(|p| p / 100.0),
+            Dim::Points(_) => None,
+        }
+    }
+
+    /// Points, if it is a number.
+    pub fn points(&self) -> Option<f32> {
+        match self {
+            Dim::Points(p) => Some(*p),
+            Dim::Text(_) => None,
+        }
+    }
+}
+
+/// `flexDirection`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Direction {
+#[serde(rename_all = "kebab-case")]
+pub enum FlexDirection {
     /// Left to right.
     Row,
-    /// Top to bottom.
+    /// Top to bottom (the default).
     Column,
+    /// Right to left.
+    RowReverse,
+    /// Bottom to top.
+    ColumnReverse,
 }
 
-/// Cross-axis alignment of a view's children.
+/// `alignItems`, `alignSelf` and `alignContent`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Align {
     /// Start.
-    Start,
+    FlexStart,
     /// Centre.
     Center,
     /// End.
-    End,
+    FlexEnd,
     /// Stretch.
     Stretch,
+    /// Baseline.
+    Baseline,
+    /// Space between (alignContent).
+    SpaceBetween,
+    /// Space around (alignContent).
+    SpaceAround,
+    /// The parent's alignItems (alignSelf).
+    Auto,
 }
 
-/// Main-axis distribution of a view's children.
+/// `justifyContent`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Justify {
     /// Start.
-    Start,
+    FlexStart,
     /// Centre.
     Center,
     /// End.
-    End,
+    FlexEnd,
     /// Space between.
     SpaceBetween,
+    /// Space around.
+    SpaceAround,
+    /// Space evenly.
+    SpaceEvenly,
 }
 
-/// The spike's style subset: flexbox sizing and spacing, colours, corner
-/// radius and font size.
+/// `flexWrap`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Wrap {
+    /// One line.
+    Nowrap,
+    /// More lines when needed.
+    Wrap,
+}
+
+/// `position`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Position {
+    /// In the flow (top/left nudge it).
+    Relative,
+    /// Out of the flow, placed by top/right/bottom/left in its parent.
+    Absolute,
+}
+
+/// `display`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Display {
+    /// Laid out with flexbox.
+    Flex,
+    /// Not laid out, drawn or hit.
+    None,
+}
+
+/// `overflow`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Overflow {
+    /// Children may draw outside.
+    Visible,
+    /// Children are clipped to the box.
+    Hidden,
+    /// Clipped and scrollable (what a ScrollView sets).
+    Scroll,
+}
+
+/// `textAlign`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextAlign {
+    /// The start of the line.
+    Auto,
+    /// Left.
+    Left,
+    /// Centre.
+    Center,
+    /// Right.
+    Right,
+}
+
+/// A font weight: a number (100..900), `"normal"` or `"bold"`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Weight {
+    /// 100..900.
+    Number(f32),
+    /// `"normal"`, `"bold"` or a number as text (`"600"`).
+    Text(String),
+}
+
+impl Weight {
+    /// As 100..900.
+    pub fn value(&self) -> f32 {
+        match self {
+            Weight::Number(n) => *n,
+            Weight::Text(s) if s == "bold" => 700.0,
+            Weight::Text(s) => s.parse().unwrap_or(400.0),
+        }
+    }
+}
+
+/// A node's style with React Native's names (camelCase on the wire). Every
+/// field is optional; unknown fields are ignored.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+#[allow(missing_docs)]
 pub struct Style {
-    /// Fixed width.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub width: Option<f32>,
-    /// Fixed height.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub height: Option<f32>,
-    /// Main axis (a column when unset).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub direction: Option<Direction>,
-    /// Padding on every side.
-    pub padding: f32,
-    /// Gap between children.
-    pub gap: f32,
-    /// Flex grow.
-    pub grow: f32,
-    /// Corner radius.
-    pub radius: f32,
-    /// Background as `#rrggbb` or `#rrggbbaa`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub background: Option<String>,
-    /// Text colour.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<Display>,
+    pub flex_direction: Option<FlexDirection>,
+    pub flex_wrap: Option<Wrap>,
+    /// React Native's shorthand: grow by this, shrink 1, basis 0.
+    pub flex: Option<f32>,
+    pub flex_grow: Option<f32>,
+    pub flex_shrink: Option<f32>,
+    pub flex_basis: Option<Dim>,
+    pub align_items: Option<Align>,
+    pub align_self: Option<Align>,
+    pub align_content: Option<Align>,
+    pub justify_content: Option<Justify>,
+    pub width: Option<Dim>,
+    pub height: Option<Dim>,
+    pub min_width: Option<Dim>,
+    pub min_height: Option<Dim>,
+    pub max_width: Option<Dim>,
+    pub max_height: Option<Dim>,
+    pub aspect_ratio: Option<f32>,
+    pub margin: Option<Dim>,
+    pub margin_horizontal: Option<Dim>,
+    pub margin_vertical: Option<Dim>,
+    pub margin_top: Option<Dim>,
+    pub margin_right: Option<Dim>,
+    pub margin_bottom: Option<Dim>,
+    pub margin_left: Option<Dim>,
+    pub padding: Option<Dim>,
+    pub padding_horizontal: Option<Dim>,
+    pub padding_vertical: Option<Dim>,
+    pub padding_top: Option<Dim>,
+    pub padding_right: Option<Dim>,
+    pub padding_bottom: Option<Dim>,
+    pub padding_left: Option<Dim>,
+    pub gap: Option<f32>,
+    pub row_gap: Option<f32>,
+    pub column_gap: Option<f32>,
+    pub position: Option<Position>,
+    pub top: Option<Dim>,
+    pub right: Option<Dim>,
+    pub bottom: Option<Dim>,
+    pub left: Option<Dim>,
+    pub overflow: Option<Overflow>,
+    pub border_width: Option<f32>,
+    pub border_color: Option<String>,
+    pub border_radius: Option<f32>,
+    pub background_color: Option<String>,
+    pub opacity: Option<f32>,
     pub color: Option<String>,
-    /// Font size in logical pixels.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
-    /// Cross-axis alignment.
+    pub font_weight: Option<Weight>,
+    pub font_family: Option<String>,
+    /// `"italic"` or `"normal"`.
+    pub font_style: Option<String>,
+    /// Points.
+    pub line_height: Option<f32>,
+    pub letter_spacing: Option<f32>,
+    pub text_align: Option<TextAlign>,
+}
+
+/// A node's properties other than style.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Props {
+    /// Tab reaches it, and pressing it takes keyboard focus.
+    pub focusable: bool,
+    /// The pointer passes through it to what is underneath
+    /// (React Native's `pointerEvents="none"`).
+    pub pointer_events_none: bool,
+    /// An image's PNG file.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub align: Option<Align>,
-    /// Main-axis distribution.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub justify: Option<Justify>,
+    pub source: Option<String>,
 }
 
 /// One change to the tree.
@@ -109,6 +283,9 @@ pub enum Op {
         /// A text node's text.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        /// Its other properties.
+        #[serde(default)]
+        props: Props,
     },
     /// New text for a text node.
     Text {
@@ -123,6 +300,13 @@ pub enum Op {
         id: u32,
         /// The style.
         style: Style,
+    },
+    /// New properties.
+    Props {
+        /// The node.
+        id: u32,
+        /// The properties.
+        props: Props,
     },
     /// `child` becomes `parent`'s last child.
     Append {
@@ -156,10 +340,14 @@ pub struct Node {
     pub kind: Kind,
     /// Its style.
     pub style: Style,
+    /// Its other properties.
+    pub props: Props,
     /// A text node's text.
     pub text: String,
     /// Its children, in order.
     pub children: Vec<u32>,
+    /// Its parent (0 for the root and for nodes not attached).
+    pub parent: u32,
 }
 
 /// The nodes by id; node 0 is the root.
@@ -182,6 +370,11 @@ impl Tree {
         self.nodes.get(&id)
     }
 
+    /// Every node with its id, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &Node)> {
+        self.nodes.iter().map(|(id, n)| (*id, n))
+    }
+
     /// How many nodes, the root included.
     pub fn len(&self) -> usize {
         self.nodes.len()
@@ -190,6 +383,34 @@ impl Tree {
     /// Only the root.
     pub fn is_empty(&self) -> bool {
         self.nodes.len() == 1
+    }
+
+    /// `id` and its ancestors, innermost first, without the root.
+    pub fn ancestry(&self, id: u32) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut at = id;
+        while at != 0 {
+            let Some(n) = self.nodes.get(&at) else { break };
+            out.push(at);
+            at = n.parent;
+        }
+        out
+    }
+
+    /// A text node's text followed by its text children's, in order.
+    pub fn text_of(&self, id: u32) -> String {
+        let mut s = String::new();
+        self.collect_text(id, &mut s);
+        s
+    }
+
+    fn collect_text(&self, id: u32, out: &mut String) {
+        if let Some(n) = self.nodes.get(&id) {
+            out.push_str(&n.text);
+            for k in &n.children {
+                self.collect_text(*k, out);
+            }
+        }
     }
 
     /// Applies a JSON array of ops.
@@ -206,6 +427,7 @@ impl Tree {
                 kind,
                 style,
                 text,
+                props,
             } => {
                 if id == 0 {
                     return Err("node 0 is the root".into());
@@ -215,26 +437,33 @@ impl Tree {
                     Node {
                         kind,
                         style,
+                        props,
                         text: text.unwrap_or_default(),
                         children: Vec::new(),
+                        parent: 0,
                     },
                 );
             }
             Op::Text { id, text } => self.get(id)?.text = text,
             Op::Style { id, style } => self.get(id)?.style = style,
+            Op::Props { id, props } => self.get(id)?.props = props,
             Op::Append { parent, child } => {
+                self.get(child)?;
                 self.detach(child);
                 self.get(parent)?.children.push(child);
+                self.get(child)?.parent = parent;
             }
             Op::Insert {
                 parent,
                 child,
                 before,
             } => {
+                self.get(child)?;
                 self.detach(child);
                 let kids = &mut self.get(parent)?.children;
                 let at = kids.iter().position(|k| *k == before).unwrap_or(kids.len());
                 kids.insert(at, child);
+                self.get(child)?.parent = parent;
             }
             Op::Remove { parent, child } => {
                 self.get(parent)?.children.retain(|k| *k != child);
@@ -251,8 +480,9 @@ impl Tree {
     }
 
     fn detach(&mut self, child: u32) {
-        for n in self.nodes.values_mut() {
-            n.children.retain(|k| *k != child);
+        let parent = self.nodes.get(&child).map(|n| n.parent);
+        if let Some(p) = parent.and_then(|p| self.nodes.get_mut(&p)) {
+            p.children.retain(|k| *k != child);
         }
     }
 
@@ -286,7 +516,9 @@ mod tests {
         .unwrap();
         assert_eq!(t.node(1).unwrap().children, [3, 2]);
         assert_eq!(t.node(2).unwrap().text, "c");
-        assert_eq!(t.node(1).unwrap().style.padding, 4.0);
+        assert_eq!(t.node(1).unwrap().style.padding, Some(Dim::Points(4.0)));
+        assert_eq!(t.ancestry(2), [2, 1]);
+        assert_eq!(t.text_of(1), "bc");
         t.apply(Op::Remove {
             parent: 0,
             child: 1,
@@ -299,5 +531,22 @@ mod tests {
                 text: "x".into()
             })
             .is_err());
+    }
+
+    #[test]
+    fn react_native_style_names_parse() {
+        let s: Style = serde_json::from_str(
+            r##"{"flexDirection":"row-reverse","width":"50%","marginHorizontal":"auto",
+                "justifyContent":"space-evenly","position":"absolute","fontWeight":"bold",
+                "backgroundColor":"#123456","unknownProp":1}"##,
+        )
+        .unwrap();
+        assert_eq!(s.flex_direction, Some(FlexDirection::RowReverse));
+        assert_eq!(s.width.as_ref().and_then(Dim::percent), Some(0.5));
+        assert_eq!(s.margin_horizontal, Some(Dim::Text("auto".into())));
+        assert_eq!(s.justify_content, Some(Justify::SpaceEvenly));
+        assert_eq!(s.font_weight.as_ref().map(Weight::value), Some(700.0));
+        assert_eq!(s.position, Some(Position::Absolute));
+        assert_eq!(s.background_color.as_deref(), Some("#123456"));
     }
 }

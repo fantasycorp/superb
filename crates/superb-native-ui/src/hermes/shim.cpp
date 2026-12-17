@@ -1,10 +1,13 @@
 // A C ABI over Hermes's JSI for superb-native-ui: make a runtime, give JS
-// two host functions (__superbCommit for reconciler ops, __superbLog for
-// console output), evaluate a bundle, run queued timers, drain microtasks.
+// host functions (__superbCommit for reconciler ops, __superbLog for console
+// output, __superbSend for bridge commands, __superbTake for what the host
+// queued, __superbFrame to ask for an animation frame), evaluate a bundle,
+// call into it, drain microtasks.
 
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
 
+#include <cstring>
 #include <memory>
 #include <string>
 
@@ -20,6 +23,7 @@ struct SuperbHermes {
   superb_text_fn log;
   superb_text_fn send;
   superb_query_fn take;
+  superb_text_fn frame;
   void *user;
   std::string error;
 };
@@ -30,11 +34,12 @@ static void host(SuperbHermes *h, const char *name, superb_text_fn fn) {
       rt, jsi::PropNameID::forAscii(rt, name), 1,
       [h, fn](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args,
               size_t n) -> jsi::Value {
+        std::string s;
         if (n > 0) {
-          std::string s = args[0].isString() ? args[0].getString(rt).utf8(rt)
-                                             : args[0].toString(rt).utf8(rt);
-          fn(h->user, s.data(), s.size());
+          s = args[0].isString() ? args[0].getString(rt).utf8(rt)
+                                 : args[0].toString(rt).utf8(rt);
         }
+        fn(h->user, s.data(), s.size());
         return jsi::Value::undefined();
       });
   rt.global().setProperty(rt, name, f);
@@ -42,7 +47,7 @@ static void host(SuperbHermes *h, const char *name, superb_text_fn fn) {
 
 SuperbHermes *superb_hermes_new(superb_text_fn commit, superb_text_fn log,
                                 superb_text_fn send, superb_query_fn take,
-                                void *user) {
+                                superb_text_fn frame, void *user) {
   auto config = ::hermes::vm::RuntimeConfig::Builder()
                     .withMicrotaskQueue(true)
                     // Bundlers emit per-iteration let closures and classes.
@@ -50,15 +55,18 @@ SuperbHermes *superb_hermes_new(superb_text_fn commit, superb_text_fn log,
                     .withES6Class(true)
                     .build();
   auto *h = new SuperbHermes{facebook::hermes::makeHermesRuntime(config),
-                             commit, log, send, take, user, {}};
+                             commit, log, send, take, frame, user, {}};
   host(h, "__superbCommit", commit);
   host(h, "__superbLog", log);
   host(h, "__superbSend", send);
+  host(h, "__superbFrame", frame);
   auto takeFn = jsi::Function::createFromHostFunction(
       *h->rt, jsi::PropNameID::forAscii(*h->rt, "__superbTake"), 0,
       [h](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
           size_t) -> jsi::Value {
-        return jsi::String::createFromAscii(rt, h->take(h->user));
+        const char *s = h->take(h->user);
+        return jsi::String::createFromUtf8(
+            rt, reinterpret_cast<const uint8_t *>(s), std::strlen(s));
       });
   h->rt->global().setProperty(*h->rt, "__superbTake", takeFn);
   return h;

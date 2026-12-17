@@ -1,14 +1,16 @@
 // The spike's React app, bundled for Hermes: a transport and the tracks of
-// the Snapshot the Rust host sends (superb::bridge). Clicks reach onPress
-// through __superbPress; a button sends a bridge Command through
-// __superbSend, and the host answers with the session's new state, which
-// __superbTick hands to React.
+// the Snapshot the Rust host sends (superb::bridge), with mute, solo, a
+// volume fader and a pan knob per track. The renderer sends input through
+// __superbEvents; buttons and drags send bridge Commands through
+// __superbSend (a fader drag is one gesture, so one undo step), and the
+// host answers with the session's changes, which __superbTick hands to
+// React.
 
 import { installTimers } from "../src/timers";
 installTimers();
 
 import { useState } from "react";
-import { createRoot, press, sync, Text, View } from "../src";
+import { createRoot, Pan, Pressable, ScrollView, sendCommand, sync, Text, TextInput, View, Volume } from "../src";
 import type { Command, Event, Snapshot, TrackState } from "../src";
 
 const g = globalThis as Record<string, any>;
@@ -16,54 +18,67 @@ const g = globalThis as Record<string, any>;
 const hex = (c: number | null, i: number) =>
   c === null ? ["#5b8cff", "#c77dff", "#3ddc84", "#ffb347"][i % 4] : "#" + c.toString(16).padStart(6, "0");
 
-/** Sends a bridge command to the session. */
-const send = (c: Command) => g.__superbSend?.(JSON.stringify(c));
-
 let receive: (s: Snapshot) => void = () => {};
 
-function Toggle({ label, on, colour, onPress }: { label: string; on: boolean; colour: string; onPress: () => void }) {
+function Button({ label, on = false, colour = "#e0e3ea", command, width }: { label: string; on?: boolean; colour?: string; command: Command; width?: number }) {
   return (
-    <View style={{ padding: 6, radius: 4, background: on ? colour : "#2c3140" }} onPress={onPress}>
-      <Text style={{ color: on ? "#101216" : "#e0e3ea", fontSize: 12 }}>{label}</Text>
-    </View>
+    <Pressable
+      onPress={() => sendCommand(command)}
+      style={({ pressed, hovered }) => ({
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 5,
+        width,
+        alignItems: "center",
+        backgroundColor: on ? colour : pressed ? "#4a5163" : hovered ? "#3a4050" : "#2c3140",
+      })}
+    >
+      <Text style={{ color: on ? "#101216" : "#e0e3ea", fontSize: 12, fontWeight: "600" }}>{label}</Text>
+    </Pressable>
   );
 }
 
 function Track({ t }: { t: TrackState }) {
+  const colour = hex(t.colour, t.index);
   return (
-    <View style={{ direction: "row", height: 48, gap: 8, radius: 6, background: "#1c1f27", align: "center", padding: 8 }}>
-      <Text style={{ color: "#e0e3ea", fontSize: 15, width: 80 }}>{t.name}</Text>
-      <Toggle label="M" on={t.mute} colour="#ffb347" onPress={() => send({ type: "mute", track: t.id, on: !t.mute })} />
-      <Toggle label="S" on={t.solo} colour="#5b8cff" onPress={() => send({ type: "solo", track: t.id, on: !t.solo })} />
-      <View style={{ height: 28, width: 160, radius: 4, background: t.mute ? "#3a3f4d" : hex(t.colour, t.index) }} />
-      <Text style={{ color: "#8a90a0", fontSize: 12 }}>{`${t.volumeDb.toFixed(1)} dB`}</Text>
+    <View style={{ flexDirection: "row", height: 44, gap: 8, borderRadius: 6, backgroundColor: "#1c1f27", alignItems: "center", paddingHorizontal: 8, borderWidth: 1, borderColor: "#262a34" }}>
+      <View style={{ width: 4, height: 28, borderRadius: 2, backgroundColor: colour }} />
+      <Text style={{ color: "#e0e3ea", fontSize: 14, width: 70 }}>{t.name}</Text>
+      <Button label="M" on={t.mute} colour="#ffb347" width={30} command={{ type: "mute", track: t.id, on: !t.mute }} />
+      <Button label="S" on={t.solo} colour="#5b8cff" width={30} command={{ type: "solo", track: t.id, on: !t.solo }} />
+      <Volume track={t.id} db={t.volumeDb} fillColor={t.mute ? "#4a4f5d" : colour} style={{ width: 200, height: 18 }} />
+      <Text style={{ color: "#8a90a0", fontSize: 12, width: 64, textAlign: "right" }}>{`${t.volumeDb.toFixed(1)} dB`}</Text>
+      <Pan track={t.id} pan={t.pan} size={28} />
     </View>
   );
 }
 
 function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [note, setNote] = useState("");
   receive = (s) => sync(() => setSnap(s));
   const t = snap?.transport;
   const playing = t?.playing ?? false;
   return (
-    <View style={{ direction: "column", gap: 10, padding: 16, background: "#14161c", grow: 1 }}>
-      <View style={{ direction: "row", gap: 8, padding: 8, radius: 8, background: "#232733", align: "center" }}>
-        <View
-          style={{ padding: 8, radius: 6, background: playing ? "#ffb347" : "#3ddc84" }}
-          onPress={() => send(playing ? { type: "pause" } : { type: "play" })}
-        >
-          <Text style={{ color: "#101216" }}>{playing ? "Pause" : "Play"}</Text>
-        </View>
-        <View style={{ padding: 8, radius: 6, background: "#e0e3ea" }} onPress={() => send({ type: "stop" })}>
-          <Text style={{ color: "#101216" }}>Stop</Text>
-        </View>
-        <Text style={{ color: "#e0e3ea" }}>
+    <View style={{ flex: 1, gap: 10, padding: 14, backgroundColor: "#14161c" }}>
+      <View style={{ flexDirection: "row", gap: 8, padding: 8, borderRadius: 8, backgroundColor: "#232733", alignItems: "center" }}>
+        <Button label={playing ? "Pause" : "Play"} on colour={playing ? "#ffb347" : "#3ddc84"} width={64} command={playing ? { type: "pause" } : { type: "play" }} />
+        <Button label="Stop" command={{ type: "stop" }} />
+        <Button label="Undo" command={{ type: "undo" }} />
+        <Button label="Redo" command={{ type: "redo" }} />
+        <Text style={{ color: "#e0e3ea", fontSize: 13, marginLeft: 6 }}>
           {t ? `${t.tempo.toFixed(1)} BPM   ${t.meter[0]}/${t.meter[1]}   ${t.position}` : "waiting for a snapshot"}
         </Text>
-        <Text style={{ color: "#8a90a0", fontSize: 12 }}>{`${playing ? "playing" : "stopped"} · rev ${snap?.revision ?? 0}`}</Text>
+        <View style={{ flex: 1 }} />
+        <Text style={{ color: "#8a90a0", fontSize: 11 }}>{`rev ${snap?.revision ?? 0}`}</Text>
       </View>
-      {snap?.tracks.map((tr) => <Track key={tr.id} t={tr} />)}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 6 }}>
+        {snap?.tracks.map((tr) => <Track key={tr.id} t={tr} />)}
+      </ScrollView>
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <TextInput value={note} onChangeText={setNote} placeholder="Tab here and type" style={{ width: 220, fontSize: 12 }} />
+        <Text style={{ color: "#6b7280", fontSize: 11 }}>drag a fader · wheel scrolls · Tab moves focus</Text>
+      </View>
     </View>
   );
 }
@@ -94,6 +109,4 @@ g.__superbTick = (ms = 0) => {
   for (const e of events) current = apply(current, e);
   if (events.length) receive(current as Snapshot);
 };
-// The nodes under the pointer, top-most first: the first with a handler wins.
-g.__superbPress = (ids: string) => ids.split(",").some((id) => press(Number(id)));
 createRoot().render(<App />);

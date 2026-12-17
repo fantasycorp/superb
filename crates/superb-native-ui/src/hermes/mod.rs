@@ -1,9 +1,10 @@
 //! The Hermes JS engine, embedded through a small C++ shim over JSI
-//! (`shim.cpp`). JS gets two host functions: `__superbCommit(json)` sends a
-//! commit's ops to the [`crate::Screen`], `__superbLog(text)` prints, and
-//! `__superbSend(json)` sends a bridge command to the host, which JS can
-//! also hand things with `__superbTake()` (a JSON array of what the host
-//! queued, emptied by the call).
+//! (`shim.cpp`). JS gets these host functions: `__superbCommit(json)`
+//! sends a commit's ops to the [`crate::Screen`], `__superbLog(text)`
+//! prints, `__superbSend(json)` sends a bridge command to the host,
+//! `__superbTake()` returns a JSON array of what the host queued for JS
+//! (emptied by the call), and `__superbFrame()` asks for an animation frame
+//! (`requestAnimationFrame`).
 
 use std::ffi::{c_char, c_int, c_void, CStr};
 
@@ -21,6 +22,7 @@ extern "C" {
         log: TextFn,
         send: TextFn,
         take: QueryFn,
+        frame: TextFn,
         user: *mut c_void,
     ) -> *mut Raw;
     fn superb_hermes_eval(h: *mut Raw, src: *const c_char, len: usize, url: *const c_char)
@@ -44,6 +46,8 @@ pub struct Outbox {
     pub logs: Vec<String>,
     /// Each `__superbSend` call's JSON (bridge commands), in order.
     pub sent: Vec<String>,
+    /// Whether JS called `__superbFrame` (wants an animation frame).
+    pub frame: bool,
     /// Queued for JS to `__superbTake`.
     pub to_js: Vec<String>,
     /// The last result returned by the take call, kept alive as a C string.
@@ -85,6 +89,11 @@ extern "C" fn on_send(user: *mut c_void, text: *const c_char, len: usize) {
     out.sent.push(String::from_utf8_lossy(bytes).into_owned());
 }
 
+extern "C" fn on_frame(user: *mut c_void, _text: *const c_char, _len: usize) {
+    // SAFETY: as in on_commit.
+    unsafe { &mut *user.cast::<Outbox>() }.frame = true;
+}
+
 extern "C" fn on_take(user: *mut c_void) -> *const c_char {
     // SAFETY: as in on_commit.
     let out = unsafe { &mut *user.cast::<Outbox>() };
@@ -106,7 +115,7 @@ impl Engine {
         let mut outbox = Box::<Outbox>::default();
         let user = (&mut *outbox as *mut Outbox).cast::<c_void>();
         // SAFETY: the callbacks match the shim's signature; `user` outlives the runtime (freed after it in Drop).
-        let raw = unsafe { superb_hermes_new(on_commit, on_log, on_send, on_take, user) };
+        let raw = unsafe { superb_hermes_new(on_commit, on_log, on_send, on_take, on_frame, user) };
         Engine { raw, outbox }
     }
 
@@ -144,9 +153,12 @@ impl Engine {
         self.outbox.to_js.push(json);
     }
 
-    /// Takes what JS sent.
+    /// Takes what JS sent (what the host queued for JS stays queued).
     pub fn take(&mut self) -> Outbox {
-        std::mem::take(&mut *self.outbox)
+        let to_js = std::mem::take(&mut self.outbox.to_js);
+        let out = std::mem::take(&mut *self.outbox);
+        self.outbox.to_js = to_js;
+        out
     }
 }
 
@@ -186,6 +198,16 @@ mod tests {
         let mut screen = crate::Screen::default();
         screen.commit(&out.commits[0]).unwrap();
         assert_eq!(screen.tree.node(1).unwrap().text, "from JS");
+        assert!(!out.frame);
+        e.queue_for_js(r#"{"name":"Für Elise ♪"}"#.into());
+        e.eval(
+            "__superbLog(JSON.parse(__superbTake())[0].name); __superbFrame();",
+            "utf8.js",
+        )
+        .unwrap();
+        let out = e.take();
+        assert_eq!(out.logs, ["Für Elise ♪"], "take is UTF-8");
+        assert!(out.frame);
         assert!(e
             .eval("throw new Error('boom')", "bad.js")
             .unwrap_err()

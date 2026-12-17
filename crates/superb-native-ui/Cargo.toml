@@ -11,7 +11,15 @@ publish = false
 default = []
 # A window through baseview: standalone, or parented inside a host's window
 # like a plugin editor. Not for wasm32.
-window = ["dep:baseview", "dep:raw-window-handle", "dep:pollster"]
+window = [
+    "dep:baseview",
+    "dep:raw-window-handle",
+    "dep:pollster",
+    "dep:keyboard-types",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+]
 # The Hermes JS engine, linked from a build of facebook/hermes (HERMES_SRC and
 # HERMES_BUILD override the source and build trees; see build.rs and scripts/hermes.sh).
 hermes = ["dep:cc"]
@@ -25,10 +33,17 @@ serde_json = "1"
 baseview = { version = "0.4", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 pollster = { version = "0.4", optional = true }
+keyboard-types = { version = "0.8", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = "0.4"
 png = "0.18"
+
+# Waking NSApp when the window closes (window feature).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSEvent", "NSApplication", "NSResponder", "NSGraphicsContext"] }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSGeometry"] }
 
 [dev-dependencies]
 # The React example drives a real session through the bridge.

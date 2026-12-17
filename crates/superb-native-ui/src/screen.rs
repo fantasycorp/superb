@@ -1,0 +1,723 @@
+//! A [`Screen`]: the tree, its layout and paint, and the input state a
+//! window feeds it (pointer, wheel, keyboard focus). It has no platform
+//! code: a window turns its events into calls here, sends the
+//! [`UiEvent`]s that come back to React, applies the commits React
+//! answers with, and draws only when [`Screen::needs_redraw`] says so.
+//!
+//! Input rules:
+//! - The pointer's *path* is the top-most node under it and its ancestors,
+//!   innermost first. A node with `pointerEventsNone` (and what is inside
+//!   it) is skipped, and so is anything outside its ancestors' clip.
+//! - A button press captures the pointer for its path: moves and the
+//!   release go to that path wherever the pointer is (a drag), and the
+//!   release carries `hits`, the path under the pointer at that moment, so a
+//!   press can tell whether it ended inside.
+//! - Without a capture, moving only reports `pointerenter` and
+//!   `pointerleave` for the nodes the pointer entered and left (hover); a
+//!   plain move sends nothing, so an idle pointer costs nothing.
+//! - The wheel scrolls the innermost scroll view under the pointer that can
+//!   still move that way (natively, no round trip to JS); otherwise it is a
+//!   `wheel` event for the path.
+//! - Pressing a focusable node focuses it; pressing elsewhere blurs. Tab and
+//!   Shift-Tab move focus through focusable nodes in paint order. Other keys
+//!   go to the focused node's path as `keydown` / `keyup`.
+//! - Only commits, a resize, scrolling and focus changes need a new frame.
+
+use crate::layout::{self, Extra, Laid, Text};
+use crate::paint::{self, Paint, VelloPainter};
+use crate::tree::{Kind, Overflow, Tree};
+use serde::Serialize;
+use std::collections::HashMap;
+use vello::peniko::ImageData;
+
+/// A node an event goes to, with its box (logical pixels).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Target {
+    /// The node.
+    pub id: u32,
+    /// Left.
+    pub x: f32,
+    /// Top.
+    pub y: f32,
+    /// Width.
+    pub w: f32,
+    /// Height.
+    pub h: f32,
+}
+
+/// Modifier keys held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Mods {
+    /// Shift.
+    pub shift: bool,
+    /// Control.
+    pub ctrl: bool,
+    /// Alt / Option.
+    pub alt: bool,
+    /// Meta / Command.
+    pub meta: bool,
+}
+
+/// What happened, for React: `type` is one of `pointerdown`,
+/// `pointermove`, `pointerup`, `pointerenter`, `pointerleave`, `wheel`,
+/// `scroll`, `keydown`, `keyup`, `focus`, `blur`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct UiEvent {
+    /// The kind of event.
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    /// Where it goes, innermost first. Enter, leave, focus, blur and
+    /// scroll list exactly the nodes concerned.
+    pub path: Vec<Target>,
+    /// Pointer x, logical pixels.
+    pub x: f32,
+    /// Pointer y, logical pixels.
+    pub y: f32,
+    /// The button (0 left, 1 middle, 2 right), for pointer events.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button: Option<u8>,
+    /// Wheel or scroll offset, x.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dx: Option<f32>,
+    /// Wheel or scroll offset, y.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dy: Option<f32>,
+    /// The key's value (`"a"`, `"Enter"`, `"Backspace"`), for key events.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The physical key (`"KeyA"`), for key events.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Held down and repeating.
+    pub repeat: bool,
+    /// Modifiers held.
+    pub mods: Mods,
+    /// On `pointerup`: the ids under the pointer at release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hits: Option<Vec<u32>>,
+}
+
+impl UiEvent {
+    fn new(kind: &'static str, path: Vec<Target>, (x, y): (f32, f32)) -> UiEvent {
+        UiEvent {
+            kind,
+            path,
+            x,
+            y,
+            button: None,
+            dx: None,
+            dy: None,
+            key: None,
+            code: None,
+            repeat: false,
+            mods: Mods::default(),
+            hits: None,
+        }
+    }
+}
+
+struct Capture {
+    path: Vec<u32>,
+    button: u8,
+}
+
+/// A screen: the tree, its text engine, layout and paint caches, and input
+/// state.
+pub struct Screen {
+    /// The nodes, as the ops built them.
+    pub tree: Tree,
+    /// Fonts and text layout.
+    pub text: Text,
+    size: (f32, f32, f64),
+    laid: Option<Laid>,
+    dirty: bool,
+    extra: Extra,
+    images: HashMap<String, ImageData>,
+    focus: Option<u32>,
+    hover: Vec<u32>,
+    cursor: (f32, f32),
+    capture: Option<Capture>,
+    mods: Mods,
+    paints: u64,
+}
+
+impl Default for Screen {
+    fn default() -> Self {
+        Screen {
+            tree: Tree::default(),
+            text: Text::default(),
+            size: (0.0, 0.0, 1.0),
+            laid: None,
+            dirty: true,
+            extra: Extra::default(),
+            images: HashMap::new(),
+            focus: None,
+            hover: Vec::new(),
+            cursor: (-1.0, -1.0),
+            capture: None,
+            mods: Mods::default(),
+            paints: 0,
+        }
+    }
+}
+
+impl Screen {
+    /// Applies a commit: a JSON array of [`crate::Op`]s. Always needs a new
+    /// frame afterwards.
+    pub fn commit(&mut self, json: &str) -> Result<(), String> {
+        let r = self.tree.apply_json(json);
+        self.invalidate();
+        self.load_images();
+        if self.focus.is_some_and(|f| self.tree.node(f).is_none()) {
+            self.focus = None;
+        }
+        self.hover.retain(|h| self.tree.node(*h).is_some());
+        r
+    }
+
+    /// The window's size in logical pixels and its scale factor.
+    pub fn resize(&mut self, width: f32, height: f32, scale: f64) {
+        if self.size != (width, height, scale) {
+            self.size = (width, height, scale);
+            self.invalidate();
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.laid = None;
+        self.dirty = true;
+    }
+
+    /// Whether something changed since the last [`Screen::paint`].
+    pub fn needs_redraw(&self) -> bool {
+        self.dirty
+    }
+
+    /// How many times the screen has been painted.
+    pub fn paints(&self) -> u64 {
+        self.paints
+    }
+
+    /// The node with keyboard focus.
+    pub fn focus(&self) -> Option<u32> {
+        self.focus
+    }
+
+    /// The current layout (computed if a commit or resize made it stale).
+    pub fn laid(&mut self) -> &Laid {
+        if self.laid.is_none() {
+            let (w, h, _) = self.size;
+            self.laid = Some(layout::layout_with(
+                &self.tree,
+                &mut self.text,
+                w,
+                h,
+                &self.extra,
+            ));
+        }
+        self.laid.as_ref().expect("laid out")
+    }
+
+    /// Paints the current state into a vello scene and marks it drawn.
+    pub fn paint(&mut self) -> vello::Scene {
+        let scale = self.size.2;
+        self.laid();
+        let laid = self.laid.as_ref().expect("laid out");
+        let mut painter = VelloPainter::new(scale);
+        let extra = Paint {
+            focus: self.focus,
+            images: Some(&self.images),
+        };
+        paint::paint_with(&self.tree, laid, &extra, &mut painter);
+        self.dirty = false;
+        self.paints += 1;
+        painter.scene
+    }
+
+    /// Lays the tree out at `width` × `height` logical pixels and paints it
+    /// at `scale` physical pixels per logical one.
+    pub fn scene(&mut self, width: f32, height: f32, scale: f64) -> vello::Scene {
+        self.resize(width, height, scale);
+        self.paint()
+    }
+
+    fn load_images(&mut self) {
+        let wanted: Vec<String> = self
+            .tree
+            .iter()
+            .filter(|(_, n)| n.kind == Kind::Image)
+            .filter_map(|(_, n)| n.props.source.clone())
+            .filter(|s| !self.images.contains_key(s))
+            .collect();
+        for src in wanted {
+            match decode(&src) {
+                Ok(img) => {
+                    self.extra
+                        .images
+                        .insert(src.clone(), (img.width as f32, img.height as f32));
+                    self.images.insert(src, img);
+                }
+                Err(e) => {
+                    eprintln!("image {src}: {e}");
+                    self.images.insert(src, empty_image());
+                }
+            }
+        }
+    }
+
+    /// The top-most node under `(x, y)` and its ancestors, innermost first.
+    pub fn hit(&mut self, x: f32, y: f32) -> Vec<u32> {
+        self.laid();
+        let laid = self.laid.as_ref().expect("laid out");
+        let tree = &self.tree;
+        let passes = |id: u32| {
+            tree.ancestry(id)
+                .iter()
+                .any(|a| tree.node(*a).is_some_and(|n| n.props.pointer_events_none))
+        };
+        laid.boxes
+            .iter()
+            .rev()
+            .filter(|b| b.id != 0)
+            .find(|b| b.hit(x, y) && !passes(b.id))
+            .map(|b| tree.ancestry(b.id))
+            .unwrap_or_default()
+    }
+
+    fn targets(&mut self, ids: &[u32]) -> Vec<Target> {
+        self.laid();
+        let laid = self.laid.as_ref().expect("laid out");
+        ids.iter()
+            .map(|id| {
+                laid.get(*id).map_or(
+                    Target {
+                        id: *id,
+                        x: 0.0,
+                        y: 0.0,
+                        w: 0.0,
+                        h: 0.0,
+                    },
+                    |b| Target {
+                        id: *id,
+                        x: b.x,
+                        y: b.y,
+                        w: b.w,
+                        h: b.h,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn event(&mut self, kind: &'static str, ids: &[u32]) -> UiEvent {
+        let mut e = UiEvent::new(kind, self.targets(ids), self.cursor);
+        e.mods = self.mods;
+        e
+    }
+
+    /// The modifier keys now held (sent with every event).
+    pub fn set_mods(&mut self, mods: Mods) {
+        self.mods = mods;
+    }
+
+    fn hover_to(&mut self, path: Vec<u32>) -> Vec<UiEvent> {
+        let left: Vec<u32> = self
+            .hover
+            .iter()
+            .filter(|h| !path.contains(h))
+            .copied()
+            .collect();
+        let entered: Vec<u32> = path
+            .iter()
+            .filter(|p| !self.hover.contains(p))
+            .copied()
+            .collect();
+        self.hover = path;
+        let mut out = Vec::new();
+        if !left.is_empty() {
+            out.push(self.event("pointerleave", &left));
+        }
+        if !entered.is_empty() {
+            out.push(self.event("pointerenter", &entered));
+        }
+        out
+    }
+
+    /// The pointer moved to `(x, y)`.
+    pub fn pointer_move(&mut self, x: f32, y: f32) -> Vec<UiEvent> {
+        self.cursor = (x, y);
+        if let Some(c) = &self.capture {
+            let (path, button) = (c.path.clone(), c.button);
+            let mut e = self.event("pointermove", &path);
+            e.button = Some(button);
+            return vec![e];
+        }
+        let path = self.hit(x, y);
+        self.hover_to(path)
+    }
+
+    /// The pointer left the window.
+    pub fn pointer_leave(&mut self) -> Vec<UiEvent> {
+        self.cursor = (-1.0, -1.0);
+        if self.capture.is_some() {
+            return Vec::new();
+        }
+        self.hover_to(Vec::new())
+    }
+
+    /// A button went down where the pointer is.
+    pub fn pointer_down(&mut self, button: u8) -> Vec<UiEvent> {
+        let (x, y) = self.cursor;
+        let path = self.hit(x, y);
+        let mut out = Vec::new();
+        if button == 0 {
+            let focusable = path
+                .iter()
+                .copied()
+                .find(|id| self.tree.node(*id).is_some_and(|n| n.props.focusable));
+            out.extend(self.set_focus(focusable));
+        }
+        let mut e = self.event("pointerdown", &path);
+        e.button = Some(button);
+        out.push(e);
+        self.capture = Some(Capture { path, button });
+        out
+    }
+
+    /// A button came up: the release goes to the captured path.
+    pub fn pointer_up(&mut self, button: u8) -> Vec<UiEvent> {
+        let Some(c) = self.capture.take_if(|c| c.button == button) else {
+            return Vec::new();
+        };
+        let (x, y) = self.cursor;
+        let hits = self.hit(x, y);
+        let mut e = self.event("pointerup", &c.path);
+        e.button = Some(button);
+        e.hits = Some(hits.clone());
+        let mut out = vec![e];
+        out.extend(self.hover_to(hits));
+        out
+    }
+
+    /// The wheel turned by `(dx, dy)` logical pixels (positive `dy`: towards
+    /// the top of the content, as macOS reports it).
+    pub fn wheel(&mut self, dx: f32, dy: f32) -> Vec<UiEvent> {
+        let (x, y) = self.cursor;
+        let path = self.hit(x, y);
+        for id in &path {
+            let Some(n) = self.tree.node(*id) else {
+                continue;
+            };
+            let scrolls = n.kind == Kind::Scroll || n.style.overflow == Some(Overflow::Scroll);
+            if !scrolls {
+                continue;
+            }
+            let Some(b) = self.laid().get(*id) else {
+                continue;
+            };
+            let max = ((b.content.0 - b.w).max(0.0), (b.content.1 - b.h).max(0.0));
+            let (ox, oy) = self.extra.scroll.get(id).copied().unwrap_or((0.0, 0.0));
+            let next = ((ox - dx).clamp(0.0, max.0), (oy - dy).clamp(0.0, max.1));
+            if next != (ox, oy) {
+                self.extra.scroll.insert(*id, next);
+                self.invalidate();
+                let mut e = self.event("scroll", &[*id]);
+                (e.dx, e.dy) = (Some(next.0), Some(next.1));
+                return vec![e];
+            }
+        }
+        let mut e = self.event("wheel", &path);
+        (e.dx, e.dy) = (Some(dx), Some(dy));
+        vec![e]
+    }
+
+    /// A scroll view's offset.
+    pub fn scroll_of(&self, id: u32) -> (f32, f32) {
+        self.extra.scroll.get(&id).copied().unwrap_or((0.0, 0.0))
+    }
+
+    /// Moves keyboard focus to `id` (or nowhere).
+    pub fn set_focus(&mut self, id: Option<u32>) -> Vec<UiEvent> {
+        if id == self.focus {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if let Some(old) = self.focus {
+            out.push(self.event("blur", &[old]));
+        }
+        self.focus = id;
+        if let Some(new) = id {
+            out.push(self.event("focus", &[new]));
+        }
+        self.dirty = true;
+        out
+    }
+
+    /// A key went down (`down`) or up. `key` is its value (`"a"`, `"Tab"`),
+    /// `code` the physical key.
+    pub fn key(&mut self, down: bool, key: &str, code: &str, repeat: bool) -> Vec<UiEvent> {
+        if key == "Tab" {
+            if !down {
+                return Vec::new();
+            }
+            let order: Vec<u32> = {
+                let tree = &self.tree;
+                self.laid
+                    .get_or_insert_with(|| {
+                        layout::layout_with(
+                            tree,
+                            &mut self.text,
+                            self.size.0,
+                            self.size.1,
+                            &self.extra,
+                        )
+                    })
+                    .boxes
+                    .iter()
+                    .filter(|b| tree.node(b.id).is_some_and(|n| n.props.focusable))
+                    .map(|b| b.id)
+                    .collect()
+            };
+            if order.is_empty() {
+                return Vec::new();
+            }
+            let at = self.focus.and_then(|f| order.iter().position(|o| *o == f));
+            let next = match (at, self.mods.shift) {
+                (None, false) => 0,
+                (None, true) => order.len() - 1,
+                (Some(i), false) => (i + 1) % order.len(),
+                (Some(i), true) => (i + order.len() - 1) % order.len(),
+            };
+            return self.set_focus(Some(order[next]));
+        }
+        let path = self
+            .focus
+            .map(|f| self.tree.ancestry(f))
+            .unwrap_or_default();
+        let mut e = self.event(if down { "keydown" } else { "keyup" }, &path);
+        e.key = Some(key.to_owned());
+        e.code = Some(code.to_owned());
+        e.repeat = repeat;
+        vec![e]
+    }
+}
+
+fn empty_image() -> ImageData {
+    ImageData {
+        data: Vec::<u8>::new().into(),
+        format: vello::peniko::ImageFormat::Rgba8,
+        alpha_type: vello::peniko::ImageAlphaType::Alpha,
+        width: 0,
+        height: 0,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn decode(path: &str) -> Result<ImageData, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut dec = png::Decoder::new(std::io::BufReader::new(file));
+    dec.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = dec.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; reader.output_buffer_size().ok_or("image too large")?];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let px = &buf[..info.buffer_size()];
+    let rgba: Vec<u8> = match info.color_type {
+        png::ColorType::Rgba => px.to_vec(),
+        png::ColorType::Rgb => px
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => px
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        png::ColorType::Grayscale => px.iter().flat_map(|g| [*g, *g, *g, 255]).collect(),
+        png::ColorType::Indexed => return Err("indexed PNG was not expanded".into()),
+    };
+    Ok(ImageData {
+        data: rgba.into(),
+        format: vello::peniko::ImageFormat::Rgba8,
+        alpha_type: vello::peniko::ImageAlphaType::Alpha,
+        width: info.width,
+        height: info.height,
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn decode(_path: &str) -> Result<ImageData, String> {
+    Err("images are not loaded on wasm32 yet".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row with a button (focusable, with a label), a fader track with a
+    /// thumb inside, an overlay that lets the pointer through, a text input
+    /// and a scroll view with 10 rows.
+    fn screen() -> Screen {
+        let mut s = Screen::default();
+        s.resize(400.0, 300.0, 1.0);
+        s.commit(
+            r#"[
+            {"op":"create","id":1,"kind":"view","style":{"flexDirection":"row","gap":10,"padding":10}},
+            {"op":"create","id":2,"kind":"view","style":{"width":60,"height":30},"props":{"focusable":true}},
+            {"op":"create","id":3,"kind":"text","text":"Play"},
+            {"op":"create","id":4,"kind":"view","style":{"width":200,"height":30}},
+            {"op":"create","id":5,"kind":"view","style":{"width":10,"height":30}},
+            {"op":"create","id":6,"kind":"view","style":{"position":"absolute","left":0,"top":0,"width":400,"height":50},"props":{"pointerEventsNone":true}},
+            {"op":"create","id":7,"kind":"view","style":{"width":60,"height":30},"props":{"focusable":true}},
+            {"op":"create","id":8,"kind":"scroll","style":{"height":100}},
+            {"op":"append","parent":0,"child":1},
+            {"op":"append","parent":1,"child":2},
+            {"op":"append","parent":2,"child":3},
+            {"op":"append","parent":1,"child":4},
+            {"op":"append","parent":4,"child":5},
+            {"op":"append","parent":1,"child":7},
+            {"op":"append","parent":0,"child":6},
+            {"op":"append","parent":0,"child":8}
+        ]"#,
+        )
+        .unwrap();
+        let rows: Vec<String> = (0..10)
+            .map(|i| {
+                let id = 100 + i;
+                format!(
+                    r#"{{"op":"create","id":{id},"kind":"view","style":{{"height":40}}}},{{"op":"append","parent":8,"child":{id}}}"#
+                )
+            })
+            .collect();
+        s.commit(&format!("[{}]", rows.join(","))).unwrap();
+        s.paint();
+        s
+    }
+
+    #[test]
+    fn hit_test_finds_the_top_most_node_and_its_ancestors() {
+        let mut s = screen();
+        // The label inside the button: the overlay (id 6, pointer events
+        // off) is on top but lets the pointer through.
+        assert_eq!(s.hit(15.0, 15.0), [3, 2, 1]);
+        // Inside the fader track, on the thumb.
+        assert_eq!(s.hit(85.0, 20.0), [5, 4, 1]);
+        // Inside the track, past the thumb.
+        assert_eq!(s.hit(150.0, 20.0), [4, 1]);
+        // The gap between the button and the track: only the row.
+        assert_eq!(s.hit(75.0, 20.0), [1]);
+        // A scroll view row, then the same row after scrolling 40 px.
+        let top = s.laid().get(8).unwrap().y;
+        assert_eq!(s.hit(20.0, top + 5.0), [100, 8]);
+        s.pointer_move(20.0, top + 5.0);
+        s.wheel(0.0, -40.0);
+        assert_eq!(s.hit(20.0, top + 5.0), [101, 8]);
+        // Below the scroll view's box: rows scrolled out are clipped away.
+        assert_eq!(s.hit(20.0, top + 120.0), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn a_drag_is_captured_until_release() {
+        let mut s = screen();
+        let kinds = |es: &[UiEvent]| es.iter().map(|e| e.kind).collect::<Vec<_>>();
+        let enter = s.pointer_move(85.0, 20.0);
+        assert_eq!(kinds(&enter), ["pointerenter"]);
+        let down = s.pointer_down(0);
+        assert_eq!(kinds(&down), ["pointerdown"]);
+        assert_eq!(
+            down[0].path.iter().map(|t| t.id).collect::<Vec<_>>(),
+            [5, 4, 1]
+        );
+        assert_eq!(
+            down[0].path[1].x, 80.0,
+            "the track's box comes with the event"
+        );
+        // Far outside the track and the window's content: still the drag.
+        let moved = s.pointer_move(390.0, 280.0);
+        assert_eq!(kinds(&moved), ["pointermove"]);
+        assert_eq!(moved[0].path[0].id, 5);
+        assert_eq!((moved[0].x, moved[0].y), (390.0, 280.0));
+        let up = s.pointer_up(0);
+        assert_eq!(kinds(&up), ["pointerup", "pointerleave"]);
+        assert_eq!(up[0].path[0].id, 5);
+        assert_eq!(up[0].hits.as_deref(), Some(&[][..]), "released outside");
+        // After the release, moves are hover again.
+        assert!(s.pointer_move(391.0, 280.0).is_empty());
+    }
+
+    #[test]
+    fn tab_moves_focus_and_keys_go_to_the_focused_path() {
+        let mut s = screen();
+        let first = s.key(true, "Tab", "Tab", false);
+        assert_eq!(first[0].kind, "focus");
+        assert_eq!(s.focus(), Some(2));
+        let second = s.key(true, "Tab", "Tab", false);
+        assert_eq!(
+            second
+                .iter()
+                .map(|e| (e.kind, e.path[0].id))
+                .collect::<Vec<_>>(),
+            [("blur", 2), ("focus", 7)]
+        );
+        s.set_mods(Mods {
+            shift: true,
+            ..Mods::default()
+        });
+        s.key(true, "Tab", "Tab", false);
+        assert_eq!(s.focus(), Some(2), "shift-tab goes back");
+        s.set_mods(Mods::default());
+        let k = s.key(true, "Enter", "Enter", false);
+        assert_eq!(k[0].kind, "keydown");
+        assert_eq!(k[0].path.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 1]);
+        // Pressing a non-focusable node blurs.
+        s.pointer_move(150.0, 20.0);
+        let down = s.pointer_down(0);
+        assert_eq!(down[0].kind, "blur");
+        assert_eq!(s.focus(), None);
+    }
+
+    #[test]
+    fn only_changes_need_a_redraw() {
+        let mut s = screen();
+        assert!(!s.needs_redraw(), "just painted");
+        // Hover, a press, a drag and a release change nothing on screen by
+        // themselves: React decides, with a commit, whether they do.
+        s.pointer_move(85.0, 20.0);
+        s.pointer_down(0);
+        s.pointer_move(200.0, 25.0);
+        s.pointer_up(0);
+        s.key(true, "a", "KeyA", false);
+        assert!(!s.needs_redraw());
+        // The wheel over something that cannot scroll: nothing.
+        s.pointer_move(150.0, 20.0);
+        s.wheel(0.0, -10.0);
+        assert!(!s.needs_redraw());
+        // A commit does.
+        s.commit(r#"[{"op":"text","id":3,"text":"Pause"}]"#)
+            .unwrap();
+        assert!(s.needs_redraw());
+        s.paint();
+        // Scrolling does, until the end is reached.
+        let top = s.laid().get(8).unwrap().y;
+        s.pointer_move(20.0, top + 5.0);
+        s.wheel(0.0, -1000.0);
+        assert!(s.needs_redraw());
+        assert_eq!(s.scroll_of(8), (0.0, 300.0), "10 rows of 40 in 100");
+        s.paint();
+        s.wheel(0.0, -10.0);
+        assert!(!s.needs_redraw(), "already at the end");
+        // Focus does (the ring), and resizing does.
+        s.key(true, "Tab", "Tab", false);
+        assert!(s.needs_redraw());
+        s.paint();
+        s.resize(400.0, 300.0, 1.0);
+        assert!(!s.needs_redraw(), "same size");
+        s.resize(500.0, 300.0, 1.0);
+        assert!(s.needs_redraw());
+        let n = s.paints();
+        s.paint();
+        assert_eq!(s.paints(), n + 1);
+    }
+}

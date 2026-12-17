@@ -1,14 +1,21 @@
 //! A baseview window drawing a [`Screen`] with vello through a wgpu
 //! surface: [`standalone`] (an application window) and [`parented`] (a
 //! child view inside another window, the way a plugin editor sits inside a
-//! DAW's window). A left click is hit-tested against the taffy layout and
-//! handed to the content's [`PressHandler`].
+//! DAW's window).
+//!
+//! Pointer, wheel and keyboard events become [`crate::UiEvent`]s through
+//! the screen's input rules and go to the content's [`Handler`], which
+//! answers with commits. The window draws only when something changed: a
+//! commit, a resize, scrolling, focus, the platform asking (expose), or
+//! while the handler says an animation is running. Idle, it does no work
+//! beyond a 10 Hz tick that lets the handler poll its sources.
 
-use crate::Screen;
+use crate::{Mods, Screen, UiEvent};
 use baseview::{
-    Event, EventStatus, HandlerError, MouseButton, MouseEvent, TimerHandle, Window, WindowContext,
-    WindowHandler, WindowSettings, WindowSize,
+    Event, EventStatus, HandlerError, MouseButton, MouseEvent, ScrollDelta, TimerHandle, Window,
+    WindowContext, WindowHandler, WindowSettings, WindowSize,
 };
+use keyboard_types::{KeyState, Modifiers};
 use std::cell::{Cell, RefCell};
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
@@ -22,31 +29,41 @@ struct Gpu {
     renderer: Renderer,
 }
 
-/// Called with a press at `(x, y)` in logical pixels and the nodes under
-/// it, top-most first; returns the commits (JSON arrays of ops) that the
-/// press caused, applied to the screen before the next frame.
-pub type PressHandler = Box<dyn FnMut(f32, f32, &[u32]) -> Vec<String> + Send>;
+/// What the handler is told.
+pub enum Input<'a> {
+    /// Input events, in order.
+    Events(&'a [UiEvent]),
+    /// The periodic tick (every 100 ms): poll sources, run timers.
+    Tick,
+    /// A frame is about to be drawn and an animation asked for it.
+    Frame,
+}
 
-/// Called about every 100 ms; returns commits for changes made outside a
-/// press (the transport starting, say).
-pub type TickHandler = Box<dyn FnMut() -> Vec<String> + Send>;
+/// What the handler answers.
+#[derive(Default)]
+pub struct Reply {
+    /// Commits (JSON arrays of ops) to apply before the next frame.
+    pub commits: Vec<String>,
+    /// Whether to draw another frame soon (an animation is running).
+    pub animate: bool,
+}
 
-/// A screen to show in a window, with optional press and tick handlers.
+/// The content's logic: a React runtime, or a plain function.
+pub type Handler = Box<dyn FnMut(Input<'_>) -> Reply + Send>;
+
+/// A screen to show in a window, with an optional handler.
 pub struct Content {
     /// The screen.
     pub screen: Screen,
-    /// What a left click does, if anything.
-    pub on_press: Option<PressHandler>,
-    /// What to check periodically, if anything.
-    pub on_tick: Option<TickHandler>,
+    /// What reacts to input and ticks, if anything.
+    pub handler: Option<Handler>,
 }
 
 impl From<Screen> for Content {
     fn from(screen: Screen) -> Content {
         Content {
             screen,
-            on_press: None,
-            on_tick: None,
+            handler: None,
         }
     }
 }
@@ -56,14 +73,14 @@ pub struct View {
     ctx: WindowContext,
     screen: RefCell<Screen>,
     gpu: RefCell<Gpu>,
-    size: Cell<(f64, f64, f64)>,
+    handler: RefCell<Option<Handler>>,
+    animate: Cell<bool>,
     close_at: Option<Instant>,
+    closing: Cell<bool>,
     frames: Cell<u32>,
+    draws: Cell<u32>,
     occluded: Cell<u32>,
-    cursor: Cell<(f32, f32)>,
-    on_press: RefCell<Option<PressHandler>>,
-    on_tick: RefCell<Option<TickHandler>>,
-    interactive: bool,
+    retry_at: Cell<Instant>,
     label: &'static str,
     _child: Option<Window>,
     _timer: Option<TimerHandle>,
@@ -71,6 +88,27 @@ pub struct View {
 
 fn err(e: impl std::fmt::Display) -> HandlerError {
     HandlerError::from(std::io::Error::other(e.to_string()))
+}
+
+fn mods(m: Modifiers) -> Mods {
+    Mods {
+        shift: m.contains(Modifiers::SHIFT),
+        ctrl: m.contains(Modifiers::CONTROL),
+        alt: m.contains(Modifiers::ALT),
+        meta: m.contains(Modifiers::META),
+    }
+}
+
+fn button(b: MouseButton) -> u8 {
+    match b {
+        MouseButton::Left => 0,
+        MouseButton::Middle => 1,
+        MouseButton::Right => 2,
+        MouseButton::Back => 3,
+        MouseButton::Forward => 4,
+        MouseButton::Other(n) => n,
+        _ => 5,
+    }
 }
 
 impl View {
@@ -82,11 +120,15 @@ impl View {
         label: &'static str,
     ) -> Result<View, HandlerError> {
         let Content {
-            screen,
-            on_press,
-            on_tick,
+            mut screen,
+            handler,
         } = content.into();
         let size = ctx.size();
+        screen.resize(
+            size.logical.width as f32,
+            size.logical.height as f32,
+            size.scale_factor,
+        );
         let (pw, ph) = (size.physical.width.max(1), size.physical.height.max(1));
         let mut cx = RenderContext::new();
         // SAFETY: the surface is dropped with this View, before baseview
@@ -112,7 +154,7 @@ impl View {
         )
         .map_err(err)?;
         let timer = ctx.create_timer(Duration::from_millis(100)).ok();
-        let interactive = on_press.is_some();
+        ctx.request_redraw();
         Ok(View {
             screen: RefCell::new(screen),
             gpu: RefCell::new(Gpu {
@@ -120,14 +162,14 @@ impl View {
                 surface,
                 renderer,
             }),
-            size: Cell::new((size.logical.width, size.logical.height, size.scale_factor)),
+            handler: RefCell::new(handler),
+            animate: Cell::new(false),
             close_at: close_after.map(|d| Instant::now() + d),
+            closing: Cell::new(false),
             frames: Cell::new(0),
+            draws: Cell::new(0),
             occluded: Cell::new(0),
-            cursor: Cell::new((-1.0, -1.0)),
-            on_press: RefCell::new(on_press),
-            on_tick: RefCell::new(on_tick),
-            interactive,
+            retry_at: Cell::new(Instant::now() + Duration::from_secs(1)),
             label,
             ctx,
             _child: child,
@@ -139,13 +181,54 @@ impl View {
     pub fn frames(&self) -> u32 {
         self.frames.get()
     }
-}
 
-impl WindowHandler for View {
-    fn draw(&self) -> Result<(), HandlerError> {
-        let (w, h, scale) = self.size.get();
-        let scene = self.screen.borrow_mut().scene(w as f32, h as f32, scale);
+    fn call(&self, input: Input<'_>) {
+        let reply = match self.handler.borrow_mut().as_mut() {
+            Some(h) => h(input),
+            None => Reply::default(),
+        };
+        {
+            let mut screen = self.screen.borrow_mut();
+            for c in &reply.commits {
+                if let Err(e) = screen.commit(c) {
+                    eprintln!("[{}] bad commit: {e}", self.label);
+                }
+            }
+        }
+        self.animate.set(reply.animate);
+    }
+
+    fn send(&self, events: Vec<UiEvent>) {
+        if !events.is_empty() && self.handler.borrow().is_some() {
+            self.call(Input::Events(&events));
+        }
+        self.redraw_if_needed();
+    }
+
+    fn redraw_if_needed(&self) {
+        if self.animate.get() || self.screen.borrow().needs_redraw() {
+            self.ctx.request_redraw();
+        }
+    }
+
+    fn render(&self) -> Result<(), HandlerError> {
         let gpu = &mut *self.gpu.borrow_mut();
+        // Take the surface texture first: when the window is hidden
+        // (occluded, a locked screen) there is none, and painting would be
+        // wasted.
+        let frame = match gpu.surface.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            other => {
+                let n = self.occluded.get() + 1;
+                self.occluded.set(n);
+                if n == 1 || n.is_multiple_of(50) {
+                    eprintln!("[{}] no surface texture ({n}x): {other:?}", self.label);
+                }
+                return Ok(());
+            }
+        };
+        let scene = self.screen.borrow_mut().paint();
         let dev = &gpu.cx.devices[gpu.surface.dev_id];
         let (pw, ph) = (gpu.surface.config.width, gpu.surface.config.height);
         gpu.renderer
@@ -162,18 +245,6 @@ impl WindowHandler for View {
                 },
             )
             .map_err(err)?;
-        let frame = match gpu.surface.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            other => {
-                let n = self.occluded.get() + 1;
-                self.occluded.set(n);
-                if n == 1 || n.is_multiple_of(50) {
-                    eprintln!("[{}] no surface texture ({n}x): {other:?}", self.label);
-                }
-                return Ok(());
-            }
-        };
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -193,9 +264,70 @@ impl WindowHandler for View {
         Ok(())
     }
 
+    fn close(&self) {
+        if self.closing.replace(true) {
+            return;
+        }
+        eprintln!(
+            "[{}] closing: {} frames presented in {} draws, {} found no surface texture",
+            self.label,
+            self.frames.get(),
+            self.draws.get(),
+            self.occluded.get()
+        );
+        self.ctx.request_close();
+        wake_app();
+    }
+}
+
+/// On macOS, closing the last window stops NSApp, but the run loop only
+/// notices on its next event: post an empty one so `run_until_closed`
+/// returns now instead of at the next mouse move.
+#[cfg(target_os = "macos")]
+fn wake_app() {
+    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+    use objc2_foundation::NSPoint;
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::ApplicationDefined,
+        NSPoint::new(0.0, 0.0),
+        NSEventModifierFlags::empty(),
+        0.0,
+        0,
+        None,
+        0,
+        0,
+        0,
+    );
+    if let Some(event) = event {
+        NSApplication::sharedApplication(mtm).postEvent_atStart(&event, true);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn wake_app() {}
+
+impl WindowHandler for View {
+    fn draw(&self) -> Result<(), HandlerError> {
+        self.draws.set(self.draws.get() + 1);
+        if self.animate.get() {
+            self.call(Input::Frame);
+        }
+        self.render()?;
+        if self.animate.get() {
+            self.ctx.request_redraw();
+        }
+        Ok(())
+    }
+
     fn resized(&self, size: WindowSize) -> Result<(), HandlerError> {
-        self.size
-            .set((size.logical.width, size.logical.height, size.scale_factor));
+        self.screen.borrow_mut().resize(
+            size.logical.width as f32,
+            size.logical.height as f32,
+            size.scale_factor,
+        );
         let gpu = &mut *self.gpu.borrow_mut();
         let (pw, ph) = (size.physical.width.max(1), size.physical.height.max(1));
         gpu.cx.resize_surface(&mut gpu.surface, pw, ph);
@@ -204,90 +336,85 @@ impl WindowHandler for View {
     }
 
     fn on_event(&self, event: Event) -> EventStatus {
-        let (_, _, scale) = self.size.get();
-        match event {
-            Event::Mouse(MouseEvent::CursorMoved { position, .. }) => {
-                self.cursor
-                    .set(((position.x / scale) as f32, (position.y / scale) as f32));
-            }
-            Event::Mouse(MouseEvent::ButtonPressed {
-                button: MouseButton::Left,
-                ..
-            }) => {
-                let (x, y) = self.cursor.get();
-                let (w, h, _) = self.size.get();
-                let hits: Vec<u32> = {
-                    let Screen { tree, text } = &mut *self.screen.borrow_mut();
-                    let laid = crate::layout::layout(tree, text, w as f32, h as f32, scale as f32);
-                    laid.boxes
-                        .iter()
-                        .rev()
-                        .filter(|b| x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
-                        .map(|b| b.id)
-                        .collect()
-                };
-                eprintln!(
-                    "[{}] press at ({x:.0}, {y:.0}), nodes under it (top-most first): {hits:?}",
-                    self.label
-                );
-                let commits = match self.on_press.borrow_mut().as_mut() {
-                    Some(f) => f(x, y, &hits),
-                    None => Vec::new(),
-                };
-                for c in &commits {
-                    if let Err(e) = self.screen.borrow_mut().commit(c) {
-                        eprintln!("[{}] bad commit: {e}", self.label);
+        let scale = self.ctx.size().scale_factor;
+        let events = match event {
+            Event::Mouse(m) => {
+                let mut screen = self.screen.borrow_mut();
+                match m {
+                    MouseEvent::CursorMoved {
+                        position,
+                        modifiers,
+                    } => {
+                        screen.set_mods(mods(modifiers));
+                        screen
+                            .pointer_move((position.x / scale) as f32, (position.y / scale) as f32)
                     }
+                    MouseEvent::ButtonPressed {
+                        button: b,
+                        modifiers,
+                    } => {
+                        screen.set_mods(mods(modifiers));
+                        screen.pointer_down(button(b))
+                    }
+                    MouseEvent::ButtonReleased {
+                        button: b,
+                        modifiers,
+                    } => {
+                        screen.set_mods(mods(modifiers));
+                        screen.pointer_up(button(b))
+                    }
+                    MouseEvent::WheelScrolled { delta, modifiers } => {
+                        screen.set_mods(mods(modifiers));
+                        let (dx, dy) = match delta {
+                            ScrollDelta::Lines { x, y } => (x * 40.0, y * 40.0),
+                            ScrollDelta::Pixels { x, y } => (x, y),
+                        };
+                        screen.wheel(dx, dy)
+                    }
+                    MouseEvent::CursorLeft => screen.pointer_leave(),
+                    _ => return EventStatus::Ignored,
                 }
-                self.ctx.request_redraw();
-                return EventStatus::Captured;
             }
-            _ => {}
-        }
-        EventStatus::Ignored
-    }
-
-    fn poll(&self) {
-        // An interactive screen may change between input events (the
-        // session's state, a JS timer): redraw each time the window polls.
-        if self.interactive {
-            self.ctx.request_redraw();
-        }
+            Event::Keyboard(k) => {
+                let mut screen = self.screen.borrow_mut();
+                let key = k.key.to_string();
+                // Keys nothing here wants go back to the host (a DAW's
+                // shortcuts) when no node has focus.
+                if screen.focus().is_none() && key != "Tab" {
+                    return EventStatus::Ignored;
+                }
+                screen.set_mods(mods(k.modifiers));
+                screen.key(
+                    k.state == KeyState::Down,
+                    &key,
+                    &k.code.to_string(),
+                    k.repeat,
+                )
+            }
+            _ => return EventStatus::Ignored,
+        };
+        self.send(events);
+        EventStatus::Captured
     }
 
     fn on_timer(&self, _timer: &TimerHandle) {
-        let commits = match self.on_tick.borrow_mut().as_mut() {
-            Some(f) => f(),
-            None => Vec::new(),
-        };
-        if !commits.is_empty() {
-            for c in &commits {
-                if let Err(e) = self.screen.borrow_mut().commit(c) {
-                    eprintln!("[{}] bad commit: {e}", self.label);
-                }
-            }
-            if let Err(e) = self.draw() {
-                eprintln!("draw failed: {e}");
-            }
+        if self.closing.get() {
+            return;
         }
-        if self.frames.get() == 0 {
+        if self.handler.borrow().is_some() {
+            self.call(Input::Tick);
+        }
+        self.redraw_if_needed();
+        if self.frames.get() == 0 && Instant::now() >= self.retry_at.get() {
             // Some sessions (a locked screen, no display link) never ask for
-            // a frame; draw the first one ourselves.
+            // a frame: try one ourselves, once a second until one lands.
+            self.retry_at.set(Instant::now() + Duration::from_secs(1));
             if let Err(e) = self.draw() {
                 eprintln!("draw failed: {e}");
             }
-        }
-        if self.interactive {
-            self.ctx.request_redraw();
         }
         if self.close_at.is_some_and(|t| Instant::now() >= t) {
-            eprintln!(
-                "[{}] closing after {} frames presented, {} draws found no surface texture",
-                self.label,
-                self.frames.get(),
-                self.occluded.get()
-            );
-            self.ctx.request_close();
+            self.close();
         }
     }
 }

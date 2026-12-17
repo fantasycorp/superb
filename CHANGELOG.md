@@ -168,10 +168,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`a16ff07`) and builds it Release into `~/.superb/hermes`. The `hermes`
   feature of `superb-native-ui` uses that location by default;
   `HERMES_SRC` and `HERMES_BUILD` still override it.
-- Mouse input in the spike window: clicks are hit-tested against the
-  layout and sent to React's `onPress`, which sends bridge commands
-  (Play/Pause, Stop, track Mute and Solo); changes that arrive after the
-  press are picked up by a periodic tick.
+- Input in the spike window (`superb_native_ui::Screen`, `UiEvent`): the
+  pointer's path is the top-most node under it and its ancestors
+  (`pointerEvents="none"` and clips respected); `pointerdown`,
+  `pointerup` and hover (`pointerenter`, `pointerleave`); a press
+  captures the pointer, so moves and the release reach the pressed node
+  wherever the pointer goes (drags), and the release says whether it ended
+  inside; the wheel scrolls the innermost scroll view under the pointer
+  natively; keys go to the focused node, a press focuses a focusable node
+  and Tab / Shift-Tab move focus. Events go to React through
+  `__superbEvents`; `requestAnimationFrame` asks the window for frames
+  through the new `__superbFrame` host function, and `__superbTake` is
+  UTF-8.
+- The spike window draws only when something changed (a commit, a resize,
+  scrolling, focus, an animation frame, the platform asking), instead of
+  every time it polled: idle CPU of the release React window went from
+  about 21% (39% for a debug build) to 0.4%. It also quits when its
+  timer runs out (macOS: an empty event wakes NSApp after the close).
+- `@superb/react` primitives with React Native names and styles: `View`,
+  `Text`, `Image` (PNG), `ScrollView`, `Pressable` (pressed, hovered
+  and focused states; Enter and Space press), `TextInput` (one line,
+  no selection or IME yet), and controls `Fader`, `Knob`, `Volume`,
+  `Pan` and `Param`, whose drags send one bridge gesture each (begin,
+  performs, end: one undo step per drag), plus `sendCommand`. Style props
+  map to taffy and vello (flex, sizes and percentages, margin, padding,
+  gap, absolute position, border, radius, colours, opacity, overflow) and
+  text style to parley (size, weight, family, italic, line height, letter
+  spacing, alignment). As in React Native, `flexShrink` defaults to 0.
+  The demo shows a transport with Undo and Redo and a scrolling track list
+  with mute, solo, a volume fader and a pan knob per track.
 - `docs/design/showcase.md` section 8: a review of UI as headless,
   renderer-agnostic components (state, layout, hit-testing and drags from
   Superb; drawing from the application), with the DAW example rewritten on

@@ -199,7 +199,10 @@ padding, position, colours, fonts, borders, radius) and behaviour props
 (`value`, `onChange`, `onGesture`). An optional styled set,
 `@superb/react/styled`, puts a look on top: play, stop, arm, tempo and
 track pieces like the egui atoms have today, as short components people
-can copy and change.
+can copy and change. Built so far (step 5, section 9): `View`, `Text`,
+`Image`, `Pressable`, `ScrollView`, `TextInput` (without IME),
+`Fader` and `Knob`, with `Volume`, `Pan` and `Param` bound to the
+bridge.
 
 ## 2. The native renderer
 
@@ -408,8 +411,8 @@ Each step leaves the tree green.
 | 1 | **Strip UI from `superb`** (done Dec 16) | remove the egui `ui` feature and its dependencies; make `superb::view` a plain Rust state and commands API with gestures (1.1), usable by any UI; the egui DAW example keeps building on a branch or is parked until step 10 | M |
 | 2 | **The `bridge` feature** (done Dec 16) | `superb::bridge` behind `bridge`, off by default: `attach` / `detach`, snapshots with revisions, change events, typed commands and decoding, gestures, the binary high-rate channel, generated TS types with a drift test, one bridge per instance; a test that the default build compiles none of it | L |
 | 3 | **Renderer spike** (spike done Dec 16; hosts and other OSes open) | `baseview` + `wgpu` + `taffy` + `parley` drawing boxes and text in a real plugin window in Live, Logic and Reaper on macOS, Windows and Linux, and in a browser canvas; decide vello vs skia | M |
-| 4 | **JS engine** | embed Hermes (prebuilt per platform), measure startup and memory per instance | S |
-| 5 | **Reconciler and primitives** | a custom `react-reconciler` sending tree ops to Rust; `View`, `Text`, `Image`, `Pressable`; the flexbox style subset; input, hit-testing, drag, focus | L |
+| 4 | **JS engine** (done Dec 16) | embed Hermes (prebuilt per platform), measure startup and memory per instance | S |
+| 5 | **Reconciler and primitives** (done Dec 16, uncommitted) | a custom `react-reconciler` sending tree ops to Rust; `View`, `Text`, `Image`, `Pressable`; the flexbox style subset; input, hit-testing, drag, focus | L |
 | 6 | **DAW and plugin components** | `Play`, `Arm`, `Tempo`, `Knob`, `Fader`, `Meter`, `Lane`, `Arrangement`; beats-to-pixels and clip hit testing on the React side; high-rate visuals drawn by Rust; the hooks | L |
 | 7 | **Plugin editors** | VST3 export opens the React UI in the host window; then AU | L |
 | 8 | **Browser build** | the renderer as WASM drawing into a `<canvas>`; `@superb/react/web`; the hidden DOM layer for accessibility and IME | L |
@@ -515,7 +518,7 @@ since 101529d is committed locally on main in five commits (dsp kit and
 VST3 export; state and geometry; bridge; native-ui and `superb/react;
 docs).
 
-**Dec 16, 2026 (step 4, Hermes location and per-instance cost, uncommitted).**
+**Dec 16, 2026 (step 4, Hermes location and per-instance cost, committed as a2a0e39).**
 - **Hermes lives in ~/.superb/hermes.** `scripts/hermes.sh` fetches the
   pinned `facebook/hermes` revision `a16ff0731543ca9ab4d9b18822d0942a445733c4`
   (main, Dec 7, 2026) into `~/.superb/hermes/src` and builds it Release with
@@ -556,3 +559,93 @@ docs).
   offscreen first-frame process ends at about 68 MB with audio.
 - Not measured: time from launch to the first frame presented on screen,
   because the measurement windows were occluded.
+
+**Dec 16, 2026 (10 PM CT, step 5: primitives, input, redraw on change; uncommitted).**
+- **Redraw only on change.** The window used to ask for a frame every
+  time baseview polled (every display refresh) and on every 100 ms tick.
+  Now `Screen` keeps its layout and a dirty flag: commits, a resize,
+  scrolling and focus changes mark it; hover, presses and drags do not
+  (React decides, with a commit, whether they change anything). The
+  window requests a frame only then, while React has asked for an
+  animation frame (`requestAnimationFrame` → `__superbFrame`), or when
+  the platform exposes it. The 100 ms tick stays, so React's timers run
+  and session changes (the transport moving) arrive. While the window is
+  hidden it takes the surface texture before painting and retries the
+  first frame once a second.
+- **Idle CPU** (transport stopped, cumulative CPU time from `ps` over 20 s
+  after a 8 to 10 s settle, Apple M4):
+
+| build | before | after |
+|---|---|---|
+| debug `react_window` | 7.86 s in 20 s, about 39% (`top` 39.8%), presenting frames | 0.47 s in 20 s, 2.35% |
+| release `react_window` | 6.43 s in 30 s, about 21% | 0.08 s in 20 s, 0.40% |
+
+  The after numbers were taken with the screen locked (the window is
+  occluded, so its first-frame retry runs once a second); the release
+  before number was also occluded. Not measured: a visible idle window,
+  and a window with the transport playing (its position text changes on
+  each tick, so it redraws up to 10 times a second).
+- **Quits on its timer.** `request_close` stops NSApp, which the run loop
+  only notices on its next event; the window now posts an empty
+  application event after closing, so `react_window … 30` exits 0 after
+  30 s.
+- **Primitives** in `@superb/react`, with React Native names: `View`,
+  `Text` (children joined into one run), `Image` (PNG, decoded in
+  Rust; takes the file's size or keeps its aspect ratio), `ScrollView`
+  (`horizontal`, `contentContainerStyle`, `onScroll`; wheel scrolling
+  is native, with no round trip through JS), `Pressable` (`onPress`,
+  `onPressIn`, `onPressOut`, `onHoverIn`, `onHoverOut`, `disabled`;
+  style and children may be functions of `{ pressed, hovered, focused }`;
+  Enter and Space press it), and `TextInput` (one line: printable keys,
+  Backspace, Enter submits; no selection, caret movement or IME, which is
+  step 9). Controls: `Fader` (a press jumps to the pointer, the drag is
+  captured, arrow keys nudge), `Knob` (vertical drag relative to the
+  press), and `Volume`, `Pan` and `Param` bound to bridge commands. Each
+  drag sends `Gesture::Begin`, a `Perform { value }` per move and
+  `End`, so it is one undo step; the control follows the pointer at once
+  and the session's answer replaces the local value on release. Every
+  host element takes `onPointerDown`, `onPointerMove`, `onPointerUp`,
+  `onPointerEnter`, `onPointerLeave`, `onWheel`, `onScroll`,
+  `onKeyDown`, `onKeyUp`, `onFocus`, `onBlur`, `focusable` and
+  `pointerEvents`; handlers get the event with the node's box and
+  `locationX` / `locationY`.
+- **Styles** use React Native names, arrays of styles flatten, and lengths
+  take points, `"N%"` or `"auto"`: `display`, `flexDirection`,
+  `flexWrap`, `flex`, `flexGrow`, `flexShrink` (default 0, as in React
+  Native), `flexBasis`, `alignItems`, `alignSelf`, `alignContent`,
+  `justifyContent`, sizes with min and max, `aspectRatio`, margin and
+  padding (all sides, horizontal, vertical), `gap`, `rowGap`,
+  `columnGap`, `position` (absolute insets measured from the padding
+  box, inside the border), `overflow`, `borderWidth`, `borderColor`,
+  `borderRadius`, `backgroundColor`, `opacity` (a layer), and text:
+  `color`, `fontSize`, `fontWeight`, `fontFamily`, `fontStyle`,
+  `lineHeight`, `letterSpacing`, `textAlign`. Colours take hex,
+  `rgb()`, `rgba()` and CSS names.
+- **Input rules** (`superb_native_ui::screen`): the path is the top-most
+  node under the pointer and its ancestors; a press captures the pointer
+  for that path until release, and the release lists the nodes under the
+  pointer so a press knows whether it ended inside; without a capture,
+  only enter and leave are sent (a plain move costs nothing); the wheel
+  scrolls the innermost scroll view that can still move, otherwise it is
+  a `wheel` event; a left press focuses the nearest focusable node or
+  blurs; Tab and Shift-Tab cycle focus in paint order; keys go to the
+  focused node's path and, with nothing focused, back to the host (a
+  DAW's shortcuts). In JS, enter, leave, focus, blur and scroll go to each
+  node concerned, the rest bubble to the first handler, and each event is
+  committed before the next.
+- **Demo**: a transport (Play/Pause, Stop, Undo, Redo, tempo, meter,
+  position), a `ScrollView` of Bass, Keys and Pad with mute, solo, a
+  volume fader, the dB value and a pan knob, and a `TextInput`.
+- **Tests** in `superb-native-ui`: hit testing (top-most node, ancestors,
+  pass-through overlays, clipping, scrolled content), a captured drag,
+  Tab focus and keys, redraw only on change, a fader drag through the
+  input rules into a real session as one gesture and one undo step
+  (`tests/gesture.rs`), and, with feature `hermes` and a built bundle,
+  the real React bundle driving a session (hover re-render, click on
+  Play, a fader drag of begin, four performs and end undone in one step,
+  typing into a focused `TextInput`; `tests/react_bundle.rs`).
+- Not verified: dragging by hand in the window (the screen was locked;
+  the window is running on Joe's Mac for him to try), a window capture of
+  the new UI (`screencapture` cannot read a window while the screen is
+  locked, so `~/superb-window-react.png` is the same screen rendered
+  offscreen by `examples/react.rs`), Windows and Linux, plugin hosts.
