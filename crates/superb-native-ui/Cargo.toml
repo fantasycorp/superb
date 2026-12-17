@@ -13,7 +13,7 @@ default = []
 # like a plugin editor. Not for wasm32.
 window = ["dep:baseview", "dep:raw-window-handle", "dep:pollster"]
 # The Hermes JS engine, linked from a build of facebook/hermes (HERMES_SRC and
-# HERMES_BUILD point at the source and build trees; see build.rs).
+# HERMES_BUILD override the source and build trees; see build.rs and scripts/hermes.sh).
 hermes = ["dep:cc"]
 
 [dependencies]

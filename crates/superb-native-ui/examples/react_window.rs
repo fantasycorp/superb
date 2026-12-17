@@ -4,7 +4,7 @@
 //! sends applied to the session, and the session's changes sent back.
 //!
 //! cd packages/react && bun run bundle:hermes
-//! HERMES_SRC=.. HERMES_BUILD=.. cargo run -p superb-native-ui --features window,hermes \
+//! cargo run -p superb-native-ui --features window,hermes \
 //!   --example react_window -- [/tmp/superb-native-ui/app.js] [parented] [seconds]
 
 use std::sync::Arc;

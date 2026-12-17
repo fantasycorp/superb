@@ -164,6 +164,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `superb::state`. The egui `ui` feature, tried during this release, was
   removed on Dec 16 before shipping.
 - `crates/superb-native-ui` (not published): the renderer spike.
+- `scripts/hermes.sh`: fetches the pinned `facebook/hermes` revision
+  (`a16ff07`) and builds it Release into `~/.superb/hermes`. The `hermes`
+  feature of `superb-native-ui` uses that location by default;
+  `HERMES_SRC` and `HERMES_BUILD` still override it.
+- Mouse input in the spike window: clicks are hit-tested against the
+  layout and sent to React's `onPress`, which sends bridge commands
+  (Play/Pause, Stop, track Mute and Solo); changes that arrive after the
+  press are picked up by a periodic tick.
 - `docs/design/showcase.md` section 8: a review of UI as headless,
   renderer-agnostic components (state, layout, hit-testing and drags from
   Superb; drawing from the application), with the DAW example rewritten on

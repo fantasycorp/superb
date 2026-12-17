@@ -3,7 +3,7 @@
 //! applied to the tree, taffy and parley layout, vello paint, a PNG.
 //!
 //! cd packages/react && OUT=/tmp/superb-native-ui/app.js bun run bundle:hermes
-//! HERMES_SRC=.. HERMES_BUILD=.. cargo run -p superb-native-ui --features hermes \
+//! cargo run -p superb-native-ui --features hermes \
 //!   --example react -- /tmp/superb-native-ui/app.js /tmp/superb-native-ui-react.png
 
 use superb::bridge;

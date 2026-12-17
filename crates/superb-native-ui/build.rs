@@ -1,7 +1,8 @@
 //! With feature `hermes`: compiles the small C++ shim over Hermes's JSI
 //! (src/hermes/shim.cpp) and links libhermesvm and libjsi from a Hermes
-//! build. HERMES_SRC is a facebook/hermes checkout, HERMES_BUILD its CMake
-//! build tree (`cmake -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja hermesvm`).
+//! build. By default HERMES_SRC is `~/.superb/hermes/src` and HERMES_BUILD is
+//! `~/.superb/hermes/build`, which `scripts/hermes.sh` fills with a pinned
+//! Hermes revision. Setting either environment variable overrides it.
 
 fn main() {
     #[cfg(feature = "hermes")]
@@ -13,10 +14,15 @@ fn hermes() {
     println!("cargo:rerun-if-env-changed=HERMES_SRC");
     println!("cargo:rerun-if-env-changed=HERMES_BUILD");
     println!("cargo:rerun-if-changed=src/hermes/shim.cpp");
-    let src = std::env::var("HERMES_SRC")
-        .expect("feature hermes needs HERMES_SRC (a facebook/hermes checkout)");
-    let build = std::env::var("HERMES_BUILD")
-        .expect("feature hermes needs HERMES_BUILD (its CMake build tree)");
+    let home = std::env::var("HOME").unwrap_or_default();
+    let src = std::env::var("HERMES_SRC").unwrap_or_else(|_| format!("{home}/.superb/hermes/src"));
+    let build =
+        std::env::var("HERMES_BUILD").unwrap_or_else(|_| format!("{home}/.superb/hermes/build"));
+    if !std::path::Path::new(&build).join("lib").is_dir() {
+        panic!(
+            "feature hermes: no Hermes build at {build}. Run scripts/hermes.sh, or point HERMES_SRC and HERMES_BUILD at a Hermes checkout and its CMake build tree"
+        );
+    }
     cc::Build::new()
         .cpp(true)
         .std("c++17")

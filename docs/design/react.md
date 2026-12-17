@@ -501,3 +501,58 @@ removal from step 10 to now.
   one at the screen), plugin hosts (Live, Logic, Reaper cannot be driven
   headless), Windows and Linux, the browser at run time, input and
   hit-testing.
+
+**Dec 16, 2026 (1:12 PM to 3:44 PM CT): window on screen, mouse input, committed.**
+With Joe at the Mac the React window presented frames and showed the
+session. Mouse input is an early slice of step 5: baseview button events
+use the last cursor position, the layout is hit-tested (top-most node
+first), the hit ids go to React's onPress in Hermes, React sends bridge
+commands (Play/Pause, Stop, per-track Mute and Solo), and the session's
+changes go back to React. Changes that land after the press (playback
+starts on the audio thread a moment later) are picked up by a tick about
+every 100 ms. Joe confirmed at 3:44 PM that Play flips to Pause. The work
+since 101529d is committed locally on main in five commits (dsp kit and
+VST3 export; state and geometry; bridge; native-ui and `superb/react;
+docs).
+
+**Dec 16, 2026 (step 4, Hermes location and per-instance cost, uncommitted).**
+- **Hermes lives in ~/.superb/hermes.** `scripts/hermes.sh` fetches the
+  pinned `facebook/hermes` revision `a16ff0731543ca9ab4d9b18822d0942a445733c4`
+  (main, Dec 7, 2026) into `~/.superb/hermes/src` and builds it Release with
+  cmake and ninja into `~/.superb/hermes/build`
+  (`-DHERMES_BUILD_APPLE_FRAMEWORK=OFF`, so macOS gets `libhermesvm.dylib`,
+  4.4 MB). It writes `~/.superb/hermes/REVISION` and does nothing when that
+  revision is already built; `--force` rebuilds. `SUPERB_HERMES_DIR` moves the
+  location.
+- **Defaults.** With feature `hermes`, `build.rs` uses `~/.superb/hermes/src`
+  and `~/.superb/hermes/build` when `HERMES_SRC` or `HERMES_BUILD` are unset;
+  either variable still overrides its default. A missing build fails with
+  a message naming `scripts/hermes.sh`. Checked: a default build links and
+  runs, and an override to the old /tmp build links against /tmp.
+- **Cost, release builds, Apple M4, macOS 27.2.1.** Medians of 7 runs for
+  engines, 5 for first frame. The bundle is `packages/react/demo`
+  (149 KB).
+
+| measurement | 1 | 4 | 8 |
+|---|---|---|---|
+| `Engine::new`, total | 0.69 ms | 1.38 ms | 2.26 ms |
+| bundle eval, total | 27.09 ms | 108.28 ms | 214.52 ms |
+| engine + bundle startup, total | 27.80 ms | 109.66 ms | 215.99 ms |
+| RSS before engines | 7.2 MB | 7.2 MB | 7.2 MB |
+| RSS after engines | 26.5 MB | 50.5 MB | 82.5 MB |
+| RSS added by the engines | 19.3 MB | 43.2 MB | 75.3 MB |
+
+  Each extra engine after the first adds about 8 MB and about 27 ms.
+- **First frame**, the `react_window` startup path (session, bridge, Hermes,
+  bundle, snapshot, React commits, layout and paint), rendered offscreen
+  because newly opened windows reported the surface occluded: 132.6 ms
+  without an audio device, 186.2 ms with the default output opened
+  (opening it costs about 57 ms). Breakdown with audio: session and output
+  57.2 ms, engine 0.5 ms, bundle 29.7 ms, snapshot and React 33.6 ms,
+  first layout and paint 39.4 ms (later frames about 26 ms, since the
+  first one sets up the GPU).
+- **RSS of one window** (release `react_window`, 118.7 MB, three runs
+  118.5 to 118.7 MB) includes vello, wgpu and the GPU resources. The
+  offscreen first-frame process ends at about 68 MB with audio.
+- Not measured: time from launch to the first frame presented on screen,
+  because the measurement windows were occluded.
