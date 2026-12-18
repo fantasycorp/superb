@@ -912,6 +912,12 @@ pub fn undo(session: &mut Session) -> Result<bool> {
     let done = session.history.undo(&mut session.memory)?;
     if done {
         changed_structure(session)?;
+        if session.needs_rebuild {
+            // The rebuild waits for the next start or render, but the
+            // mixer built earlier still holds the values from before the
+            // undo: bring its live controls back to what the memory says.
+            steps::sync_live_values(session);
+        }
     }
     Ok(done)
 }
@@ -923,6 +929,12 @@ pub fn redo(session: &mut Session) -> Result<bool> {
     let done = session.history.redo(&mut session.memory)?;
     if done {
         changed_structure(session)?;
+        if session.needs_rebuild {
+            // The rebuild waits for the next start or render, but the
+            // mixer built earlier still holds the values from before the
+            // undo: bring its live controls back to what the memory says.
+            steps::sync_live_values(session);
+        }
     }
     Ok(done)
 }

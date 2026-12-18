@@ -141,6 +141,92 @@ pub fn rebuild(session: &mut Session) -> Result<()> {
     Ok(())
 }
 
+/// Brings the live controls of the mixer built earlier back to the values
+/// in the memory, without rebuilding it: strip volume and pan, send
+/// levels, the click level, and built-in instrument and effect parameters.
+/// Plugin parameters are left to the deferred rebuild, which sends them.
+/// Used after an undo or redo whose rebuild is deferred
+/// (no device driving the engine), so that what is heard and what is read
+/// from the live controls match the memory again.
+pub(crate) fn sync_live_values(session: &mut Session) {
+    let tracks: Vec<TrackId> = session
+        .memory
+        .tracks()
+        .iter()
+        .map(Track::id)
+        .chain([session.memory.master().id()])
+        .collect();
+    for id in tracks {
+        let Ok(track) = session.memory.track(id) else {
+            continue;
+        };
+        let (volume, pan) = (track.state.volume_db, track.state.pan);
+        if let Some(strip) = session.mixer.strip(id) {
+            strip.set_volume_db(volume);
+            strip.set_pan(pan);
+        }
+        let sends: Vec<(SendId, f32)> = track
+            .sends()
+            .iter()
+            .map(|s| (s.id(), s.state.level_db))
+            .collect();
+        for (send, db) in sends {
+            if let Some(live) = session.mixer.send(send) {
+                live.set_level_db(db);
+            }
+        }
+        if let (Some(live), Ok(specs)) = (
+            session.mixer.instrument(id),
+            crate::track::instrument_params(session, id),
+        ) {
+            let saved = session
+                .memory
+                .track(id)
+                .map(|t| t.instrument_params().to_vec())
+                .unwrap_or_default();
+            for (i, spec) in specs.iter().enumerate() {
+                let value = saved
+                    .iter()
+                    .find(|(p, _)| *p as usize == i)
+                    .map_or(spec.default, |(_, v)| *v as f32);
+                live.set(i as u32, value);
+            }
+        }
+        let inserts: Vec<_> = session
+            .memory
+            .track(id)
+            .map(|t| {
+                t.inserts()
+                    .iter()
+                    .map(|i| (i.id(), i.state.params.clone(), i.effect.params()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (insert, saved, params) in inserts {
+            let Some(live) = session.mixer.insert(insert) else {
+                continue;
+            };
+            let fresh = session
+                .memory
+                .insert(insert)
+                .ok()
+                .and_then(|i| InsertParams::node(&i.effect, session.channels))
+                .map(|(_, p)| p);
+            for param in params {
+                let value = match saved.iter().find(|(p, _)| *p == param.id()) {
+                    Some((_, v)) => Some(*v as f32),
+                    None => fresh.as_ref().and_then(|f| f.get(*param)),
+                };
+                if let Some(value) = value {
+                    let _ = live.set(*param, value);
+                }
+            }
+        }
+    }
+    let level = db_to_linear(session.memory.metronome().level_db);
+    session.mixer.click.set_level(level);
+}
+
 /// Renders the next `blocks` blocks of audio by ticking the audio thread
 /// directly, standing in for the sound card. This is how a program with no
 /// audio device (a test, a headless renderer) hears the session; once a
