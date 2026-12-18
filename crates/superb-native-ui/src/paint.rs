@@ -99,6 +99,16 @@ pub trait Painter {
     fn stroke(&mut self, r: Rect4, radius: f32, width: f32, color: Color);
     /// Shaped text with its top-left at `(x, y)`.
     fn text(&mut self, layout: &Layout<()>, x: f32, y: f32, color: Color);
+    /// Optional native text drawing hook for backends without local font files.
+    fn text_run(
+        &mut self,
+        _text: &str,
+        _style: &crate::layout::TextStyle,
+        _r: Rect4,
+        _color: Color,
+    ) -> bool {
+        false
+    }
     /// An image scaled into `r`.
     fn image(&mut self, image: &ImageData, r: Rect4);
     /// Starts a layer: what follows is clipped to `clip` (rounded by
@@ -361,9 +371,19 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
     }
     match n.kind {
         Kind::Text => {
-            if let Some(l) = &b.text {
-                let c = s.color.as_deref().and_then(Color::parse).unwrap_or(TEXT);
-                painter.text(l, b.x + b.inset.0, b.y + b.inset.1, c);
+            let c = s.color.as_deref().and_then(Color::parse).unwrap_or(TEXT);
+            let inner = Rect4 {
+                x: b.x + b.inset.0,
+                y: b.y + b.inset.1,
+                w: (b.w - b.inset.0 * 2.0).max(0.0),
+                h: (b.h - b.inset.1 * 2.0).max(0.0),
+            };
+            let style = crate::layout::TextStyle::of(s);
+            let raw = tree.text_of(id);
+            if !painter.text_run(&raw, &style, inner, c) {
+                if let Some(l) = &b.text {
+                    painter.text(l, inner.x, inner.y, c);
+                }
             }
         }
         Kind::Image => {

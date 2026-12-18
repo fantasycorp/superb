@@ -415,8 +415,8 @@ Each step leaves the tree green.
 | 4 | **JS engine** (done Dec 16) | embed Hermes (prebuilt per platform), measure startup and memory per instance | S |
 | 5 | **Reconciler and primitives** (done Dec 16, committed as 03ba3a4) | a custom `react-reconciler` sending tree ops to Rust; `View`, `Text`, `Image`, `Pressable`; the flexbox style subset; input, hit-testing, drag, focus | L |
 | 6 | **DAW and plugin components** (done Dec 17, uncommitted) | `Play`, `Arm`, `Tempo`, `Knob`, `Fader`, `Meter`, `Lane`, `Arrangement`; beats-to-pixels and clip hit testing on the React side; high-rate visuals drawn by Rust; the hooks | L |
-| 7 | **Plugin editors** | VST3 export opens the React UI in the host window; then AU | L |
-| 8 | **Browser build** | the renderer as WASM drawing into a `<canvas>`; `@superb/react/web`; the hidden DOM layer for accessibility and IME | L |
+| 7 | **Plugin editors** (VST3 + AU done Dec 18, uncommitted) | VST3 `IPlugView` and macOS AUv2 CocoaUI open the same `@superb/react` UI in the host window | L |
+| 8 | **Browser build** (WASM + canvas done Dec 18, uncommitted) | `superb-native-ui` `wasm` feature (`Canvas2dPainter` + `BrowserScreen` via `wasm-bindgen`) painting into HTML `<canvas>`, `@superb/react` `mountBrowser` (`@superb/react/browser`), working browser DAW demo; hidden DOM a11y/IME deferred to step 9 | L |
 | 9 | **Hard parts** | text input and IME, accessibility (AccessKit), HiDPI, CI on all three OSes | L |
 | 10 | **Port and clean up** | port the DAW example and the website to `@superb/react`; delete the egui code | M |
 
@@ -742,3 +742,61 @@ docs).
   lines; with `ThemeProvider` + Tailwind + themed components,
   `packages/react/demo/hermes.tsx` is back down to 49 lines, including a
   live Hardware / Dark theme switcher button.
+
+**Dec 17, 2026 (React SDK documentation; uncommitted).**
+- Added full user-facing documentation for `@superb/react` modeled on
+  React, shadcn/ui, and Tailwind CSS docs: `packages/react/README.md` and
+  five guides under `docs/react/` (`index.md`, `theming.md`,
+  `styling.md`, `components.md`, `hooks.md`).
+- Wired `docs/react/` into the Fumadocs site (`docs/scripts/sync-docs.mjs`),
+  `/llms*.txt` (`docs/lib/agent-pages.ts`), `docs/README.md`, and the
+  top-level `README.md`.
+
+**Dec 18, 2026 (step 7 VST3 `IPlugView` plugin editors; uncommitted).**
+- Wired `IEditController::createView` in `src/dsp/vst3.rs` to a real COM
+  `IPlugView` wrapper (`isPlatformTypeSupported`, `attached`, `removed`,
+  `getSize`, `onSize`, `canResize`, `checkSizeConstraint`, `setFrame`)
+  backed by UI-agnostic `EditorHost` and `EditorView` types, plus
+  `export_vst3!(MyPlugin, editor = my_editor)` and lock-free stereo peak
+  metering in `Plugin::process`. Core `superb` keeps zero UI dependencies.
+- Added `superb-native-ui` feature `vst3` (`plugin.rs` + `window::embed`):
+  embeds Hermes + `baseview` + `vello` inside the host's native `NSView` /
+  `HWND` / X11 parent handle, reusing the exact `@superb/react` `Snapshot` /
+  `Command` / `HighRate` protocol with bidirectional parameter sync and
+  60 fps native meters.
+- Added `usePlugin` and `usePluginParam` in `@superb/react`, self-contained
+  Hermes dylib bundling in `examples/plugins/bundle.rs`, and
+  `examples/plugins/drive-ui` (a 3-parameter Drive/Tone/Output VST3 effect
+  with a 20-line React + Tailwind + shadcn editor).
+- **AU status:** Audio Unit export (`au-export` / AUv2 `.component`
+  wrapper) is not built yet in `superb`; `EditorHost` and `EditorView` are
+  designed so AU's `NSView` / `AUViewController` can attach to the same
+  `superb_native_ui::plugin::editor` without duplicating editor code once
+  AU export lands.
+
+**Dec 18, 2026 (step 7 AUv2 export + AU CocoaUI React editors; uncommitted).**
+- Extracted format-agnostic `ParentWindow`, `EditorView`, `EditorHost`,
+  `EditorFactory`, and `SharedParams` into `src/dsp/editor.rs` (re-exported
+  from both `dsp::vst3` and `dsp::au`).
+- Implemented macOS AUv2 export behind `au-export` in `src/dsp/au.rs`
+  (zero external crates; compiles cleanly as a stub on non-macOS):
+  `AudioComponentPlugInInterface` for `aufx` effects and `aumu` MIDI
+  instruments, parameters, `ClassInfo` state save/restore, `PresentPreset`,
+  property & render-notify listeners, lock-free stereo peak metering,
+  dynamic Objective-C `SuperbAUCocoaViewFactory` / `SuperbAUNsView`
+  (`kAudioUnitProperty_CocoaUI`), and `export_au!`.
+- Added `superb-native-ui` `au` feature, wired `export_au!` alongside
+  `export_vst3!` in `examples/plugins/drive-ui` (one extra line), and
+  added `.component` packaging (with bundled Hermes dylibs) in
+  `examples/plugins/bundle.rs`. Verified with Apple `auval -v aufx 9JPR SpbA`
+  (`AU VALIDATION SUCCEEDED`).
+
+### Step 8: Browser build (Dec 18, uncommitted)
+
+- `crates/superb-native-ui` (`wasm` feature, `crate-type = ["cdylib", "rlib"]`):
+  - `Screen::paint_with(&mut self, painter: &mut impl Painter)` decouples painting from Vello so any `Painter` backend renders the exact same taffy layout, focus rings, clipped scrollviews, images, custom `meterColors` meters, and playhead.
+  - `Painter::text_run` + `Text::set_measurer` let the browser backend measure and draw text natively via `CanvasRenderingContext2d` (zero bundled OS font files, crisp HiDPI browser typography).
+  - `src/wasm.rs` adds `Canvas2dPainter` and `wasm-bindgen` `BrowserScreen` (`attach`, `commit`, `resize`, `high_rate`, `needs_redraw`, `paint`, `set_mods`, `pointer_move`, `pointer_down`, `pointer_up`, `pointer_leave`, `wheel`, `key`).
+- `packages/react`:
+  - `src/browser.ts` exports `mountBrowser(element, canvas, { screen, snapshot, onCommand, highRate })` (also via `@superb/react/browser`) wiring React directly in the browser's JS engine (no Hermes needed) with HiDPI `ResizeObserver`, pointer/wheel/keyboard input, and `requestAnimationFrame` high-rate updates.
+  - `demo/browser.tsx` + `demo/index.html` + `bun run build:browser` bundle the full themed DAW UI (Hardware/Dark toggle, live meters + playhead) to HTML + JS + WASM, verified in headless Google Chrome with zero console errors.

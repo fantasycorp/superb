@@ -1,0 +1,18 @@
+[package]
+name = "drive-ui"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A saturating drive VST3 effect with an embedded @superb/react editor."
+license = "Apache-2.0 OR MIT"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+superb = { path = "../../..", default-features = false, features = ["vst3-export", "au-export"] }
+superb-native-ui = { path = "../../../crates/superb-native-ui", features = ["vst3", "au"] }
+
+# Built on its own (`cargo run --example bundle --features vst3 -- examples/plugins/drive-ui`).
+[workspace]

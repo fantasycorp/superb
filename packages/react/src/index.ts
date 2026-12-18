@@ -86,9 +86,10 @@ export {
   useTempoDrag,
   type ButtonVariant,
 } from "./daw";
-export { Control, DeviceChain, DevicePanel, fromKnob, toKnob } from "./plugin";
+export { Control, DeviceChain, DevicePanel, fromKnob, toKnob, usePlugin, usePluginParam } from "./plugin";
 export { decodeFrame, type Frame } from "./frame";
 export { installTimers } from "./timers";
+export { mountBrowser, type BrowserHandle, type BrowserHighRate, type MountBrowserOptions, type WasmScreen } from "./browser";
 export type { Snapshot } from "../generated/Snapshot";
 export type { Event } from "../generated/Event";
 export type { Command } from "../generated/Command";

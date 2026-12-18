@@ -1,0 +1,108 @@
+# @superb/react
+
+React components, hooks, Tailwind utility styling, and shadcn-extended theming
+for [Superb](../../README.md) DAWs and audio plugins, rendered natively by
+`superb-native-ui` (Hermes + Taffy + Parley + Vello + baseview).
+
+Superb's Rust SDK stays 100% usable on its own without any UI. `@superb/react`
+is an optional UI layer connected through the off-by-default `bridge` feature
+(`superb::bridge::attach`).
+
+## Quick start
+
+```tsx
+import "@superb/react/install"; // must be first in a Hermes bundle
+import {
+  Arrangement,
+  connect,
+  createRoot,
+  DeviceChain,
+  Mixer,
+  ThemeProvider,
+  themes,
+  Transport,
+  useSelection,
+  View,
+} from "@superb/react";
+
+connect();
+
+function App() {
+  const { track } = useSelection();
+  return (
+    <ThemeProvider theme={themes.hardware}>
+      <View className="flex-1 gap-2.5 p-3 bg-background">
+        <Transport />
+        <Arrangement className="flex-1" />
+        <View className="flex-row gap-3">
+          <Mixer height={110} />
+          {track !== null ? <DeviceChain track={track} /> : null}
+        </View>
+      </View>
+    </ThemeProvider>
+  );
+}
+
+createRoot().render(<App />);
+```
+
+## Theming & Tailwind `className`
+
+Every primitive and component accepts Tailwind `className` utilities (including
+`hover:`, `active:`, `focus:`, opacity modifiers like `bg-primary/20`, and
+arbitrary values like `w-[120px]`) resolved against shadcn/ui semantic tokens
+plus audio tokens (`meterLow`, `meterMid`, `meterHigh`, `playhead`,
+`tracks`):
+
+```tsx
+<ThemeProvider theme={{ ...themes.hardware, primary: "#e05a2b" }}>
+  <Transport className="rounded-none border-2" />
+</ThemeProvider>
+```
+
+## Development & tests
+
+```sh
+cd packages/react
+bun install
+bun x tsc --noEmit
+bun test
+bun run bundle:hermes   # builds /tmp/superb-native-ui/app.js
+```
+
+## Documentation
+
+- [Overview & Quick Start](../../docs/react/index.md)
+- [Theming & shadcn Tokens](../../docs/react/theming.md)
+- [Styling & Tailwind Utilities](../../docs/react/styling.md)
+- [Components Reference](../../docs/react/components.md)
+- [Hooks, Gestures & Custom Controls](../../docs/react/hooks.md)
+
+## Browser (WASM + HTML `<canvas>`)
+
+The same `@superb/react` component tree runs in the browser with no Hermes
+engine: React runs natively in the browser's JS engine and calls into
+`superb-native-ui` compiled to `wasm32-unknown-unknown` (`wasm` feature) for
+Taffy flexbox layout, hit-testing, high-rate meters/playhead, and HiDPI
+Canvas 2D painting.
+
+```tsx
+import init, { BrowserScreen } from "./pkg/superb_native_ui.js";
+import { mountBrowser } from "@superb/react/browser";
+
+await init();
+const canvas = document.getElementById("superb") as HTMLCanvasElement;
+mountBrowser(<App />, canvas, {
+  screen: new BrowserScreen(),
+  snapshot,
+  onCommand,
+  highRate,
+});
+```
+
+Build the standalone browser DAW demo (`packages/react/demo/browser.tsx`):
+
+```bash
+cd packages/react
+bun run build:browser   # outputs /tmp/superb-browser/{index.html,app.js,pkg/}
+```

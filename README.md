@@ -178,6 +178,21 @@ session's sample rate; anything else is an error that names the feature.
 
 On Debian or Ubuntu the hardware features need `pkg-config libasound2-dev`.
 
+## Optional React UI (`@superb/react`)
+
+Superb's default Rust build has no UI and stays 100% usable on its own.
+When you want a native DAW or plugin interface in React, enable the
+off-by-default `bridge` feature (`superb::bridge::attach`) and pair it
+with `@superb/react` (Tailwind `className` utilities, shadcn-extended
+theming, DAW & plugin components, and native 60 fps meters and playhead):
+
+- [Overview & Quick Start](docs/react/index.md)
+- [Theming & shadcn Tokens](docs/react/theming.md)
+- [Styling & Tailwind Utilities](docs/react/styling.md)
+- [Components Reference](docs/react/components.md)
+- [Hooks, Gestures & Custom Controls](docs/react/hooks.md)
+- Package README: [packages/react/README.md](packages/react/README.md)
+
 ## Real-time discipline
 
 Everything on the audio path is allocated in `prepare` and never afterwards.

@@ -11,8 +11,10 @@
 //! beyond a 10 Hz tick that lets the handler poll its sources.
 
 use crate::{HighRate, Mods, Screen, UiEvent};
+pub use baseview::dpi::LogicalSize;
+pub use baseview::Window;
 use baseview::{
-    Event, EventStatus, HandlerError, MouseButton, MouseEvent, ScrollDelta, TimerHandle, Window,
+    Event, EventStatus, HandlerError, MouseButton, MouseEvent, ScrollDelta, TimerHandle,
     WindowContext, WindowHandler, WindowSettings, WindowSize,
 };
 use keyboard_types::{KeyState, Modifiers};
@@ -475,4 +477,27 @@ pub fn parented(
     })
     .map_err(|e| e.to_string())?;
     window.run_until_closed().map_err(|e| e.to_string())
+}
+
+/// Embeds `content` as a child view inside an existing native parent window
+/// (such as a VST3 host's `NSView*` / `HWND` / X11 window) and shows it.
+/// Call [`Window::close`] to detach and release the child view.
+pub fn embed<P: raw_window_handle::HasWindowHandle>(
+    parent: &P,
+    width: f64,
+    height: f64,
+    resizable: bool,
+    content: impl Into<Content> + Send + 'static,
+) -> Result<Window, String> {
+    let settings = WindowSettings::new()
+        .with_title("editor")
+        .with_size(LogicalSize::new(width, height))
+        .with_resizable(resizable)
+        .with_parent(parent);
+    let window = Window::create(settings, move |ctx| {
+        View::new(ctx, content, None, None, "editor")
+    })
+    .map_err(|e| e.to_string())?;
+    window.show().map_err(|e| e.to_string())?;
+    Ok(window)
 }

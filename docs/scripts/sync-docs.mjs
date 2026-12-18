@@ -20,6 +20,7 @@ const EXAMPLES = ['flows', 'primitives'].flatMap((tier) =>
     .map((f) => ({ tier, name: f.slice(0, -3), file: `examples/${tier}/${f}` })),
 );
 const PRIMITIVES = ['buffers', 'realtime', 'transport', 'midi', 'graph', 'dynamics', 'mixer', 'automation', 'analysis', 'undo', 'session', 'plugins', 'io'];
+const REACT = ['theming', 'styling', 'components', 'hooks'];
 
 /** [source relative to the repository root, page path under /docs, title override] */
 const PAGES = [
@@ -28,6 +29,8 @@ const PAGES = [
   ['docs/flows.md', 'flows/index', 'Flows'],
   ...FLOWS.map((f) => [`docs/flows/${f}.md`, `flows/${f}`]),
   ...FLOWS.map((f) => [`docs/flows/${f}.ref.md`, `flows/${f}.ref`]),
+  ['docs/react/index.md', 'react/index', 'React UI'],
+  ...REACT.map((r) => [`docs/react/${r}.md`, `react/${r}`]),
   ['docs/primitives.md', 'primitives/index', 'Primitives'],
   ...PRIMITIVES.map((p) => [`docs/primitives/${p}.md`, `primitives/${p}`]),
   ['docs/ARCHITECTURE.md', 'architecture', 'Architecture'],
@@ -38,7 +41,8 @@ const PAGES = [
 ];
 
 const META = {
-  '': { title: 'Superb', pages: ['index', 'quick-start', 'flows', 'primitives', 'architecture', 'terminology', 'remaining-work', 'examples', 'contributing'] },
+  '': { title: 'Superb', pages: ['index', 'quick-start', 'flows', 'react', 'primitives', 'architecture', 'terminology', 'remaining-work', 'examples', 'contributing'] },
+  react: { title: 'React UI', defaultOpen: true, pages: ['index', ...REACT] },
   flows: {
     title: 'Flows',
     defaultOpen: true,

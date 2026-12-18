@@ -4,3 +4,4 @@
 !docs/**/*.wav
 *.superb.json
 /.claude/
+examples/plugins/*/target/

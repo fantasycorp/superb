@@ -63,9 +63,15 @@ impl TextStyle {
 }
 
 /// Fonts and text-layout scratch, kept across frames.
+#[cfg(not(target_arch = "wasm32"))]
+type TextMeasurer = Box<dyn FnMut(&str, &TextStyle, Option<f32>) -> (f32, f32) + Send>;
+#[cfg(target_arch = "wasm32")]
+type TextMeasurer = Box<dyn FnMut(&str, &TextStyle, Option<f32>) -> (f32, f32)>;
+
 pub struct Text {
     fonts: FontContext,
     layouts: LayoutContext<()>,
+    measurer: Option<TextMeasurer>,
 }
 
 impl Default for Text {
@@ -73,11 +79,51 @@ impl Default for Text {
         Text {
             fonts: FontContext::new(),
             layouts: LayoutContext::new(),
+            measurer: None,
         }
     }
 }
 
 impl Text {
+    /// Installs a custom text measurer (used by the browser WASM backend).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_measurer(
+        &mut self,
+        f: impl FnMut(&str, &TextStyle, Option<f32>) -> (f32, f32) + Send + 'static,
+    ) {
+        self.measurer = Some(Box::new(f));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_measurer(
+        &mut self,
+        f: impl FnMut(&str, &TextStyle, Option<f32>) -> (f32, f32) + 'static,
+    ) {
+        self.measurer = Some(Box::new(f));
+    }
+
+    /// Measures text in style, returning (width, height) in logical pixels.
+    pub fn measure(&mut self, text: &str, style: &TextStyle, max_width: Option<f32>) -> (f32, f32) {
+        if let Some(m) = self.measurer.as_mut() {
+            let (w, h) = m(text, style, max_width);
+            return (w.ceil(), h.ceil());
+        }
+        let l = self.shape(text, style, max_width);
+        let (w, h) = (l.full_width().ceil(), l.height().ceil());
+        if w > 0.0 || text.is_empty() {
+            return (w, h);
+        }
+        let lh = style.line_height.unwrap_or(style.size * 1.25);
+        let est_w = text.chars().count() as f32 * (style.size * 0.6 + style.letter_spacing);
+        match max_width {
+            Some(mw) if mw > 0.0 && est_w > mw => {
+                let lines = (est_w / mw).ceil().max(1.0);
+                (mw.ceil(), (lines * lh).ceil())
+            }
+            _ => (est_w.ceil(), lh.ceil()),
+        }
+    }
+
     /// `text` set in `style`, broken at `max_width` (logical pixels) and
     /// aligned within it.
     pub fn shape(&mut self, text: &str, style: &TextStyle, max_width: Option<f32>) -> Layout<()> {
@@ -496,10 +542,10 @@ pub fn layout_with(tree: &Tree, text: &mut Text, width: f32, height: f32, extra:
                     AvailableSpace::Definite(w) => Some(w),
                     _ => None,
                 });
-                let l = text.shape(s, style, max);
+                let (tw, th) = text.measure(s, style, max);
                 Size {
-                    width: known.width.unwrap_or(l.full_width().ceil()),
-                    height: known.height.unwrap_or(l.height().ceil()),
+                    width: known.width.unwrap_or(tw),
+                    height: known.height.unwrap_or(th),
                 }
             }
             Some(Some(Measure::Image(w, h))) => match (known.width, known.height) {

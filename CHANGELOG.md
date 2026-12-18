@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Browser WASM + HTML `<canvas>` renderer (`superb-native-ui` `wasm` feature
+  and `@superb/react` `mountBrowser` / `@superb/react/browser`): compiles the
+  layout, hit-testing, high-rate meter/playhead, and `Canvas2dPainter` stack
+  to `wasm32-unknown-unknown` via `wasm-bindgen` (`BrowserScreen`), letting
+  any `@superb/react` DAW or plugin UI mount onto a HiDPI `<canvas>` in the
+  browser with zero Hermes overhead (`packages/react/demo/browser.tsx`,
+  `bun run build:browser`).
+
 - `superb::dsp`, for writing an instrument once: a `Voice` (one note,
   sample by sample) with a `const` list of `Param`s in plain units, each
   numbered by its place in the list (`Param::hz`, `Param::ms` and
@@ -351,6 +359,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per-side border widths/colours and custom `meterColors` on `meter` nodes.
   The Hermes demo switches live between the `hardware` and `dark` themes in
   49 lines.
+
+- `@superb/react` documentation in `docs/react/` (overview & quick start,
+  shadcn theming & token tables, Tailwind utility reference, components
+  reference, and hooks/gestures guide), `packages/react/README.md`,
+  top-level `README.md` links, and Fumadocs site integration
+  (`docs/scripts/sync-docs.mjs`, `docs/lib/agent-pages.ts`).
+
+- VST3 plugin editors (`IPlugView`) for exported `superb::dsp` plugins:
+  `superb::dsp::vst3::{EditorHost, EditorView, EditorFactory, ParentWindow,
+  factory_with_editor}`, `export_vst3!(MyPlugin, editor = my_editor)`,
+  lock-free stereo output peak metering, bidirectional parameter sync
+  (`beginEdit` / `performEdit` / `endEdit` + host automation -> UI),
+  `superb-native-ui` `vst3` feature (`superb_native_ui::plugin::{editor,
+  editor_resizable, ReactEditor, snapshot_json}` + `window::embed`),
+  `usePlugin` / `usePluginParam` hooks in `@superb/react`, Hermes dylib
+  bundling in `examples/plugins/bundle.rs`, and the `examples/plugins/drive-ui`
+  VST3 plugin with an embedded 20-line React editor.
+
+- macOS Audio Unit v2 (`au-export`) plugin export and AU CocoaUI
+  (`kAudioUnitProperty_CocoaUI`) editor embedding: shared format-agnostic
+  `superb::dsp::editor::{EditorHost, EditorView, EditorFactory, ParentWindow}`,
+  `superb::dsp::au` (`AudioComponentPlugInInterface` for `aufx` effects and
+  `aumu` MIDI instruments, parameters, `ClassInfo` state save/restore,
+  `PresentPreset`, property & render-notify callbacks, lock-free stereo peak
+  metering, dynamic Objective-C `AUCocoaUIBase` / `NSView` wrapper, and
+  `export_au!`), `superb-native-ui` `au` feature, `.component` bundle
+  packaging in `examples/plugins/bundle.rs`, and dual VST3 + AU export in
+  `examples/plugins/drive-ui` (passes Apple `auval`).
 
 ### Fixed
 

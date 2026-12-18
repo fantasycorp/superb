@@ -21,33 +21,35 @@
 //!
 //! The class id is derived from [`Info::id`](super::Info::id) by
 //! [`class_id`], so it is stable as long as the id is. A processor's
-//! [`latency`](super::Processor::latency) is the plugin's. Not yet: editors,
-//! and a processor's own state beside its parameters.
+//! [`latency`](super::Processor::latency) is the plugin's. An optional editor ([`EditorView`]) can be wired with
+//! `export_vst3!(MyPlugin, editor = my_editor)`. Not yet: a processor's own
+//! state beside its parameters.
 
 // Every `unsafe fn` here is a VST3 entry point, and its body runs under
 // that call's contract (valid pointers from the host, the threading rules of
 // the VST 3 API), so the operations inside are not wrapped one by one.
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_void, CStr};
 use std::marker::PhantomData;
 use std::ptr;
 use std::slice;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use vst3::Steinberg::Vst::Event_::EventTypes_;
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{uid, Class, ComPtr, ComRef, ComWrapper};
 
+use super::editor::{display_param, peak_of, EditNotifier, SharedParams};
+pub use super::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
 use super::param::check;
 use super::{Event, Info, Kind, Param, Processor};
 
 /// Most events (notes and parameter points) one block takes; the rest are
 /// dropped rather than allocated for.
 pub const EVENT_CAPACITY: usize = 1024;
-const STATE_MAGIC: &[u8; 4] = b"SPB1";
 const SAMPLE_RATE: f64 = 44_100.0;
 const MAX_FRAMES: usize = 4_096;
 
@@ -101,22 +103,9 @@ fn sub_categories(kind: Kind) -> &'static str {
 
 /// A value as a host shows it: the number, then the unit.
 fn display(param: &Param, plain: f32) -> String {
-    let digits = if plain.abs() >= 100.0 {
-        0
-    } else if plain.abs() >= 10.0 {
-        1
-    } else {
-        2
-    };
-    let label = param.unit.label();
-    if label.is_empty() {
-        format!("{plain:.digits$}")
-    } else {
-        format!("{plain:.digits$} {label}")
-    }
+    display_param(param, plain)
 }
 
-/// The leading number of what a user typed (`"1200 Hz"` is 1200).
 fn parse(text: &str) -> Option<f32> {
     let text = text.trim();
     let end = text
@@ -133,31 +122,238 @@ struct Engine<P> {
     active: bool,
 }
 
+struct Vst3Notifier(ComPtr<IComponentHandler>);
+
+impl EditNotifier for Vst3Notifier {
+    fn begin_edit(&self, id: u32) {
+        unsafe {
+            self.0.beginEdit(id);
+        }
+    }
+    fn perform_edit(&self, id: u32, _plain: f32, normalized: f64) {
+        unsafe {
+            self.0.performEdit(id, normalized);
+        }
+    }
+    fn end_edit(&self, id: u32) {
+        unsafe {
+            self.0.endEdit(id);
+        }
+    }
+}
+
+/// COM wrapper implementing VST3 `IPlugView` around any [`EditorView`].
+struct PlugView {
+    view: Mutex<Box<dyn EditorView>>,
+    attached: AtomicBool,
+    frame: Mutex<Option<ComPtr<IPlugFrame>>>,
+}
+
+impl PlugView {
+    fn new(view: Box<dyn EditorView>) -> Self {
+        Self {
+            view: Mutex::new(view),
+            attached: AtomicBool::new(false),
+            frame: Mutex::new(None),
+        }
+    }
+}
+
+impl Drop for PlugView {
+    fn drop(&mut self) {
+        if self.attached.swap(false, Ordering::AcqRel) {
+            if let Ok(mut view) = self.view.lock() {
+                view.detach();
+            }
+        }
+    }
+}
+
+impl Class for PlugView {
+    type Interfaces = (IPlugView,);
+}
+
+unsafe fn parse_platform(parent: *mut c_void, kind: FIDString) -> Option<ParentWindow> {
+    if parent.is_null() || kind.is_null() {
+        return None;
+    }
+    let name = CStr::from_ptr(kind).to_bytes();
+    #[cfg(target_os = "macos")]
+    if name == CStr::from_ptr(kPlatformTypeNSView).to_bytes() {
+        return Some(ParentWindow::NsView(parent));
+    }
+    #[cfg(target_os = "windows")]
+    if name == CStr::from_ptr(kPlatformTypeHWND).to_bytes() {
+        return Some(ParentWindow::Hwnd(parent));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if name == CStr::from_ptr(kPlatformTypeX11EmbedWindowID).to_bytes() {
+        return Some(ParentWindow::X11(parent as u64));
+    }
+    None
+}
+
+unsafe fn platform_supported(kind: FIDString) -> bool {
+    if kind.is_null() {
+        return false;
+    }
+    let name = CStr::from_ptr(kind).to_bytes();
+    #[cfg(target_os = "macos")]
+    {
+        name == CStr::from_ptr(kPlatformTypeNSView).to_bytes()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        name == CStr::from_ptr(kPlatformTypeHWND).to_bytes()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        name == CStr::from_ptr(kPlatformTypeX11EmbedWindowID).to_bytes()
+    }
+}
+
+impl IPlugViewTrait for PlugView {
+    unsafe fn isPlatformTypeSupported(&self, kind: FIDString) -> tresult {
+        if platform_supported(kind) {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+
+    unsafe fn attached(&self, parent: *mut c_void, kind: FIDString) -> tresult {
+        let Some(handle) = parse_platform(parent, kind) else {
+            return kInvalidArgument;
+        };
+        let Ok(mut view) = self.view.lock() else {
+            return kInternalError;
+        };
+        if self.attached.load(Ordering::Acquire) {
+            view.detach();
+            self.attached.store(false, Ordering::Release);
+        }
+        match view.attach(handle) {
+            Ok(()) => {
+                self.attached.store(true, Ordering::Release);
+                kResultOk
+            }
+            Err(e) => {
+                log::warn!("superb vst3 editor attach failed: {e}");
+                kResultFalse
+            }
+        }
+    }
+
+    unsafe fn removed(&self) -> tresult {
+        if self.attached.swap(false, Ordering::AcqRel) {
+            if let Ok(mut view) = self.view.lock() {
+                view.detach();
+            }
+        }
+        if let Ok(mut frame) = self.frame.lock() {
+            *frame = None;
+        }
+        kResultOk
+    }
+
+    unsafe fn onWheel(&self, _distance: f32) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn onKeyDown(&self, _key: char16, _key_code: int16, _modifiers: int16) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn onKeyUp(&self, _key: char16, _key_code: int16, _modifiers: int16) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn getSize(&self, size: *mut ViewRect) -> tresult {
+        let Some(rect) = size.as_mut() else {
+            return kInvalidArgument;
+        };
+        let Ok(view) = self.view.lock() else {
+            return kInternalError;
+        };
+        let (w, h) = view.size();
+        rect.left = 0;
+        rect.top = 0;
+        rect.right = w as int32;
+        rect.bottom = h as int32;
+        kResultOk
+    }
+
+    unsafe fn onSize(&self, new_size: *mut ViewRect) -> tresult {
+        let Some(rect) = new_size.as_ref() else {
+            return kInvalidArgument;
+        };
+        let Ok(mut view) = self.view.lock() else {
+            return kInternalError;
+        };
+        let w = (rect.right - rect.left).max(1) as u32;
+        let h = (rect.bottom - rect.top).max(1) as u32;
+        view.resize(w, h);
+        kResultOk
+    }
+
+    unsafe fn onFocus(&self, _state: TBool) -> tresult {
+        kResultFalse
+    }
+
+    unsafe fn setFrame(&self, frame: *mut IPlugFrame) -> tresult {
+        let frame = ComRef::from_raw(frame).map(|f| f.to_com_ptr());
+        match self.frame.lock() {
+            Ok(mut slot) => {
+                *slot = frame;
+                kResultOk
+            }
+            Err(_) => kInternalError,
+        }
+    }
+
+    unsafe fn canResize(&self) -> tresult {
+        let Ok(view) = self.view.lock() else {
+            return kResultFalse;
+        };
+        if view.resizable() {
+            kResultTrue
+        } else {
+            kResultFalse
+        }
+    }
+
+    unsafe fn checkSizeConstraint(&self, rect: *mut ViewRect) -> tresult {
+        let Some(rect) = rect.as_mut() else {
+            return kInvalidArgument;
+        };
+        let Ok(view) = self.view.lock() else {
+            return kInternalError;
+        };
+        let ((min_w, min_h), (max_w, max_h)) = view.size_bounds();
+        let w = (rect.right - rect.left).clamp(min_w as int32, max_w as int32);
+        let h = (rect.bottom - rect.top).clamp(min_h as int32, max_h as int32);
+        rect.right = rect.left + w;
+        rect.bottom = rect.top + h;
+        kResultOk
+    }
+}
+
 /// One instance: processor and controller in one object.
 struct Plugin<P: Processor> {
     engine: Mutex<Engine<P>>,
-    params: &'static [Param],
+    shared: Arc<SharedParams>,
     /// An effect: an audio input bus, no event bus.
     effect: bool,
-    /// Every parameter's plain value (`f32` bits), by index (= id), shared
-    /// by the controller side and the audio thread.
-    values: Box<[AtomicU32]>,
-    /// Set when `values` changed outside `process` (state loaded, the
-    /// controller set a value); the next block hands them all over.
-    stale: AtomicBool,
-    handler: Mutex<Option<ComPtr<IComponentHandler>>>,
+    editor: Option<EditorFactory>,
 }
 
 impl<P: Processor + Default + 'static> Plugin<P> {
-    fn new() -> Option<Self> {
+    fn new(editor: Option<EditorFactory>) -> Option<Self> {
         let processor = P::default();
+        let info = processor.info();
         let params = processor.params();
-        let effect = processor.info().kind == Kind::Effect;
+        let effect = info.kind == Kind::Effect;
         check(params).ok()?;
-        let values = params
-            .iter()
-            .map(|p| AtomicU32::new(p.default.to_bits()))
-            .collect();
         Some(Self {
             engine: Mutex::new(Engine {
                 processor,
@@ -166,60 +362,30 @@ impl<P: Processor + Default + 'static> Plugin<P> {
                 max_frames: MAX_FRAMES,
                 active: false,
             }),
-            params,
+            shared: Arc::new(SharedParams::new(info, params)),
             effect,
-            values,
-            stale: AtomicBool::new(true),
-            handler: Mutex::new(None),
+            editor,
         })
     }
 
     fn param(&self, id: ParamID) -> Option<&'static Param> {
-        self.params.get(id as usize)
+        self.shared.param(id)
     }
 
     fn value(&self, id: ParamID) -> Option<f32> {
-        self.values
-            .get(id as usize)
-            .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
+        self.shared.value(id)
     }
 
     fn store(&self, id: ParamID, plain: f32) {
-        if let (Some(param), Some(cell)) = (self.param(id), self.values.get(id as usize)) {
-            cell.store(param.clamp(plain).to_bits(), Ordering::Relaxed);
-        }
+        self.shared.store(id, plain);
     }
 
     fn state(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(8 + self.params.len() * 8);
-        bytes.extend_from_slice(STATE_MAGIC);
-        bytes.extend_from_slice(&(self.params.len() as u32).to_le_bytes());
-        for (id, param) in (0u32..).zip(self.params) {
-            bytes.extend_from_slice(&id.to_le_bytes());
-            bytes.extend_from_slice(&self.value(id).unwrap_or(param.default).to_le_bytes());
-        }
-        bytes
+        self.shared.state_bytes()
     }
 
-    /// Loads what [`state`](Self::state) wrote; unknown ids are skipped,
-    /// missing ones keep their value.
     fn load(&self, bytes: &[u8]) -> bool {
-        let word = |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
-        if bytes.get(..4) != Some(STATE_MAGIC.as_slice()) {
-            return false;
-        }
-        let Some(count) = word(4).map(u32::from_le_bytes) else {
-            return false;
-        };
-        for i in 0..count as usize {
-            let at = 8 + i * 8;
-            let (Some(id), Some(value)) = (word(at), word(at + 4)) else {
-                return false;
-            };
-            self.store(u32::from_le_bytes(id), f32::from_le_bytes(value));
-        }
-        self.stale.store(true, Ordering::Release);
-        true
+        self.shared.load_state_bytes(bytes)
     }
 }
 
@@ -287,9 +453,7 @@ impl<P: Processor + Default + 'static> IPluginBaseTrait for Plugin<P> {
     }
 
     unsafe fn terminate(&self) -> tresult {
-        if let Ok(mut handler) = self.handler.lock() {
-            *handler = None;
-        }
+        self.shared.set_notifier(None);
         kResultOk
     }
 }
@@ -364,7 +528,7 @@ impl<P: Processor + Default + 'static> IComponentTrait for Plugin<P> {
             {
                 return kResultFalse;
             }
-            self.stale.store(true, Ordering::Release);
+            self.shared.stale.store(true, Ordering::Release);
             engine.active = true;
         } else {
             engine.processor.reset();
@@ -467,8 +631,8 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
             silence(data);
             return kResultOk;
         }
-        if self.stale.swap(false, Ordering::Acquire) {
-            for id in 0..self.params.len() as u32 {
+        if self.shared.stale.swap(false, Ordering::Acquire) {
+            for id in 0..self.shared.params.len() as u32 {
                 if let Some(value) = self.value(id) {
                     engine.processor.set_param(id, value);
                 }
@@ -576,9 +740,16 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
         }
         match output {
             Some([Some(left), Some(right)]) => {
-                engine.processor.process(&mut [left, right], &engine.events)
+                engine.processor.process(&mut [left, right], &engine.events);
+                self.shared.record_peak(0, peak_of(left));
+                self.shared.record_peak(1, peak_of(right));
             }
-            Some([Some(left), None]) => engine.processor.process(&mut [left], &engine.events),
+            Some([Some(left), None]) => {
+                engine.processor.process(&mut [left], &engine.events);
+                let p = peak_of(left);
+                self.shared.record_peak(0, p);
+                self.shared.record_peak(1, p);
+            }
             _ => engine.processor.process(&mut [], &engine.events),
         }
         kResultOk
@@ -658,11 +829,14 @@ impl<P: Processor + Default + 'static> IEditControllerTrait for Plugin<P> {
     }
 
     unsafe fn getParameterCount(&self) -> int32 {
-        self.params.len() as int32
+        self.shared.params.len() as int32
     }
 
     unsafe fn getParameterInfo(&self, index: int32, info: *mut ParameterInfo) -> tresult {
-        let (Some(param), false) = (self.params.get(index.max(0) as usize), info.is_null()) else {
+        let (Some(param), false) = (
+            self.shared.params.get(index.max(0) as usize),
+            info.is_null(),
+        ) else {
             return kInvalidArgument;
         };
         if index < 0 {
@@ -746,29 +920,40 @@ impl<P: Processor + Default + 'static> IEditControllerTrait for Plugin<P> {
             return kInvalidArgument;
         };
         self.store(id, param.from_normalized(value.clamp(0.0, 1.0) as f32));
-        self.stale.store(true, Ordering::Release);
+        self.shared.stale.store(true, Ordering::Release);
         kResultOk
     }
 
     unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
-        let handler = ComRef::from_raw(handler).map(|h| h.to_com_ptr());
-        match self.handler.lock() {
-            Ok(mut slot) => {
-                *slot = handler;
-                kResultOk
-            }
-            Err(_) => kInternalError,
-        }
+        let notifier = ComRef::from_raw(handler)
+            .map(|h| Arc::new(Vst3Notifier(h.to_com_ptr())) as Arc<dyn EditNotifier>);
+        self.shared.set_notifier(notifier);
+        kResultOk
     }
 
-    unsafe fn createView(&self, _name: FIDString) -> *mut IPlugView {
-        ptr::null_mut()
+    unsafe fn createView(&self, name: FIDString) -> *mut IPlugView {
+        let Some(make_editor) = self.editor else {
+            return ptr::null_mut();
+        };
+        if !name.is_null() {
+            let wanted = CStr::from_ptr(ViewType::kEditor).to_bytes();
+            if CStr::from_ptr(name).to_bytes() != wanted {
+                return ptr::null_mut();
+            }
+        }
+        let host = EditorHost::new(Arc::clone(&self.shared));
+        let view = make_editor(host);
+        match ComWrapper::new(PlugView::new(view)).to_com_ptr::<IPlugView>() {
+            Some(ptr) => ptr.into_raw(),
+            None => ptr::null_mut(),
+        }
     }
 }
 
 struct Factory<P> {
     info: Info,
     cid: TUID,
+    editor: Option<EditorFactory>,
     kind: PhantomData<fn() -> P>,
 }
 
@@ -843,7 +1028,7 @@ impl<P: Processor + Default + 'static> IPluginFactoryTrait for Factory<P> {
             return kInvalidArgument;
         }
         let Some(unknown) =
-            Plugin::<P>::new().and_then(|p| ComWrapper::new(p).to_com_ptr::<FUnknown>())
+            Plugin::<P>::new(self.editor).and_then(|p| ComWrapper::new(p).to_com_ptr::<FUnknown>())
         else {
             return kInternalError;
         };
@@ -880,10 +1065,21 @@ impl<P: Processor + Default + 'static> IPluginFactory2Trait for Factory<P> {
 /// reference the host owns. [`export_vst3!`](crate::export_vst3) calls it;
 /// there is no other reason to.
 pub fn factory<P: Processor + Default + 'static>() -> *mut c_void {
+    factory_inner::<P>(None)
+}
+
+/// Like [`factory`], wiring `IEditController::createView` to `editor`.
+/// Called by `export_vst3!(MyPlugin, editor = my_editor)`.
+pub fn factory_with_editor<P: Processor + Default + 'static>(editor: EditorFactory) -> *mut c_void {
+    factory_inner::<P>(Some(editor))
+}
+
+fn factory_inner<P: Processor + Default + 'static>(editor: Option<EditorFactory>) -> *mut c_void {
     let info = P::default().info();
     let factory = Factory::<P> {
         info,
         cid: tuid(info.id),
+        editor,
         kind: PhantomData,
     };
     match ComWrapper::new(factory).to_com_ptr::<IPluginFactory>() {
@@ -905,12 +1101,23 @@ pub fn factory<P: Processor + Default + 'static>() -> *mut c_void {
 /// ```
 #[macro_export]
 macro_rules! export_vst3 {
+    ($plugin:ty, editor = $editor:expr) => {
+        /// The module's factory; the host owns the reference it gets.
+        #[unsafe(no_mangle)]
+        pub extern "system" fn GetPluginFactory() -> *mut ::core::ffi::c_void {
+            $crate::dsp::vst3::factory_with_editor::<$plugin>($editor)
+        }
+        $crate::export_vst3!(@platform);
+    };
     ($plugin:ty) => {
         /// The module's factory; the host owns the reference it gets.
         #[unsafe(no_mangle)]
         pub extern "system" fn GetPluginFactory() -> *mut ::core::ffi::c_void {
             $crate::dsp::vst3::factory::<$plugin>()
         }
+        $crate::export_vst3!(@platform);
+    };
+    (@platform) => {
 
         #[cfg(target_os = "macos")]
         #[unsafe(no_mangle)]
@@ -1003,13 +1210,185 @@ mod tests {
 
     #[test]
     fn state_round_trips_and_bad_bytes_are_refused() {
-        let plugin = Plugin::<crate::dsp::Subtractive>::new().unwrap();
+        let plugin = Plugin::<crate::dsp::Subtractive>::new(None).unwrap();
         plugin.store(0, 440.0);
         let bytes = plugin.state();
-        let other = Plugin::<crate::dsp::Subtractive>::new().unwrap();
+        let other = Plugin::<crate::dsp::Subtractive>::new(None).unwrap();
         assert!(other.load(&bytes));
         assert_eq!(other.value(0), Some(440.0));
         assert!(!other.load(b"nope"));
         assert!(!other.load(&bytes[..10]));
+    }
+
+    struct MockHandler {
+        log: Mutex<Vec<(&'static str, ParamID, f64)>>,
+    }
+
+    impl Class for MockHandler {
+        type Interfaces = (IComponentHandler,);
+    }
+
+    impl IComponentHandlerTrait for MockHandler {
+        unsafe fn beginEdit(&self, id: ParamID) -> tresult {
+            self.log.lock().unwrap().push(("begin", id, 0.0));
+            kResultOk
+        }
+        unsafe fn performEdit(&self, id: ParamID, value: ParamValue) -> tresult {
+            self.log.lock().unwrap().push(("perform", id, value));
+            kResultOk
+        }
+        unsafe fn endEdit(&self, id: ParamID) -> tresult {
+            self.log.lock().unwrap().push(("end", id, 0.0));
+            kResultOk
+        }
+        unsafe fn restartComponent(&self, _flags: int32) -> tresult {
+            kResultOk
+        }
+    }
+
+    struct MockView {
+        _host: EditorHost,
+        size: (u32, u32),
+        attached: usize,
+        detached: usize,
+    }
+
+    impl EditorView for MockView {
+        fn size(&self) -> (u32, u32) {
+            self.size
+        }
+        fn resizable(&self) -> bool {
+            true
+        }
+        fn size_bounds(&self) -> ((u32, u32), (u32, u32)) {
+            ((200, 120), (800, 600))
+        }
+        fn attach(&mut self, _parent: ParentWindow) -> Result<(), String> {
+            self.attached += 1;
+            Ok(())
+        }
+        fn detach(&mut self) {
+            self.detached += 1;
+        }
+        fn resize(&mut self, width: u32, height: u32) {
+            self.size = (width, height);
+        }
+    }
+
+    #[test]
+    fn plug_view_lifecycle_and_bidirectional_param_sync() {
+        fn make(host: EditorHost) -> Box<dyn EditorView> {
+            Box::new(MockView {
+                _host: host,
+                size: (420, 220),
+                attached: 0,
+                detached: 0,
+            })
+        }
+
+        // Without an editor, createView returns null.
+        let headless = Plugin::<crate::dsp::Subtractive>::new(None).unwrap();
+        assert!(unsafe { headless.createView(ViewType::kEditor) }.is_null());
+
+        // With an editor, createView returns an IPlugView.
+        let plugin = Plugin::<crate::dsp::Subtractive>::new(Some(make)).unwrap();
+        let handler_wrap = ComWrapper::new(MockHandler {
+            log: Mutex::new(Vec::new()),
+        });
+        let handler_ptr = handler_wrap.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(
+            unsafe { plugin.setComponentHandler(handler_ptr.as_ptr()) },
+            kResultOk
+        );
+
+        // Non-editor view names are refused.
+        let bad_name = c"other".as_ptr();
+        assert!(unsafe { plugin.createView(bad_name) }.is_null());
+
+        // Open, attach, resize, remove, and reopen twice.
+        for _ in 0..2 {
+            let raw = unsafe { plugin.createView(ViewType::kEditor) };
+            assert!(!raw.is_null());
+            let view = unsafe { ComPtr::from_raw(raw).unwrap() };
+
+            #[cfg(target_os = "macos")]
+            let native = kPlatformTypeNSView;
+            #[cfg(target_os = "windows")]
+            let native = kPlatformTypeHWND;
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let native = kPlatformTypeX11EmbedWindowID;
+
+            assert_eq!(unsafe { view.isPlatformTypeSupported(native) }, kResultOk);
+            assert_eq!(
+                unsafe { view.isPlatformTypeSupported(c"Unknown".as_ptr()) },
+                kResultFalse
+            );
+            assert_eq!(unsafe { view.canResize() }, kResultTrue);
+
+            let mut rect = ViewRect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            assert_eq!(unsafe { view.getSize(&mut rect) }, kResultOk);
+            assert_eq!((rect.right, rect.bottom), (420, 220));
+
+            let mut constrained = ViewRect {
+                left: 0,
+                top: 0,
+                right: 50,
+                bottom: 900,
+            };
+            assert_eq!(
+                unsafe { view.checkSizeConstraint(&mut constrained) },
+                kResultOk
+            );
+            assert_eq!((constrained.right, constrained.bottom), (200, 600));
+
+            let fake_parent = 0x1234usize as *mut c_void;
+            assert_eq!(unsafe { view.attached(fake_parent, native) }, kResultOk);
+
+            let mut bigger = ViewRect {
+                left: 0,
+                top: 0,
+                right: 500,
+                bottom: 300,
+            };
+            assert_eq!(unsafe { view.onSize(&mut bigger) }, kResultOk);
+            assert_eq!(unsafe { view.getSize(&mut rect) }, kResultOk);
+            assert_eq!((rect.right, rect.bottom), (500, 300));
+
+            assert_eq!(unsafe { view.removed() }, kResultOk);
+        }
+
+        // Bidirectional parameter sync: UI -> host, then host -> UI.
+        let host = EditorHost::new(Arc::clone(&plugin.shared));
+        let r0 = host.revision();
+        host.begin_edit(0);
+        host.perform_edit(0, 880.0);
+        host.end_edit(0);
+        assert!(host.revision() > r0);
+        assert_eq!(plugin.value(0), Some(880.0));
+        let log = handler_wrap.log.lock().unwrap();
+        assert_eq!(log.len(), 3);
+        assert_eq!(log[0].0, "begin");
+        assert_eq!(log[1].0, "perform");
+        assert_eq!(log[1].1, 0);
+        assert_eq!(log[2].0, "end");
+        drop(log);
+
+        // Host -> UI: setParamNormalized updates value and bumps revision.
+        let r1 = host.revision();
+        assert_eq!(unsafe { plugin.setParamNormalized(0, 0.5) }, kResultOk);
+        assert!(host.revision() > r1);
+        assert!((host.value(0).unwrap() - plugin.value(0).unwrap()).abs() < 1e-6);
+
+        // Peak meter recording and atomic reset.
+        plugin.shared.record_peak(0, 0.75);
+        plugin.shared.record_peak(1, 0.25);
+        plugin.shared.record_peak(0, 0.50);
+        assert_eq!(host.take_meters(), [0.75, 0.25]);
+        assert_eq!(host.take_meters(), [0.0, 0.0]);
     }
 }

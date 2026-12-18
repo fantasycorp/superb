@@ -52,7 +52,13 @@
 //! Real-time rules: [`Processor::activate`] may allocate; [`Processor::process`]
 //! never does, for [`Poly`] and the blocks here.
 
+#[cfg(feature = "au-export")]
+#[allow(unsafe_code)]
+pub mod au;
 mod blocks;
+#[cfg(any(feature = "vst3-export", feature = "au-export"))]
+#[allow(unsafe_code)]
+pub mod editor;
 mod effect;
 mod node;
 mod param;
@@ -62,6 +68,8 @@ mod voice;
 #[allow(unsafe_code)]
 pub mod vst3;
 
+#[cfg(feature = "au-export")]
+pub use crate::export_au;
 #[cfg(feature = "vst3-export")]
 pub use crate::export_vst3;
 pub use blocks::{Adsr, Lowpass, Saw};

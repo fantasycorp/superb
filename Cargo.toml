@@ -19,7 +19,7 @@ exclude = ["/.github", "/www", "/docs", "/scripts", "/crates", "/packages", "/CL
 # fixture keep their own workspaces.
 [workspace]
 members = [".", "crates/superb-native-ui"]
-exclude = ["examples/plugins/subtractive", "examples/plugins/drive", "tests/fixtures/vst3-test-plugin"]
+exclude = ["examples/plugins/subtractive", "examples/plugins/drive", "examples/plugins/drive-ui", "tests/fixtures/vst3-test-plugin"]
 
 [features]
 default = ["clap"]
@@ -40,6 +40,10 @@ vst3 = ["dep:vst3", "dep:libloading"]
 # Exporting a superb::dsp Processor as a VST3 plugin (export_vst3!, superb::dsp::vst3),
 # through the same vst3 bindings. No hosting code; a plugin crate turns on only this.
 vst3-export = ["dep:vst3"]
+# Exporting a superb::dsp Processor as a macOS Audio Unit v2 (.component)
+# plugin (export_au!, superb::dsp::au). No external crates; links Apple
+# system frameworks on macOS and compiles as a no-op stub on other OSes.
+au-export = []
 # Pixel maths for Rust renderers over superb::state (superb::state::geometry):
 # beats to x, hit-testing, a snapping clip drag. No dependencies, nothing drawn.
 geometry = []

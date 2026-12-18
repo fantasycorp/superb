@@ -21,6 +21,10 @@ pub mod tree;
 
 #[cfg(feature = "hermes")]
 pub mod hermes;
+#[cfg(any(feature = "vst3", feature = "au"))]
+pub mod plugin;
+#[cfg(feature = "wasm")]
+pub mod wasm;
 #[cfg(feature = "window")]
 pub mod window;
 

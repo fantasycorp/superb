@@ -10,7 +10,8 @@
   "scripts": {
     "types:check": "tsc --noEmit",
     "bundle:hermes": "bun build demo/hermes.tsx --outfile ${OUT:-/tmp/superb-native-ui/app.js} --target browser --format iife --production --keep-names",
-    "test": "bun test"
+    "test": "bun test",
+    "build:browser": "mkdir -p /tmp/superb-browser/pkg && cargo build --manifest-path ../../crates/superb-native-ui/Cargo.toml --target wasm32-unknown-unknown --features wasm --release && wasm-bindgen --target web --out-dir /tmp/superb-browser/pkg ../../target/wasm32-unknown-unknown/release/superb_native_ui.wasm && bun build demo/browser.tsx --outfile /tmp/superb-browser/app.js --target browser --format esm --production --external ./pkg/superb_native_ui.js && cp demo/index.html /tmp/superb-browser/index.html"
   },
   "dependencies": {
     "react": "^19.3.0",
@@ -21,5 +22,9 @@
     "@types/react-reconciler": "^0.34.1",
     "typescript": "^5.9.0",
     "@types/bun": "latest"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./browser": "./src/browser.ts"
   }
 }

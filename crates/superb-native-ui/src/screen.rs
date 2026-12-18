@@ -26,7 +26,7 @@
 //!   playhead on screen moves.
 
 use crate::layout::{self, Extra, Laid, Text};
-use crate::paint::{self, Paint, VelloPainter};
+use crate::paint::{self, Paint, Painter, VelloPainter};
 use crate::tree::{Kind, Overflow, Tree};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -242,21 +242,25 @@ impl Screen {
         self.laid.as_ref().expect("laid out")
     }
 
-    /// Paints the current state into a vello scene and marks it drawn.
-    pub fn paint(&mut self) -> vello::Scene {
-        let scale = self.size.2;
+    /// Paints the current state through any [`Painter`] and marks it drawn.
+    pub fn paint_with(&mut self, painter: &mut impl Painter) {
         self.laid();
         let laid = self.laid.as_ref().expect("laid out");
-        let mut painter = VelloPainter::new(scale);
         let extra = Paint {
             focus: self.focus,
             images: Some(&self.images),
             meters: Some(&self.levels),
             beats: self.beats,
         };
-        paint::paint_with(&self.tree, laid, &extra, &mut painter);
+        paint::paint_with(&self.tree, laid, &extra, painter);
         self.dirty = false;
         self.paints += 1;
+    }
+
+    /// Paints the current state into a vello scene and marks it drawn.
+    pub fn paint(&mut self) -> vello::Scene {
+        let mut painter = VelloPainter::new(self.size.2);
+        self.paint_with(&mut painter);
         painter.scene
     }
 

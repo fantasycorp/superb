@@ -135,3 +135,18 @@ export function DeviceChain({ track, className, style }: { track: number; classN
     </View>
   );
 }
+
+/** The plugin's device state when running inside a VST3/AU plugin editor
+ * (track 0, first device). Returns `null` before the initial snapshot arrives. */
+export function usePlugin(): DeviceState | null {
+  return useDevices(0)[0] ?? null;
+}
+
+/** One parameter of the current plugin, looked up by label or 0-based index. */
+export function usePluginParam(nameOrIndex: string | number): ControlState | undefined {
+  const plugin = usePlugin();
+  if (!plugin) return undefined;
+  return typeof nameOrIndex === "number"
+    ? plugin.controls[nameOrIndex]
+    : plugin.controls.find((c) => c.label === nameOrIndex);
+}
