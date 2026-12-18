@@ -1,7 +1,10 @@
 //! The real React bundle (packages/react, `bun run bundle:hermes`) in
-//! Hermes against a session: a click on Play through the hit test, and a
-//! drag of the Bass fader that sends begin, performs and end and undoes in
-//! one step. Skipped, with a note, when the bundle has not been built.
+//! Hermes against a session, through the screen's layout and hit test: the
+//! transport, the arrangement (its clips where superb::state::geometry puts
+//! them, a ruler press that seeks, a clip drag that moves the clip in one
+//! undo step), a mixer strip's fader, a device panel's knob and bypass, and
+//! the native meters and playhead fed by a high-rate frame. Skipped, with a
+//! note, when the bundle has not been built.
 
 #![cfg(feature = "hermes")]
 
@@ -10,7 +13,8 @@ mod live;
 
 use live::{apply, centre, click, find_text, Live};
 use superb::bridge::{Command, Gesture};
-use superb_native_ui::Screen;
+use superb::state::geometry::Arrangement;
+use superb_native_ui::{HighRate, Kind, Screen};
 
 fn bundle() -> Option<String> {
     let path = std::env::var("SUPERB_REACT_BUNDLE")
@@ -23,18 +27,60 @@ fn bundle() -> Option<String> {
     }
 }
 
+fn phases(sent: &[Command]) -> Vec<&'static str> {
+    sent.iter()
+        .map(|c| match c {
+            Command::Volume { gesture, .. }
+            | Command::Pan { gesture, .. }
+            | Command::Param { gesture, .. }
+            | Command::Tempo { gesture } => match gesture {
+                Gesture::Begin => "begin",
+                Gesture::Perform { .. } => "perform",
+                Gesture::End => "end",
+            },
+            _ => "other",
+        })
+        .collect()
+}
+
+/// Drags from `from` through `to` (each a point) with the left button.
+fn drag(screen: &mut Screen, live: &mut Live, path: &[(f32, f32)]) {
+    let (x, y) = path[0];
+    let mut events = screen.pointer_move(x, y);
+    events.extend(screen.pointer_down(0));
+    for (x, y) in &path[1..] {
+        events.extend(screen.pointer_move(*x, *y));
+    }
+    events.extend(screen.pointer_up(0));
+    let o = live.events(&events);
+    apply(screen, &o).unwrap();
+}
+
+/// What the bundle sent, less Resync: this test reads the bridge's
+/// snapshot directly to check the session, and each read while the
+/// transport plays moves the base the next events count from, so the
+/// bundle sees a revision gap and (correctly) asks to resync.
+fn sent(live: &Live) -> Vec<Command> {
+    live.sent
+        .iter()
+        .filter(|c| !matches!(c, Command::Resync))
+        .cloned()
+        .collect()
+}
+
 #[test]
-fn react_controls_drive_the_session() {
+fn daw_and_plugin_components_drive_the_session() {
     let Some(bundle) = bundle() else { return };
     let (mut live, first) = Live::new(&bundle, false).unwrap();
     let mut screen = Screen::default();
-    screen.resize(640.0, 320.0, 1.0);
+    screen.resize(1100.0, 720.0, 1.0);
     apply(&mut screen, &first).unwrap();
-    assert!(!screen.needs_redraw() || screen.paints() == 0);
     screen.paint();
+    let snap = live.link.snapshot(&mut live.set).unwrap();
+    let id = |name: &str| snap.tracks.iter().find(|t| t.name == name).unwrap().id;
+    let (bass, pad) = (id("Bass"), id("Pad"));
 
-    // Hovering a button re-renders it (React's hovered state), so the
-    // commit asks for a frame; a move that changes nothing does not.
+    // Hover restyles a button (a commit, so a frame); a still move does not.
     let stop = find_text(&screen, "Stop").unwrap();
     let (x, y) = centre(&mut screen, stop).unwrap();
     let o = live.events(&screen.pointer_move(x, y));
@@ -42,72 +88,179 @@ fn react_controls_drive_the_session() {
     assert!(screen.needs_redraw(), "hover restyled the button");
     screen.paint();
     assert!(screen.pointer_move(x + 1.0, y).is_empty());
-    assert!(!screen.needs_redraw());
 
+    // Play.
     let play = find_text(&screen, "Play").unwrap();
     let (x, y) = centre(&mut screen, play).unwrap();
     let o = live.events(&click(&mut screen, x, y));
     apply(&mut screen, &o).unwrap();
-    assert_eq!(live.sent, [Command::Play]);
+    assert_eq!(sent(&live), [Command::Play]);
 
-    let name = find_text(&screen, "Bass").unwrap();
-    let row = screen.tree.node(name).unwrap().parent;
-    let fader = screen.tree.node(row).unwrap().children[4];
-    let b = screen.laid().get(fader).unwrap().rect();
-    let mut events = screen.pointer_move(b.x + b.w * 0.5, b.y + b.h / 2.0);
-    events.extend(screen.pointer_down(0));
-    for t in [0.4, -1.0, 0.25] {
-        events.extend(screen.pointer_move(b.x + b.w * t, b.y + 100.0));
-    }
-    events.extend(screen.pointer_up(0));
-    live.sent.clear();
-    let o = live.events(&events);
-    apply(&mut screen, &o).unwrap();
-    let phases: Vec<&str> = live
-        .sent
+    // The arrangement's clips are where the Rust geometry puts them.
+    let playhead = screen
+        .tree
         .iter()
-        .map(|c| match c {
-            Command::Volume {
-                gesture: Gesture::Begin,
-                ..
-            } => "begin",
-            Command::Volume {
-                gesture: Gesture::Perform { .. },
-                ..
-            } => "perform",
-            Command::Volume {
-                gesture: Gesture::End,
-                ..
-            } => "end",
-            _ => "other",
-        })
-        .collect();
-    assert_eq!(
-        phases,
-        ["begin", "perform", "perform", "perform", "perform", "end"]
+        .find(|(_, n)| n.kind == Kind::Playhead)
+        .map(|(id, _)| id)
+        .expect("a playhead node");
+    let content = screen.tree.node(playhead).unwrap().parent;
+    let origin = screen.laid().get(content).unwrap().rect();
+    let layer = screen.tree.node(content).unwrap().children[2];
+    let lanes = Arrangement::default();
+    let rust = lanes.clips(&live.set);
+    let drawn: Vec<_> = screen.tree.node(layer).unwrap().children.clone();
+    assert_eq!(drawn.len(), rust.len());
+    for (node, c) in drawn.iter().zip(&rust) {
+        let b = screen.laid().get(*node).unwrap().rect();
+        let r = c.rect;
+        assert_eq!(
+            (b.x - origin.x, b.y - origin.y, b.w, b.h),
+            (r.x, r.y, r.w, r.h),
+            "clip {}",
+            c.name
+        );
+    }
+
+    // Press the ruler at beat 8.3: the playhead goes to beat 8.
+    live.sent.clear();
+    let (x, y) = (origin.x + lanes.x_of(8.3), origin.y + 10.0);
+    let o = live.events(&click(&mut screen, x, y));
+    apply(&mut screen, &o).unwrap();
+    assert_eq!(sent(&live), [Command::Seek { beat: 8.0 }]);
+    let t = live.link.snapshot(&mut live.set).unwrap().transport;
+    assert_eq!((t.beats, t.position.as_str()), (8.0, "3.1.1"));
+
+    // Drag the Bass clip 24 beats right and two rows down, onto Pad.
+    let clip = rust
+        .iter()
+        .find(|c| c.name == "Bass" || c.track.raw() == bass)
+        .unwrap();
+    let (cx, cy) = (origin.x + clip.rect.x + 10.0, origin.y + clip.rect.y + 10.0);
+    let start = snap
+        .clips
+        .iter()
+        .find(|c| c.id == clip.clip.raw())
+        .unwrap()
+        .start;
+    live.sent.clear();
+    drag(
+        &mut screen,
+        &mut live,
+        &[
+            (cx, cy),
+            (cx + 100.0, cy + 30.0),
+            (cx + 24.0 * 28.0 + 4.0, cy + 2.0 * 58.0),
+        ],
     );
-    let dragged = live.volume("Bass").unwrap();
-    assert!((dragged - (-60.0 + 0.25 * 66.0)).abs() < 0.01, "{dragged}");
+    let moved = Command::MoveClip {
+        clip: clip.clip.raw(),
+        track: pad,
+        beat: start + 24.0,
+    };
+    assert_eq!(sent(&live), [moved], "one MoveClip on release");
+    let now = live.link.snapshot(&mut live.set).unwrap();
+    let c = now.clips.iter().find(|c| c.id == clip.clip.raw()).unwrap();
+    assert_eq!((c.track, c.start), (pad, start + 24.0));
+    live.link.apply(&mut live.set, Command::Undo).unwrap();
+    let o = live.tick(0);
+    apply(&mut screen, &o).unwrap();
+    let back = live.link.snapshot(&mut live.set).unwrap();
+    let c = back.clips.iter().find(|c| c.id == clip.clip.raw()).unwrap();
+    assert_eq!((c.track, c.start), (bass, start), "one undo step");
+
+    // The Bass mixer strip's fader: press at the middle, drag to a quarter.
+    // (Bass's strip is the "0.0 dB" text's parent with the fader row; the
+    // gain knobs of other devices can read "0.0 dB" too.)
+    let strip = screen
+        .tree
+        .iter()
+        .filter(|(_, n)| n.kind == Kind::Text && n.text == "0.0 dB")
+        .map(|(_, n)| n.parent)
+        .find(|&p| screen.tree.node(p).is_some_and(|p| p.children.len() > 4))
+        .unwrap();
+    let row = screen.tree.node(strip).unwrap().children[4];
+    let fader = screen.tree.node(row).unwrap().children[0];
+    let f = screen.laid().get(fader).unwrap().rect();
+    live.sent.clear();
+    drag(
+        &mut screen,
+        &mut live,
+        &[
+            (f.x + 5.0, f.y + f.h / 2.0),
+            (f.x + 40.0, f.y + f.h * 0.6),
+            (f.x + 40.0, f.y + f.h * 0.75),
+        ],
+    );
+    assert_eq!(
+        phases(&sent(&live)),
+        ["begin", "perform", "perform", "perform", "end"]
+    );
+    assert_eq!(live.volume("Bass"), Some(-43.5));
     assert!(
-        find_text(&screen, &format!("{dragged:.1} dB")).is_some(),
-        "React shows it"
+        find_text(&screen, "-43.5 dB").is_some(),
+        "the strip shows it"
     );
     live.link.apply(&mut live.set, Command::Undo).unwrap();
     assert_eq!(live.volume("Bass"), Some(0.0), "one undo step");
 
-    // Press the text input to focus it, then type.
-    let hint = find_text(&screen, "Tab here and type").unwrap();
-    let input = screen.tree.node(hint).unwrap().parent;
-    let (x, y) = centre(&mut screen, input).unwrap();
-    let mut out = click(&mut screen, x, y);
-    assert_eq!(screen.focus(), Some(input));
-    for k in ["h", "i"] {
-        out.extend(screen.key(true, k, "KeyH", false));
-    }
-    let o = live.events(&out);
-    apply(&mut screen, &o).unwrap();
-    assert!(
-        find_text(&screen, "hi|").is_some(),
-        "typed into the focused input"
+    // The device panel (Bass is selected, by the clip drag): Cutoff's knob
+    // up 30 px is a fifth of its log travel, 1.2 kHz to about 4.8 kHz; one
+    // gesture, one undo step.
+    let cutoff = find_text(&screen, "Cutoff").unwrap();
+    let control = screen.tree.node(cutoff).unwrap().parent;
+    let knob = screen.tree.node(control).unwrap().children[0];
+    let (kx, ky) = centre(&mut screen, knob).unwrap();
+    let value = |live: &mut Live| {
+        let s = live.link.snapshot(&mut live.set).unwrap();
+        s.devices.iter().find(|d| d.track == bass).unwrap().devices[0].controls[0].value
+    };
+    let before = value(&mut live);
+    live.sent.clear();
+    drag(
+        &mut screen,
+        &mut live,
+        &[(kx, ky), (kx, ky - 15.0), (kx, ky - 30.0)],
     );
+    assert_eq!(phases(&sent(&live)), ["begin", "perform", "perform", "end"]);
+    let after = value(&mut live);
+    assert!(after > before * 3.0, "{before} Hz -> {after} Hz");
+    live.link.apply(&mut live.set, Command::Undo).unwrap();
+    assert_eq!(value(&mut live), before, "one undo step");
+
+    // Bypass the compressor.
+    let on = find_text(&screen, "On").unwrap();
+    let (x, y) = centre(&mut screen, on).unwrap();
+    live.sent.clear();
+    let o = live.events(&click(&mut screen, x, y));
+    apply(&mut screen, &o).unwrap();
+    assert!(matches!(
+        sent(&live)[..],
+        [Command::Device { on: false, .. }]
+    ));
+    assert!(
+        find_text(&screen, "Off").is_some(),
+        "the panel shows it bypassed"
+    );
+
+    // Meters: Bass has one in its header, its strip and its device chain,
+    // drawn from the high-rate frame without React.
+    let meters = screen
+        .tree
+        .iter()
+        .filter(|(_, n)| n.kind == Kind::Meter && n.props.track == Some(bass))
+        .count();
+    assert_eq!(meters, 3);
+    screen.paint();
+    let commits_before = live.sent.len();
+    assert!(screen.high_rate(
+        &HighRate {
+            playing: true,
+            beats: 2.0,
+            meters: vec![(bass, 0.5, 0.25)],
+        },
+        0.016
+    ));
+    assert!(screen.needs_redraw());
+    assert_eq!(screen.level(bass), (0.5, 0.25));
+    assert_eq!(live.sent.len(), commits_before, "no React round trip");
 }

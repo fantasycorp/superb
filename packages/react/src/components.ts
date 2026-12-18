@@ -1,9 +1,13 @@
 // React Native-style primitives over the host elements (view, text, image,
 // scroll), plus controls for a session: Fader and Knob drags become one
 // bridge gesture each (begin, perform..., end), so a drag is one undo step.
+// Every primitive accepts Tailwind className (resolved against useTheme())
+// and style (which overrides className).
 
 import { createElement, useRef, useState, type ReactNode } from "react";
 import { flatten, type EventProps, type StyleProp, type UiEvent } from "./host";
+import { cn, tw } from "./tailwind";
+import { useTheme } from "./theme";
 import type { Command } from "../generated/Command";
 import type { Gesture } from "../generated/Gesture";
 import type { Param as ParamId } from "../generated/Param";
@@ -16,6 +20,7 @@ export function sendCommand(c: Command): void {
 }
 
 export type ViewProps = EventProps & {
+  className?: string;
   style?: StyleProp;
   children?: ReactNode;
   /** Tab reaches it and a press focuses it (the renderer draws a ring). */
@@ -25,7 +30,10 @@ export type ViewProps = EventProps & {
 };
 
 /** A box: flexbox layout, background, border, corners, opacity. */
-export const View = (p: ViewProps) => createElement("view", p);
+export function View({ className, style, ...p }: ViewProps) {
+  const theme = useTheme();
+  return createElement("view", { ...p, style: className ? [tw(className, theme), style] : style });
+}
 
 const join = (c: ReactNode): string =>
   c === null || c === undefined || typeof c === "boolean"
@@ -36,15 +44,27 @@ const join = (c: ReactNode): string =>
 
 /** Text: its children joined into one run, styled by color, fontSize,
  * fontWeight, fontFamily, fontStyle, lineHeight, letterSpacing, textAlign. */
-export const Text = ({ children, ...p }: EventProps & { style?: StyleProp; children?: ReactNode; pointerEvents?: "auto" | "none" }) =>
-  createElement("text", { ...p, children: join(children) });
+export function Text({
+  children,
+  className,
+  style,
+  ...p
+}: EventProps & { className?: string; style?: StyleProp; children?: ReactNode; pointerEvents?: "auto" | "none" }) {
+  const theme = useTheme();
+  const base = theme.fontSans ? { fontFamily: theme.fontSans } : undefined;
+  return createElement("text", { ...p, style: [base, className ? tw(className, theme) : undefined, style], children: join(children) });
+}
 
 /** A PNG picture. Without a width and height in its style it takes the
  * file's size (or keeps its aspect ratio when one is given). */
-export const Image = (p: EventProps & { source: string | { uri: string }; style?: StyleProp }) => createElement("image", p);
+export function Image({ className, style, ...p }: EventProps & { source: string | { uri: string }; className?: string; style?: StyleProp }) {
+  const theme = useTheme();
+  return createElement("image", { ...p, style: className ? [tw(className, theme), style] : style });
+}
 
 export type ScrollViewProps = ViewProps & {
   horizontal?: boolean;
+  contentContainerClassName?: string;
   contentContainerStyle?: StyleProp;
   /** The new offset after the wheel scrolled it. */
   onScroll?: (e: UiEvent & { contentOffset: { x: number; y: number } }) => void;
@@ -52,76 +72,117 @@ export type ScrollViewProps = ViewProps & {
 
 /** A view whose content scrolls with the wheel (natively, without a round
  * trip through JS) and is clipped to it. */
-export function ScrollView({ horizontal, contentContainerStyle, onScroll, children, style, ...p }: ScrollViewProps) {
-  const inner = contentContainerStyle
-    ? createElement("view", { style: [{ flexDirection: horizontal ? "row" : "column" }, contentContainerStyle] }, children)
-    : children;
+export function ScrollView({
+  horizontal,
+  contentContainerClassName,
+  contentContainerStyle,
+  onScroll,
+  children,
+  className,
+  style,
+  ...p
+}: ScrollViewProps) {
+  const theme = useTheme();
+  const inner =
+    contentContainerStyle || contentContainerClassName
+      ? createElement(
+          "view",
+          { style: [{ flexDirection: horizontal ? "row" : "column" }, contentContainerClassName ? tw(contentContainerClassName, theme) : undefined, contentContainerStyle] },
+          children,
+        )
+      : children;
   return createElement(
     "scroll",
     {
       ...p,
-      style: [{ flexDirection: horizontal ? "row" : "column" }, style],
+      style: [{ flexDirection: horizontal ? "row" : "column" }, className ? tw(className, theme) : undefined, style],
       onScroll: onScroll && ((e: UiEvent) => onScroll({ ...e, contentOffset: { x: e.dx ?? 0, y: e.dy ?? 0 } })),
     },
     inner,
   );
 }
 
+/** State passed to Pressable's style and children functions. */
 export type PressState = { pressed: boolean; hovered: boolean; focused: boolean };
 
 export type PressableProps = Omit<ViewProps, "style" | "children"> & {
-  onPress?: (e: UiEvent) => void;
-  onPressIn?: (e: UiEvent) => void;
-  onPressOut?: (e: UiEvent) => void;
-  onHoverIn?: (e: UiEvent) => void;
-  onHoverOut?: (e: UiEvent) => void;
+  onPress?: () => void;
+  onPressIn?: () => void;
+  onPressOut?: () => void;
+  onHoverIn?: () => void;
+  onHoverOut?: () => void;
   disabled?: boolean;
-  style?: StyleProp | ((s: PressState) => StyleProp);
-  children?: ReactNode | ((s: PressState) => ReactNode);
+  style?: StyleProp | ((state: PressState) => StyleProp);
+  children?: ReactNode | ((state: PressState) => ReactNode);
 };
 
-/** A press target: onPress fires when a left press is released inside it,
- * or on Enter or Space while it has focus. Style and children may be
- * functions of { pressed, hovered, focused }. */
-export function Pressable({ onPress, onPressIn, onPressOut, onHoverIn, onHoverOut, disabled, style, children, ...p }: PressableProps) {
-  const [s, set] = useState<PressState>({ pressed: false, hovered: false, focused: false });
-  const pressed = useRef(false);
-  const patch = (q: Partial<PressState>) => set((o) => ({ ...o, ...q }));
+/** A box that responds to presses, hover and focus (Enter and Space press
+ * it when focused). Supports hover:/active:/focus: Tailwind variants. */
+export function Pressable({
+  onPress,
+  onPressIn,
+  onPressOut,
+  onHoverIn,
+  onHoverOut,
+  disabled,
+  className,
+  style,
+  children,
+  ...p
+}: PressableProps) {
+  const theme = useTheme();
+  const [pressed, setPressed] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const state: PressState = { pressed, hovered, focused };
+  const s = typeof style === "function" ? style(state) : style;
+  const c = typeof children === "function" ? children(state) : children;
   return createElement(
     "view",
     {
-      focusable: !disabled,
       ...p,
-      style: typeof style === "function" ? style(s) : style,
+      focusable: p.focusable ?? !disabled,
+      style: [className ? tw(className, theme, state) : undefined, s],
       onPointerDown: (e: UiEvent) => {
         if (disabled || e.button !== 0) return;
-        pressed.current = true;
-        patch({ pressed: true });
-        onPressIn?.(e);
+        setPressed(true);
+        onPressIn?.();
+        p.onPointerDown?.(e);
       },
       onPointerUp: (e: UiEvent) => {
-        if (e.button !== 0 || !pressed.current) return;
-        pressed.current = false;
-        patch({ pressed: false });
-        onPressOut?.(e);
-        if (e.inside && !disabled) onPress?.(e);
+        if (disabled) return;
+        if (pressed) {
+          setPressed(false);
+          onPressOut?.();
+          if (e.inside) onPress?.();
+        }
+        p.onPointerUp?.(e);
       },
       onPointerEnter: (e: UiEvent) => {
-        patch({ hovered: true });
-        onHoverIn?.(e);
+        setHovered(true);
+        onHoverIn?.();
+        p.onPointerEnter?.(e);
       },
       onPointerLeave: (e: UiEvent) => {
-        patch({ hovered: false });
-        onHoverOut?.(e);
+        setHovered(false);
+        onHoverOut?.();
+        p.onPointerLeave?.(e);
       },
-      onFocus: () => patch({ focused: true }),
-      onBlur: () => patch({ focused: false }),
+      onFocus: (e: UiEvent) => {
+        setFocused(true);
+        p.onFocus?.(e);
+      },
+      onBlur: (e: UiEvent) => {
+        setFocused(false);
+        setPressed(false);
+        p.onBlur?.(e);
+      },
       onKeyDown: (e: UiEvent) => {
-        if (!disabled && !e.repeat && (e.key === "Enter" || e.key === " ")) onPress?.(e);
+        if (!disabled && (e.key === "Enter" || e.key === " ")) onPress?.();
         p.onKeyDown?.(e);
       },
     },
-    typeof children === "function" ? children(s) : children,
+    c,
   );
 }
 
@@ -133,62 +194,89 @@ export type TextInputProps = {
   maxLength?: number;
   onChangeText?: (text: string) => void;
   onSubmitEditing?: (text: string) => void;
-  onFocus?: (e: UiEvent) => void;
-  onBlur?: (e: UiEvent) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  className?: string;
   style?: StyleProp;
 };
 
-/** One line of text input from the keyboard: printable keys append,
- * Backspace deletes, Enter submits. No selection, cursor movement or IME
- * composition yet. */
-export function TextInput({ value, defaultValue, placeholder, placeholderTextColor, maxLength, onChangeText, onSubmitEditing, onFocus, onBlur, style }: TextInputProps) {
-  const [own, setOwn] = useState(defaultValue ?? "");
+/** One line of editable text (printable keys, Backspace, Enter submits;
+ * selection and IME are a later step). */
+export function TextInput({
+  value,
+  defaultValue = "",
+  placeholder = "",
+  placeholderTextColor,
+  maxLength,
+  onChangeText,
+  onSubmitEditing,
+  onFocus,
+  onBlur,
+  className,
+  style,
+}: TextInputProps) {
+  const theme = useTheme();
+  const [inner, setInner] = useState(defaultValue);
   const [focused, setFocused] = useState(false);
-  const text = value ?? own;
-  const change = (t: string) => {
-    if (maxLength !== undefined && t.length > maxLength) return;
-    if (value === undefined) setOwn(t);
-    onChangeText?.(t);
+  const text = value ?? inner;
+  const set = (next: string) => {
+    const clipped = maxLength === undefined ? next : next.slice(0, maxLength);
+    if (value === undefined) setInner(clipped);
+    onChangeText?.(clipped);
   };
-  const flat = flatten(style);
-  const shown = text || (focused ? "" : (placeholder ?? ""));
+  const flat = flatten([className ? tw(className, theme, { focused }) : undefined, style]);
+  const empty = text.length === 0;
   return createElement(
     "view",
     {
       focusable: true,
-      style: [{ flexDirection: "row", paddingHorizontal: 6, paddingVertical: 4, borderWidth: 1, borderColor: "#3a3f4d", borderRadius: 4 }, style],
-      onFocus: (e: UiEvent) => {
+      style: [
+        {
+          minHeight: 28,
+          paddingHorizontal: 8,
+          paddingVertical: 5,
+          borderRadius: theme.radius,
+          borderWidth: 1,
+          borderColor: focused ? theme.ring : theme.border,
+          backgroundColor: theme.input,
+          justifyContent: "center",
+        },
+        flat,
+      ],
+      onFocus: () => {
         setFocused(true);
-        onFocus?.(e);
+        onFocus?.();
       },
-      onBlur: (e: UiEvent) => {
+      onBlur: () => {
         setFocused(false);
-        onBlur?.(e);
+        onBlur?.();
       },
       onKeyDown: (e: UiEvent) => {
-        const k = e.key ?? "";
-        if (k === "Backspace") change(text.slice(0, -1));
-        else if (k === "Enter") onSubmitEditing?.(text);
-        else if ([...k].length === 1 && !e.mods.ctrl && !e.mods.meta) change(text + k);
+        if (e.mods.ctrl || e.mods.meta) return;
+        if (e.key === "Backspace") {
+          set(text.slice(0, -1));
+        } else if (e.key === "Enter") {
+          onSubmitEditing?.(text);
+        } else if (e.key && e.key.length === 1) {
+          set(text + e.key);
+        }
       },
     },
     createElement("text", {
+      pointerEvents: "none",
       style: {
-        color: text ? (flat.color ?? "#e0e3ea") : (placeholderTextColor ?? "#6b7280"),
-        fontSize: flat.fontSize,
-        fontFamily: flat.fontFamily,
+        color: empty ? (placeholderTextColor ?? theme.mutedForeground) : (flat.color ?? theme.foreground),
+        fontSize: flat.fontSize ?? 13,
+        fontFamily: flat.fontFamily ?? theme.fontSans,
       },
-      children: shown + (focused ? "|" : ""),
+      children: empty ? placeholder : focused ? text + "|" : text,
     }),
   );
 }
 
-export type DragHandlers = {
-  /** The pointer took hold: start one undo step. */
+type DragHandlers = {
   onBegin?: () => void;
-  /** The new value. */
   onChange?: (value: number) => void;
-  /** The pointer let go: end the undo step. */
   onEnd?: () => void;
 };
 
@@ -203,26 +291,50 @@ export type FaderProps = DragHandlers & {
   vertical?: boolean;
   fillColor?: string;
   trackColor?: string;
+  className?: string;
   style?: StyleProp;
 };
 
 /** A fader: a press jumps to the pointer and a drag follows it, captured
  * until release, wherever the pointer goes. Arrow keys nudge it while it has
  * focus. The handlers see begin, every change, then end. */
-export function Fader({ value, min = 0, max = 1, step, vertical, fillColor = "#5b8cff", trackColor = "#2c3140", style, onBegin, onChange, onEnd }: FaderProps) {
+export function Fader({
+  value,
+  min = 0,
+  max = 1,
+  step,
+  vertical,
+  fillColor,
+  trackColor,
+  className,
+  style,
+  onBegin,
+  onChange,
+  onEnd,
+}: FaderProps) {
+  const theme = useTheme();
   const dragging = useRef(false);
   const at = (e: UiEvent) => {
     const t = vertical ? 1 - e.locationY / Math.max(1, e.target.h) : e.locationX / Math.max(1, e.target.w);
     return min + clamp(t, 0, 1) * (max - min);
   };
   const frac = clamp((value - min) / (max - min || 1), 0, 1);
-  const pct = `${(frac * 100).toFixed(2)}%` as const;
+  const pct = (frac * 100).toFixed(2) + "%";
   return createElement(
     "view",
     {
       focusable: true,
       style: [
-        { height: vertical ? 120 : 20, width: vertical ? 20 : 160, borderRadius: 4, backgroundColor: trackColor, overflow: "hidden" },
+        {
+          height: vertical ? 120 : 20,
+          width: vertical ? 20 : 160,
+          borderRadius: theme.radius,
+          backgroundColor: trackColor ?? theme.secondary,
+          borderWidth: 1,
+          borderColor: theme.border,
+          overflow: "hidden",
+        },
+        className ? tw(className, theme) : undefined,
         style,
       ],
       onPointerDown: (e: UiEvent) => {
@@ -250,8 +362,8 @@ export function Fader({ value, min = 0, max = 1, step, vertical, fillColor = "#5
     createElement("view", {
       pointerEvents: "none",
       style: vertical
-        ? { position: "absolute", left: 0, right: 0, bottom: 0, height: pct, backgroundColor: fillColor }
-        : { position: "absolute", top: 0, bottom: 0, left: 0, width: pct, backgroundColor: fillColor },
+        ? { position: "absolute", left: 0, right: 0, bottom: 0, height: pct, backgroundColor: fillColor ?? theme.primary }
+        : { position: "absolute", top: 0, bottom: 0, left: 0, width: pct, backgroundColor: fillColor ?? theme.primary },
     }),
   );
 }
@@ -265,12 +377,28 @@ export type KnobProps = DragHandlers & {
   size?: number;
   color?: string;
   label?: string;
+  className?: string;
   style?: StyleProp;
 };
 
 /** A knob: drag up to raise, down to lower (vertical travel, relative to
  * where the press started), captured until release. */
-export function Knob({ value, min = 0, max = 1, travel = 150, size = 32, color = "#c77dff", label, style, onBegin, onChange, onEnd }: KnobProps) {
+export function Knob({
+  value,
+  min = 0,
+  max = 1,
+  travel = 150,
+  size = 32,
+  color,
+  label,
+  className,
+  style,
+  onBegin,
+  onChange,
+  onEnd,
+}: KnobProps) {
+  const theme = useTheme();
+  const accent = color ?? theme.primary;
   const start = useRef<{ y: number; value: number } | null>(null);
   const frac = clamp((value - min) / (max - min || 1), 0, 1);
   return createElement(
@@ -278,7 +406,17 @@ export function Knob({ value, min = 0, max = 1, travel = 150, size = 32, color =
     {
       focusable: true,
       style: [
-        { width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color, backgroundColor: "#1c1f27", alignItems: "center", justifyContent: "center" },
+        {
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          borderWidth: 1.5,
+          borderColor: accent,
+          backgroundColor: theme.card,
+          alignItems: "center",
+          justifyContent: "center",
+        },
+        className ? tw(className, theme) : undefined,
         style,
       ],
       onPointerDown: (e: UiEvent) => {
@@ -305,16 +443,16 @@ export function Knob({ value, min = 0, max = 1, travel = 150, size = 32, color =
         const r = size / 2 - 7;
         return {
           position: "absolute" as const,
-          left: size / 2 - 2 - 2 + Math.sin(a) * r,
-          top: size / 2 - 2 - 2 - Math.cos(a) * r,
+          left: size / 2 - 2 - 1.5 + Math.sin(a) * r,
+          top: size / 2 - 2 - 1.5 - Math.cos(a) * r,
           width: 4,
           height: 4,
           borderRadius: 2,
-          backgroundColor: color,
+          backgroundColor: accent,
         };
       })(),
     }),
-    label ? createElement("text", { pointerEvents: "none", style: { color: "#e0e3ea", fontSize: 9 }, children: label }) : null,
+    label ? createElement("text", { pointerEvents: "none", style: { color: theme.foreground, fontSize: 9, fontFamily: theme.fontSans }, children: label }) : null,
   );
 }
 
@@ -340,19 +478,39 @@ function useGesture(value: number, command: (g: Gesture) => Command) {
 }
 
 /** A track's volume fader, in dB (-60 to +6). One drag, one undo step. */
-export function Volume({ track, db, style, fillColor }: { track: number; db: number; style?: StyleProp; fillColor?: string }) {
+export function Volume({ track, db, className, style, fillColor }: { track: number; db: number; className?: string; style?: StyleProp; fillColor?: string }) {
   const g = useGesture(db, (gesture) => ({ type: "volume", track, gesture }));
-  return createElement(Fader, { min: -60, max: 6, step: 0.5, style, fillColor, ...g });
+  return createElement(Fader, { min: -60, max: 6, step: 0.5, className, style, fillColor, ...g });
 }
 
 /** A track's pan knob (-1 left to +1 right). One drag, one undo step. */
-export function Pan({ track, pan, size }: { track: number; pan: number; size?: number }) {
+export function Pan({ track, pan, size, className, style }: { track: number; pan: number; size?: number; className?: string; style?: StyleProp }) {
   const g = useGesture(pan, (gesture) => ({ type: "pan", track, gesture }));
-  return createElement(Knob, { min: -1, max: 1, size, color: "#3ddc84", ...g });
+  return createElement(Knob, { min: -1, max: 1, size, className, style, ...g });
 }
 
 /** A device or instrument parameter knob. One drag, one undo step. */
-export function Param({ param, value, min = 0, max = 1, label, size }: { param: ParamId; value: number; min?: number; max?: number; label?: string; size?: number }) {
+export function Param({
+  param,
+  value,
+  min = 0,
+  max = 1,
+  label,
+  size,
+  className,
+  style,
+}: {
+  param: ParamId;
+  value: number;
+  min?: number;
+  max?: number;
+  label?: string;
+  size?: number;
+  className?: string;
+  style?: StyleProp;
+}) {
   const g = useGesture(value, (gesture) => ({ type: "param", param, gesture }));
-  return createElement(Knob, { min, max, label, size, ...g });
+  return createElement(Knob, { min, max, label, size, className, style, ...g });
 }
+
+export { cn };

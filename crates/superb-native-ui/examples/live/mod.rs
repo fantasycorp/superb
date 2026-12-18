@@ -10,15 +10,17 @@
 
 #![allow(dead_code)]
 
-use superb::bridge::{self, Bridge, Command, Event, Gesture};
+use superb::bridge::{self, Bridge, Command, Event, Frame, Gesture};
 use superb::prelude::*;
 use superb_native_ui::hermes::Engine;
-use superb_native_ui::{Kind, Screen, UiEvent};
+use superb_native_ui::{HighRate, Kind, Screen, UiEvent};
 
 /// Commits for the screen, and whether React wants a frame soon.
 pub struct Out {
     pub commits: Vec<String>,
     pub animate: bool,
+    /// Meters and the playhead now (from ticks and frames).
+    pub high_rate: Option<HighRate>,
 }
 
 pub struct Live {
@@ -94,7 +96,20 @@ impl Live {
         if let Err(e) = self.js.call("__superbTick", &ms.to_string()) {
             eprintln!("tick failed: {e}");
         }
-        self.settle()
+        let mut out = self.settle();
+        out.high_rate = Some(self.high_rate());
+        out.animate |= out.high_rate.as_ref().is_some_and(|f| f.playing);
+        out
+    }
+
+    /// The bridge's high-rate frame: playhead and peaks since the last one.
+    pub fn high_rate(&mut self) -> HighRate {
+        let f = Frame::decode(self.link.frame(&self.set)).unwrap_or_default();
+        HighRate {
+            playing: f.playing,
+            beats: f.beats,
+            meters: f.meters,
+        }
     }
 
     /// Runs the animation frame callbacks React asked for.
@@ -102,7 +117,10 @@ impl Live {
         if let Err(e) = self.js.call("__superbAnimationFrame", &ms.to_string()) {
             eprintln!("frame failed: {e}");
         }
-        self.settle()
+        let mut out = self.settle();
+        out.high_rate = Some(self.high_rate());
+        out.animate |= out.high_rate.as_ref().is_some_and(|f| f.playing);
+        out
     }
 
     /// Applies what React sent, sends back what changed, until quiet.
@@ -110,6 +128,7 @@ impl Live {
         let mut out = Out {
             commits: Vec::new(),
             animate: false,
+            high_rate: None,
         };
         for _ in 0..8 {
             let o = self.js.take();

@@ -26,7 +26,7 @@ pub mod window;
 
 pub use layout::{Laid, Text};
 pub use paint::{Color, Painter, VelloPainter};
-pub use screen::{Mods, Screen, Target, UiEvent};
+pub use screen::{HighRate, Mods, Screen, Target, UiEvent};
 pub use tree::{Kind, Op, Style, Tree};
 
 /// A small transport bar and track list as ops, close to the tree the React

@@ -21,7 +21,9 @@
 //! - Pressing a focusable node focuses it; pressing elsewhere blurs. Tab and
 //!   Shift-Tab move focus through focusable nodes in paint order. Other keys
 //!   go to the focused node's path as `keydown` / `keyup`.
-//! - Only commits, a resize, scrolling and focus changes need a new frame.
+//! - Only commits, a resize, scrolling and focus changes need a new frame,
+//!   and the high-rate frame ([`Screen::high_rate`]) when a meter or the
+//!   playhead on screen moves.
 
 use crate::layout::{self, Extra, Laid, Text};
 use crate::paint::{self, Paint, VelloPainter};
@@ -116,6 +118,22 @@ impl UiEvent {
     }
 }
 
+/// The high-rate frame a window feeds the screen (from
+/// `superb::bridge::Frame`): the playhead and each track's peak since the
+/// last frame. Meters and the playhead are drawn from it without React.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HighRate {
+    /// The transport is running.
+    pub playing: bool,
+    /// The playhead, in beats.
+    pub beats: f64,
+    /// Each track's raw id with its left and right peak (linear).
+    pub meters: Vec<(u64, f32, f32)>,
+}
+
+/// How fast a meter falls, in dB a second.
+pub const METER_FALL_DB: f32 = 24.0;
+
 struct Capture {
     path: Vec<u32>,
     button: u8,
@@ -139,6 +157,9 @@ pub struct Screen {
     capture: Option<Capture>,
     mods: Mods,
     paints: u64,
+    levels: HashMap<u64, (f32, f32)>,
+    beats: f64,
+    playing: bool,
 }
 
 impl Default for Screen {
@@ -157,6 +178,9 @@ impl Default for Screen {
             capture: None,
             mods: Mods::default(),
             paints: 0,
+            levels: HashMap::new(),
+            beats: 0.0,
+            playing: false,
         }
     }
 }
@@ -227,6 +251,8 @@ impl Screen {
         let extra = Paint {
             focus: self.focus,
             images: Some(&self.images),
+            meters: Some(&self.levels),
+            beats: self.beats,
         };
         paint::paint_with(&self.tree, laid, &extra, &mut painter);
         self.dirty = false;
@@ -239,6 +265,92 @@ impl Screen {
     pub fn scene(&mut self, width: f32, height: f32, scale: f64) -> vello::Scene {
         self.resize(width, height, scale);
         self.paint()
+    }
+
+    /// What the meters and playheads on screen show: each meter's two
+    /// fractions and each playhead's x, to compare frames.
+    fn shown(&mut self) -> Vec<f32> {
+        self.laid();
+        let laid = self.laid.as_ref().expect("laid out");
+        let mut out = Vec::new();
+        for b in &laid.boxes {
+            let Some(n) = self.tree.node(b.id) else {
+                continue;
+            };
+            match n.kind {
+                Kind::Meter => {
+                    let (l, r) = n
+                        .props
+                        .track
+                        .and_then(|t| self.levels.get(&t))
+                        .copied()
+                        .unwrap_or((0.0, 0.0));
+                    out.push(paint::meter_fraction(l) * b.h.max(b.w));
+                    out.push(paint::meter_fraction(r) * b.h.max(b.w));
+                }
+                Kind::Playhead => out.push(paint::playhead_x(&n.props, b.x, self.beats)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Takes a high-rate frame, `dt` seconds after the last one: meters
+    /// show the new peak or fall at [`METER_FALL_DB`] a second, whichever is
+    /// higher, and the playhead moves. Needs a redraw only when a meter or
+    /// playhead on screen moved by a quarter pixel or more. Returns whether
+    /// they are still moving (playing, or a meter still falling), so the
+    /// window keeps asking for frames.
+    pub fn high_rate(&mut self, frame: &HighRate, dt: f32) -> bool {
+        let before = self.shown();
+        let fall = 10f32.powf(-METER_FALL_DB * dt.max(0.0) / 20.0);
+        let mut next: HashMap<u64, (f32, f32)> = HashMap::new();
+        for (track, l, r) in &frame.meters {
+            let (ol, or) = self.levels.get(track).copied().unwrap_or((0.0, 0.0));
+            let held = |new: f32, old: f32| {
+                let v = new.max(old * fall);
+                if v < 1e-4 {
+                    0.0
+                } else {
+                    v
+                }
+            };
+            next.insert(*track, (held(*l, ol), held(*r, or)));
+        }
+        self.levels = next;
+        self.beats = frame.beats;
+        self.playing = frame.playing;
+        let after = self.shown();
+        let moved = before.len() != after.len()
+            || before
+                .iter()
+                .zip(&after)
+                .any(|(a, b)| (a - b).abs() >= 0.25);
+        if moved {
+            self.dirty = true;
+        }
+        let seen: Vec<u64> = self
+            .tree
+            .iter()
+            .filter(|(_, n)| n.kind == Kind::Meter)
+            .filter_map(|(_, n)| n.props.track)
+            .collect();
+        self.playing
+            || seen.iter().any(|t| {
+                self.levels
+                    .get(t)
+                    .is_some_and(|(l, r)| *l > 0.0 || *r > 0.0)
+            })
+    }
+
+    /// A track's meter level now (linear, left and right).
+    pub fn level(&self, track: u64) -> (f32, f32) {
+        self.levels.get(&track).copied().unwrap_or((0.0, 0.0))
+    }
+
+    /// The playhead from the last high-rate frame, in beats.
+    pub fn beats(&self) -> f64 {
+        self.beats
     }
 
     fn load_images(&mut self) {
@@ -676,6 +788,59 @@ mod tests {
         let down = s.pointer_down(0);
         assert_eq!(down[0].kind, "blur");
         assert_eq!(s.focus(), None);
+    }
+
+    #[test]
+    fn meters_and_the_playhead_redraw_only_when_they_move() {
+        let mut s = Screen::default();
+        s.resize(400.0, 200.0, 1.0);
+        s.commit(
+            r#"[
+            {"op":"create","id":1,"kind":"meter","style":{"width":8,"height":100},"props":{"track":7}},
+            {"op":"create","id":2,"kind":"playhead","style":{"width":300,"height":50},"props":{"beat0":0,"pxPerBeat":20}},
+            {"op":"append","parent":0,"child":1},
+            {"op":"append","parent":0,"child":2}
+        ]"#,
+        )
+        .unwrap();
+        s.paint();
+        let frame = |playing, beats, peak| HighRate {
+            playing,
+            beats,
+            meters: vec![(7, peak, peak), (8, 1.0, 1.0)],
+        };
+        // Silence while stopped: nothing moves, nothing to draw.
+        assert!(!s.high_rate(&frame(false, 0.0, 0.0), 0.016));
+        assert!(!s.needs_redraw());
+        // A peak: the meter jumps, the screen needs a frame.
+        assert!(s.high_rate(&frame(false, 0.0, 0.5), 0.016));
+        assert!(s.needs_redraw());
+        assert_eq!(s.level(7), (0.5, 0.5));
+        s.paint();
+        // Then it falls at 24 dB a second rather than dropping at once.
+        assert!(s.high_rate(&frame(false, 0.0, 0.0), 0.5));
+        let db = 20.0 * s.level(7).0.log10();
+        assert!((db - (-6.02 - 12.0)).abs() < 0.01, "{db}");
+        assert!(s.needs_redraw());
+        s.paint();
+        // A track with no meter on screen (8) changes nothing drawn, and a
+        // playhead move under a quarter pixel neither.
+        let mut f = frame(true, 0.01, 0.0);
+        f.meters.retain(|m| m.0 == 8);
+        s.levels.clear();
+        s.paint();
+        assert!(s.high_rate(&f, 0.0), "playing keeps frames coming");
+        assert!(!s.needs_redraw(), "0.2 px of playhead and an unseen meter");
+        f.beats = 1.0;
+        s.high_rate(&f, 0.0);
+        assert!(s.needs_redraw(), "the playhead moved 20 px");
+        assert_eq!(
+            crate::paint::playhead_x(&s.tree.node(2).unwrap().props, 0.0, 1.0),
+            20.0
+        );
+        // Stopped and silent again: the window may stop asking for frames.
+        s.paint();
+        assert!(!s.high_rate(&HighRate::default(), 1.0));
     }
 
     #[test]

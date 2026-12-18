@@ -53,6 +53,9 @@ SuperbHermes *superb_hermes_new(superb_text_fn commit, superb_text_fn log,
                     // Bundlers emit per-iteration let closures and classes.
                     .withEnableBlockScoping(true)
                     .withES6Class(true)
+                    // Lazy compilation of a large bundle with block scoping crashes
+                    // in JSParserImpl::parseLazyFunction; compile it once, up front.
+                    .withCompilationMode(::hermes::vm::ForceEagerCompilation)
                     .build();
   auto *h = new SuperbHermes{facebook::hermes::makeHermesRuntime(config),
                              commit, log, send, take, frame, user, {}};

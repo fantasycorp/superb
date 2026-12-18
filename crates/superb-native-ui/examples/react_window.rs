@@ -56,6 +56,7 @@ fn main() -> std::result::Result<(), String> {
     let reply = |o: Out| Reply {
         commits: o.commits,
         animate: o.animate,
+        high_rate: o.high_rate,
     };
     let handler: window::Handler = Box::new(move |input| {
         let live = live.get();
@@ -74,8 +75,8 @@ fn main() -> std::result::Result<(), String> {
         handler: Some(handler),
     };
     if parented {
-        window::parented("Superb host (React editor)", 640.0, 320.0, content, close)
+        window::parented("Superb host (React editor)", 1100.0, 720.0, content, close)
     } else {
-        window::standalone("Superb React", 640.0, 320.0, content, close)
+        window::standalone("Superb React", 1100.0, 720.0, content, close)
     }
 }

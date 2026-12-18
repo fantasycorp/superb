@@ -57,7 +57,15 @@ export type Style = {
   left?: Dim;
   overflow?: "visible" | "hidden" | "scroll";
   borderWidth?: number;
+  borderTopWidth?: number;
+  borderRightWidth?: number;
+  borderBottomWidth?: number;
+  borderLeftWidth?: number;
   borderColor?: string;
+  borderTopColor?: string;
+  borderRightColor?: string;
+  borderBottomColor?: string;
+  borderLeftColor?: string;
   borderRadius?: number;
   backgroundColor?: string;
   opacity?: number;
@@ -81,8 +89,16 @@ export function flatten(s: StyleProp): Style {
   return s as Style;
 }
 
-export type Kind = "view" | "text" | "image" | "scroll";
-type NativeProps = { focusable?: boolean; pointerEventsNone?: boolean; source?: string };
+export type Kind = "view" | "text" | "image" | "scroll" | "meter" | "playhead";
+type NativeProps = {
+  focusable?: boolean;
+  pointerEventsNone?: boolean;
+  source?: string;
+  track?: number;
+  meterColors?: [string, string, string];
+  beat0?: number;
+  pxPerBeat?: number;
+};
 
 export type Op =
   | { op: "create"; id: number; kind: Kind; style: Style; text?: string; props?: NativeProps }
@@ -156,6 +172,14 @@ export type HostProps = EventProps & {
   focusable?: boolean;
   pointerEvents?: "auto" | "none";
   source?: string | { uri: string };
+  /** A meter's track. */
+  track?: number;
+  /** Optional [low, mid, high] CSS colours for a meter's bands. */
+  meterColors?: [string, string, string];
+  /** A playhead's beat at its left edge. */
+  beat0?: number;
+  /** A playhead's pixels a beat. */
+  pxPerBeat?: number;
 };
 
 const names: Record<NativeEvent["type"], keyof EventProps> = {
@@ -191,6 +215,10 @@ const native = (p: HostProps): NativeProps => {
   if (p.focusable) n.focusable = true;
   if (p.pointerEvents === "none") n.pointerEventsNone = true;
   if (p.source) n.source = typeof p.source === "string" ? p.source : p.source.uri;
+  if (p.track !== undefined) n.track = p.track;
+  if (p.meterColors !== undefined) n.meterColors = p.meterColors;
+  if (p.beat0 !== undefined) n.beat0 = p.beat0;
+  if (p.pxPerBeat !== undefined) n.pxPerBeat = p.pxPerBeat;
   return n;
 };
 
@@ -210,8 +238,8 @@ function make(kind: Kind, props: HostProps, text?: string): Instance {
   return inst;
 }
 
-const kindOf = (type: string): Kind =>
-  type === "text" || type === "image" || type === "scroll" ? type : "view";
+const kinds = new Set<string>(["text", "image", "scroll", "meter", "playhead"]);
+const kindOf = (type: string): Kind => (kinds.has(type) ? (type as Kind) : "view");
 
 let priority = 32; // DefaultEventPriority
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -325,7 +353,7 @@ export function dispatch(events: NativeEvent[]): void {
   }
 }
 
-export type Root = { render(node: ReactNode): void };
+export type Root = { render(node: ReactNode): void; unmount(): void };
 
 /** A root that sends each commit's ops to `send` (by default the native
  * renderer's __superbCommit), and takes the renderer's input through
@@ -340,6 +368,10 @@ export function createRoot(send?: (ops: Op[]) => void): Root {
   return {
     render(node) {
       reconciler.updateContainerSync(node, root, null, null);
+      reconciler.flushSyncWork();
+    },
+    unmount() {
+      reconciler.updateContainerSync(null, root, null, null);
       reconciler.flushSyncWork();
     },
   };

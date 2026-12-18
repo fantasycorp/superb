@@ -202,7 +202,8 @@ track pieces like the egui atoms have today, as short components people
 can copy and change. Built so far (step 5, section 9): `View`, `Text`,
 `Image`, `Pressable`, `ScrollView`, `TextInput` (without IME),
 `Fader` and `Knob`, with `Volume`, `Pan` and `Param` bound to the
-bridge.
+bridge. Step 6 (section 9) added the DAW and plugin components, the
+session hooks, and native `Meter` and `Playhead`.
 
 ## 2. The native renderer
 
@@ -412,8 +413,8 @@ Each step leaves the tree green.
 | 2 | **The `bridge` feature** (done Dec 16) | `superb::bridge` behind `bridge`, off by default: `attach` / `detach`, snapshots with revisions, change events, typed commands and decoding, gestures, the binary high-rate channel, generated TS types with a drift test, one bridge per instance; a test that the default build compiles none of it | L |
 | 3 | **Renderer spike** (spike done Dec 16; hosts and other OSes open) | `baseview` + `wgpu` + `taffy` + `parley` drawing boxes and text in a real plugin window in Live, Logic and Reaper on macOS, Windows and Linux, and in a browser canvas; decide vello vs skia | M |
 | 4 | **JS engine** (done Dec 16) | embed Hermes (prebuilt per platform), measure startup and memory per instance | S |
-| 5 | **Reconciler and primitives** (done Dec 16, uncommitted) | a custom `react-reconciler` sending tree ops to Rust; `View`, `Text`, `Image`, `Pressable`; the flexbox style subset; input, hit-testing, drag, focus | L |
-| 6 | **DAW and plugin components** | `Play`, `Arm`, `Tempo`, `Knob`, `Fader`, `Meter`, `Lane`, `Arrangement`; beats-to-pixels and clip hit testing on the React side; high-rate visuals drawn by Rust; the hooks | L |
+| 5 | **Reconciler and primitives** (done Dec 16, committed as 03ba3a4) | a custom `react-reconciler` sending tree ops to Rust; `View`, `Text`, `Image`, `Pressable`; the flexbox style subset; input, hit-testing, drag, focus | L |
+| 6 | **DAW and plugin components** (done Dec 17, uncommitted) | `Play`, `Arm`, `Tempo`, `Knob`, `Fader`, `Meter`, `Lane`, `Arrangement`; beats-to-pixels and clip hit testing on the React side; high-rate visuals drawn by Rust; the hooks | L |
 | 7 | **Plugin editors** | VST3 export opens the React UI in the host window; then AU | L |
 | 8 | **Browser build** | the renderer as WASM drawing into a `<canvas>`; `@superb/react/web`; the hidden DOM layer for accessibility and IME | L |
 | 9 | **Hard parts** | text input and IME, accessibility (AccessKit), HiDPI, CI on all three OSes | L |
@@ -447,10 +448,15 @@ measures startup and memory per instance).
 3. ~~**Type generator:** `ts-rs` or `specta`?~~ **Chosen: ts-rs** (Dec 16;
    stable, MIT, follows the serde attributes; specta 2 is a release
    candidate).
-4. **Styling:** how much CSS-like styling (flexbox only, or grid, shadows,
-   transforms)?
-5. **Styled set:** ship `@superb/react/styled` with a Live-like look, or
-   only unstyled primitives plus examples?
+4. ~~**Styling:** how much CSS-like styling (flexbox only, or grid, shadows,
+   transforms)?~~ **Decided: Tailwind `className` utilities + `Style` props**
+   (Dec 17; flexbox, per-side borders, spacing, typography, arbitrary values,
+   opacity modifiers and `hover:` / `active:` / `focus:` state variants).
+5. ~~**Styled set:** ship `@superb/react/styled` with a Live-like look, or
+   only unstyled primitives plus examples?~~ **Decided: shadcn-extended
+   semantic tokens + themed DAW/plugin components** (Dec 17; `ThemeProvider`
+   with `themes.dark` and `themes.hardware` presets, plus `cn`/`cva` and
+   headless hooks so custom looks stay short).
 6. **Hosted third-party plugins:** editors for exported plugins only, or
    also show the editors of hosted third-party plugins (their own native
    windows) inside a Superb app?
@@ -649,3 +655,90 @@ docs).
   the new UI (`screencapture` cannot read a window while the screen is
   locked, so `~/superb-window-react.png` is the same screen rendered
   offscreen by `examples/react.rs`), Windows and Linux, plugin hosts.
+
+**Dec 17, 2026 (step 6: DAW and plugin components; uncommitted).**
+- **Components** in `@superb/react`, short and readable:
+  - `Transport`: `Play` (Play/Pause), `Stop`, `Loop`, `Record` when
+    `record` is set, `Tempo` (vertical drag, 0.5 BPM per point, 0.1 with
+    Shift, one gesture), `Clock` (position and meter), Undo and Redo, and
+    `children`.
+  - `TrackList` / `TrackHeader`: colour bar, name, `Mute`, `Solo`, `Arm`
+    when asked, a horizontal `Meter`; a press selects the track.
+  - `Mixer` / `MixerStrip`: name, pan knob with L/C/R text, vertical
+    volume fader beside a `Meter`, the dB value, M and S.
+  - `Arrangement`: a `ScrollView` holding the `Ruler`, the grid, clips
+    (with their notes, coloured by track), track headers on top and a
+    `Playhead`. A press on the ruler seeks to the nearest beat; a clip
+    drag shows the clip where it would land and sends one `moveClip` on
+    release, snapped to beats (Alt: free); a press on a lane or header
+    selects. Geometry is `geometry.ts`, a port of
+    `superb::state::geometry` (`LANES`, `xOf`, `beatAt`, `clips`, `hit`,
+    `ClipDrag`), so clip rectangles match the Rust side.
+  - Plugin: `DeviceChain` (a track's devices), `DevicePanel` (name, kind,
+    an On/Off bypass switch for inserts, knobs wrapped in rows, "No
+    controls yet" or "Bypassed", an optional meter) and `Control` (knob,
+    label, value; log scale for log controls; one `param` gesture per
+    drag, so one undo step).
+  - Hooks: `connect()`, `useSnapshot`, `useTransport`, `useTracks`,
+    `useTrack`, `useDevices`, `useSelection` / `select` (the first track
+    by default). Events with a revision gap ask the bridge to resync.
+- **High-rate visuals in Rust.** `meter` and `playhead` nodes; the host
+  passes `HighRate { playing, beats, meters }` from the bridge frame.
+  Meters hold the peak and fall 24 dB a second, on a -60 to +6 dB scale.
+  A frame redraws only when a meter or the playhead on screen moved at
+  least a quarter of a point, and never goes through React.
+- **Hermes** compiles bundles eagerly: lazy compilation of the larger
+  bundle, with block scoping, crashed in the parser.
+- **Undo fix** in `superb`: with no audio device driving the engine, undo
+  and redo restored the memory but not the mixer built earlier, so live
+  instrument parameters stayed at the value from before the undo. They now
+  sync the live controls from the memory when the rebuild is deferred.
+- **Demo**: transport, arrangement, a row of mixer strips and the selected
+  track's device chain. Arm and Record are left out of the demo so it
+  does not ask for microphone access. The built-in Compressor shows its
+  controls once the mixer is built (the window opens the default output).
+- **Tests**: `packages/react/test` (16 bun tests: geometry parity and clip
+  drags, the components through the reconciler's mirror tree, commands
+  sent); `superb-native-ui` unit tests for the meter scale and for
+  meters and the playhead redrawing only when they move; the end-to-end
+  `tests/react_bundle.rs` with the real bundle: clip rectangles match
+  Rust's `Arrangement`, a ruler press at beat 8.3 seeks to beat 8, a clip
+  drag 24 beats and two rows sends one `MoveClip` and undo restores it,
+  the mixer strip fader drag is one gesture and one undo step, the Cutoff
+  knob drag is one gesture and one undo step, bypass shows Off, and the
+  three Bass meters follow the high-rate frame with no React round trip.
+- Not verified: dragging and undo by hand in the step 6 window (left
+  running for Joe), plugin hosts, Windows and Linux.
+
+**Dec 17, 2026 (Tailwind `className` + shadcn-extended theme system; uncommitted).**
+- **Native renderer (`superb-native-ui`):** per-side border widths and
+  colours (`borderTopWidth` / `Right` / `Bottom` / `Left` and matching
+  colours, passed to taffy and painted per edge when non-uniform), and
+  optional `meterColors: [low, mid, high]` on `meter` nodes so meters follow
+  the active theme.
+- **shadcn-extended theme (`packages/react/src/theme.ts`):** `Theme` with
+  shadcn/ui's semantic tokens (`background`, `foreground`, `card`,
+  `popover`, `primary`, `secondary`, `muted`, `accent`, `destructive`,
+  `border`, `input`, `ring`, `radius`) plus audio extensions (`meterLow`,
+  `meterMid`, `meterHigh`, `meterBackground`, `playhead`, `tracks`,
+  `fontSans`, `fontMono`). `ThemeProvider` (accepts full presets or partial
+  overrides), `useTheme`, and built-in presets `themes.dark` (default) and
+  `themes.hardware` (warm stone/ivory/ink/burnt-orange/cobalt/olive light
+  studio look).
+- **Tailwind utility resolver (`packages/react/src/tailwind.ts`):** `cn`,
+  `cva`, `withAlpha`, and cached `tw(className, theme, state?)` supporting
+  flex/layout, 4 px spacing and sizing scale, fractions, per-side borders,
+  radii scaled from `theme.radius`, typography, opacity, all shadcn
+  semantic colour tokens, core Tailwind palettes, opacity modifiers
+  (`bg-primary/20`), arbitrary values (`w-[120px]`, `bg-[#f4f1ea]`,
+  `text-[13px]`), and `hover:` / `active:` / `focus:` variants. Wired onto
+  every primitive and high-level component (`style` overrides `className`).
+- **Refactored step 6 components and headless hooks:** all DAW and plugin
+  components read `useTheme()` + Tailwind `className` and accept `className`
+  and `style` overrides; `Button` supports shadcn-style variants (`default`,
+  `secondary`, `outline`, `ghost`, `destructive`). Exported headless hooks
+  `useDrag`, `useTempoDrag`, `useClipDrag`, and `hit`.
+- **Dogfood proof:** restyling the demo by hand before this pass took 426
+  lines; with `ThemeProvider` + Tailwind + themed components,
+  `packages/react/demo/hermes.tsx` is back down to 49 lines, including a
+  live Hardware / Dark theme switcher button.

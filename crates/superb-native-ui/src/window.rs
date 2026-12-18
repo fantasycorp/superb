@@ -10,7 +10,7 @@
 //! while the handler says an animation is running. Idle, it does no work
 //! beyond a 10 Hz tick that lets the handler poll its sources.
 
-use crate::{Mods, Screen, UiEvent};
+use crate::{HighRate, Mods, Screen, UiEvent};
 use baseview::{
     Event, EventStatus, HandlerError, MouseButton, MouseEvent, ScrollDelta, TimerHandle, Window,
     WindowContext, WindowHandler, WindowSettings, WindowSize,
@@ -46,6 +46,8 @@ pub struct Reply {
     pub commits: Vec<String>,
     /// Whether to draw another frame soon (an animation is running).
     pub animate: bool,
+    /// The high-rate frame (meters, playhead), when the handler has one.
+    pub high_rate: Option<HighRate>,
 }
 
 /// The content's logic: a React runtime, or a plain function.
@@ -75,6 +77,7 @@ pub struct View {
     gpu: RefCell<Gpu>,
     handler: RefCell<Option<Handler>>,
     animate: Cell<bool>,
+    last_high_rate: Cell<Instant>,
     close_at: Option<Instant>,
     closing: Cell<bool>,
     frames: Cell<u32>,
@@ -164,6 +167,7 @@ impl View {
             }),
             handler: RefCell::new(handler),
             animate: Cell::new(false),
+            last_high_rate: Cell::new(Instant::now()),
             close_at: close_after.map(|d| Instant::now() + d),
             closing: Cell::new(false),
             frames: Cell::new(0),
@@ -187,6 +191,7 @@ impl View {
             Some(h) => h(input),
             None => Reply::default(),
         };
+        let mut moving = false;
         {
             let mut screen = self.screen.borrow_mut();
             for c in &reply.commits {
@@ -194,8 +199,12 @@ impl View {
                     eprintln!("[{}] bad commit: {e}", self.label);
                 }
             }
+            if let Some(f) = &reply.high_rate {
+                let dt = self.last_high_rate.replace(Instant::now()).elapsed();
+                moving = screen.high_rate(f, dt.as_secs_f32().min(0.25));
+            }
         }
-        self.animate.set(reply.animate);
+        self.animate.set(reply.animate || moving);
     }
 
     fn send(&self, events: Vec<UiEvent>) {

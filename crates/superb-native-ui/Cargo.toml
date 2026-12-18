@@ -47,7 +47,7 @@ objc2-foundation = { version = "0.3", optional = true, default-features = false,
 
 [dev-dependencies]
 # The React example drives a real session through the bridge.
-superb = { path = "../..", default-features = false, features = ["bridge", "devices"] }
+superb = { path = "../..", default-features = false, features = ["bridge", "devices", "geometry"] }
 
 [[example]]
 name = "react"

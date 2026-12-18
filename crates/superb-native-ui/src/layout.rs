@@ -320,7 +320,10 @@ fn style_of(tree: &Tree, id: u32, root: Option<(f32, f32)>) -> Style {
     if let Some(f) = s.flex.filter(|f| *f > 0.0) {
         (grow, shrink, basis) = (f, 1.0, Dimension::length(0.0));
     }
-    let border = s.border_width.unwrap_or(0.0);
+    let bt = s.border_top_width.or(s.border_width).unwrap_or(0.0);
+    let br = s.border_right_width.or(s.border_width).unwrap_or(0.0);
+    let bb = s.border_bottom_width.or(s.border_width).unwrap_or(0.0);
+    let bl = s.border_left_width.or(s.border_width).unwrap_or(0.0);
     Style {
         display: if s.display == Some(tree::Display::None) {
             taffy::Display::None
@@ -366,7 +369,12 @@ fn style_of(tree: &Tree, id: u32, root: Option<(f32, f32)>) -> Style {
             bottom: lp(pb),
             left: lp(pl),
         },
-        border: taffy::Rect::length(border),
+        border: taffy::Rect {
+            top: LengthPercentage::length(bt),
+            right: LengthPercentage::length(br),
+            bottom: LengthPercentage::length(bb),
+            left: LengthPercentage::length(bl),
+        },
         gap: Size {
             width: LengthPercentage::length(s.column_gap.or(s.gap).unwrap_or(0.0)),
             height: LengthPercentage::length(s.row_gap.or(s.gap).unwrap_or(0.0)),
@@ -452,7 +460,7 @@ fn build(
                 .new_leaf_with_context(style, Some(Measure::Image(size.0, size.1)))
                 .expect("leaf")
         }
-        Kind::View | Kind::Scroll => {
+        Kind::View | Kind::Scroll | Kind::Meter | Kind::Playhead => {
             let kids: Vec<NodeId> = node
                 .children
                 .iter()

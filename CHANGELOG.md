@@ -303,6 +303,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   operating system's error kind), `Format`, `DeviceNotFound`, `Device`,
   `MissingAudio`, `InvalidState` and `Unsupported`.
 
+- `@superb/react` DAW and plugin components (step 6 of
+  `docs/design/react.md`): `Transport` (`Play`, `Stop`, `Loop`, optional
+  `Record`, `Tempo` dragged vertically, half a BPM per point or a tenth
+  with Shift, as one gesture, `Clock` with the bar.beat.tick position and
+  the meter, Undo and Redo), `TrackList` / `TrackHeader` (colour, name,
+  `Mute`, `Solo`, optional `Arm`, a horizontal meter; a press selects the
+  track), `Mixer` / `MixerStrip` (name, pan knob, vertical volume fader
+  beside a meter, the dB value, M and S), `Arrangement` (a `ScrollView`
+  with the `Ruler`, the beat grid, clips with their notes, and the
+  playhead; a press on the ruler seeks to the nearest beat, a clip drag
+  shows a preview and sends one `moveClip` on release, snapped to beats
+  unless Alt is held, and a press on a lane selects), and plugin panels
+  `DeviceChain`, `DevicePanel` and `Control` (a knob per control, on a log
+  scale for log controls such as Hz, one parameter gesture per drag; an
+  On/Off bypass switch for inserts; an optional meter). Hooks:
+  `useSnapshot`, `useTransport`, `useTracks`, `useTrack`, `useDevices`,
+  `useSelection` / `select`, and `connect()` to take the bridge's snapshot
+  and events. `geometry` mirrors `superb::state::geometry` on the React
+  side (lanes, beats to pixels, clip rectangles and notes, hit testing,
+  `ClipDrag`). `Meter` and `Playhead` are native nodes the renderer draws
+  from the bridge's high-rate frame, so meters and the playhead move
+  without re-rendering React. The demo (`examples/react_window`) shows the
+  transport, the arrangement, the mixer and the selected track's devices.
+  `src/install.ts` must be the first import of a Hermes bundle (it
+  installs timers before React's scheduler loads). `Root.unmount()`.
+- The native renderer (`superb-native-ui`) has `meter` and `playhead`
+  nodes. A meter draws a track's left and right peaks on a -60 to +6 dB
+  scale (green, yellow from -12 dB, red from -3 dB) with peak hold that
+  falls 24 dB a second; the playhead is a 2 px line. The host hands the
+  window `HighRate` frames (playing, beats, meters); a frame redraws only
+  when a meter or the playhead on screen moved at least a quarter of a
+  point.
+- Hermes compiles a bundle up front (`ForceEagerCompilation`): with block
+  scoping on, lazily compiling a function of the larger step 6 bundle
+  crashed in `JSParserImpl::parseLazyFunction`.
+
+- Tailwind `className` utilities and shadcn-extended theming in
+  `@superb/react`: `Theme` / `ThemeProvider` / `useTheme` with shadcn/ui's
+  semantic tokens plus audio tokens (`meterLow`, `meterMid`, `meterHigh`,
+  `meterBackground`, `playhead`, `tracks`, `fontSans`, `fontMono`) and
+  built-in `themes.dark` and `themes.hardware` presets; cached `tw()`
+  resolver with `cn()`, `cva()`, opacity modifiers, arbitrary values and
+  `hover:` / `active:` / `focus:` variants wired onto every primitive and
+  DAW/plugin component; headless hooks `useDrag`, `useTempoDrag` and
+  `useClipDrag`. The native renderer (`superb-native-ui`) now supports
+  per-side border widths/colours and custom `meterColors` on `meter` nodes.
+  The Hermes demo switches live between the `hardware` and `dark` themes in
+  49 lines.
+
+### Fixed
+
+- Undo and redo while no audio device drives the engine (a headless
+  program, or before the output is opened) restored the session's saved
+  values but left the mixer built earlier at the values from before, so a
+  live instrument or effect parameter still read, and sounded, as it was
+  after the undo (the React Cutoff knob stayed where it was dragged).
+  Undo and redo now copy the memory's strip volume and pan, send levels,
+  click level, and built-in instrument and effect parameters to the live
+  controls when the rebuild is deferred; plugin parameters are still sent
+  by the deferred rebuild.
+
 ### Changed
 
 - VST3: a parameter set while the plugin is inactive is in the state

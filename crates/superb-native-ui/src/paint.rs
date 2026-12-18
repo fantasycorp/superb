@@ -226,6 +226,102 @@ pub struct Paint<'a> {
     pub focus: Option<u32>,
     /// Decoded images by source.
     pub images: Option<&'a HashMap<String, ImageData>>,
+    /// Meter levels by track (linear peaks, left and right).
+    pub meters: Option<&'a HashMap<u64, (f32, f32)>>,
+    /// The playhead, in beats.
+    pub beats: f64,
+}
+
+/// A linear peak on a meter's scale: -60 dB at 0, +6 dB at 1.
+pub fn meter_fraction(peak: f32) -> f32 {
+    if peak <= 0.0 {
+        return 0.0;
+    }
+    ((20.0 * peak.log10() + 60.0) / 66.0).clamp(0.0, 1.0)
+}
+
+const METER_GREEN: Color = Color {
+    r: 61,
+    g: 220,
+    b: 132,
+    a: 255,
+};
+const METER_YELLOW: Color = Color {
+    r: 255,
+    g: 200,
+    b: 71,
+    a: 255,
+};
+const METER_RED: Color = Color {
+    r: 255,
+    g: 84,
+    b: 84,
+    a: 255,
+};
+const PLAYHEAD: Color = Color {
+    r: 255,
+    g: 179,
+    b: 71,
+    a: 255,
+};
+
+/// A playhead node's line x, from its box and the playhead.
+pub fn playhead_x(props: &crate::tree::Props, x: f32, beats: f64) -> f32 {
+    x + props.px_per_beat.unwrap_or(0.0) * (beats - props.beat0.unwrap_or(0.0)) as f32
+}
+
+fn meter(r: Rect4, (l, rr): (f32, f32), colours: [Color; 3], painter: &mut impl Painter) {
+    let vertical = r.h >= r.w;
+    // Low to -12 dB, mid to -3 dB, high above.
+    let bands = [
+        (meter_fraction(10f32.powf(-12.0 / 20.0)), colours[0]),
+        (meter_fraction(10f32.powf(-3.0 / 20.0)), colours[1]),
+        (1.0, colours[2]),
+    ];
+    for (i, level) in [l, rr].into_iter().enumerate() {
+        let f = meter_fraction(level);
+        let gap = 1.0;
+        let lane = if vertical {
+            let w = ((r.w - gap) / 2.0).max(1.0);
+            Rect4 {
+                x: r.x + i as f32 * (w + gap),
+                y: r.y,
+                w,
+                h: r.h,
+            }
+        } else {
+            let h = ((r.h - gap) / 2.0).max(1.0);
+            Rect4 {
+                x: r.x,
+                y: r.y + i as f32 * (h + gap),
+                w: r.w,
+                h,
+            }
+        };
+        let mut from = 0.0;
+        for (to, colour) in bands {
+            let upto = f.min(to);
+            if upto > from {
+                let seg = if vertical {
+                    Rect4 {
+                        x: lane.x,
+                        y: lane.y + lane.h * (1.0 - upto),
+                        w: lane.w,
+                        h: lane.h * (upto - from),
+                    }
+                } else {
+                    Rect4 {
+                        x: lane.x + lane.w * from,
+                        y: lane.y,
+                        w: lane.w * (upto - from),
+                        h: lane.h,
+                    }
+                };
+                painter.rect(seg, 0.0, colour);
+            }
+            from = to;
+        }
+    }
 }
 
 /// Paints the tree from the root, parents under children.
@@ -287,6 +383,46 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
                 }
             }
         }
+        Kind::Meter => {
+            let level = n
+                .props
+                .track
+                .and_then(|t| extra.meters.and_then(|m| m.get(&t)))
+                .copied()
+                .unwrap_or((0.0, 0.0));
+            let defaults = [METER_GREEN, METER_YELLOW, METER_RED];
+            let colours = match &n.props.meter_colors {
+                Some([lo, mid, hi]) => [
+                    Color::parse(lo).unwrap_or(defaults[0]),
+                    Color::parse(mid).unwrap_or(defaults[1]),
+                    Color::parse(hi).unwrap_or(defaults[2]),
+                ],
+                None => defaults,
+            };
+            painter.push(r, radius, 1.0);
+            meter(r, level, colours, painter);
+            painter.pop();
+        }
+        Kind::Playhead => {
+            let x = playhead_x(&n.props, r.x, extra.beats);
+            if x >= r.x - 1.0 && x <= r.x + r.w + 1.0 {
+                let c = s
+                    .color
+                    .as_deref()
+                    .and_then(Color::parse)
+                    .unwrap_or(PLAYHEAD);
+                painter.rect(
+                    Rect4 {
+                        x: x - 1.0,
+                        y: r.y,
+                        w: 2.0,
+                        h: r.h,
+                    },
+                    0.0,
+                    c,
+                );
+            }
+        }
         Kind::View | Kind::Scroll => {
             let clips = n.kind == Kind::Scroll
                 || matches!(s.overflow, Some(Overflow::Hidden | Overflow::Scroll));
@@ -301,9 +437,12 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
             }
         }
     }
-    let border = s.border_width.unwrap_or(0.0);
-    if border > 0.0 {
-        let c = s
+    let bt = s.border_top_width.or(s.border_width).unwrap_or(0.0);
+    let br = s.border_right_width.or(s.border_width).unwrap_or(0.0);
+    let bb = s.border_bottom_width.or(s.border_width).unwrap_or(0.0);
+    let bl = s.border_left_width.or(s.border_width).unwrap_or(0.0);
+    if bt > 0.0 || br > 0.0 || bb > 0.0 || bl > 0.0 {
+        let base = s
             .border_color
             .as_deref()
             .and_then(Color::parse)
@@ -313,14 +452,85 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
                 b: 0,
                 a: 255,
             });
-        let half = border / 2.0;
-        let inner = Rect4 {
-            x: r.x + half,
-            y: r.y + half,
-            w: (r.w - border).max(0.0),
-            h: (r.h - border).max(0.0),
-        };
-        painter.stroke(inner, (radius - half).max(0.0), border, c);
+        let ct = s
+            .border_top_color
+            .as_deref()
+            .and_then(Color::parse)
+            .unwrap_or(base);
+        let cr = s
+            .border_right_color
+            .as_deref()
+            .and_then(Color::parse)
+            .unwrap_or(base);
+        let cb = s
+            .border_bottom_color
+            .as_deref()
+            .and_then(Color::parse)
+            .unwrap_or(base);
+        let cl = s
+            .border_left_color
+            .as_deref()
+            .and_then(Color::parse)
+            .unwrap_or(base);
+        if bt == br && br == bb && bb == bl && ct == cr && cr == cb && cb == cl {
+            let half = bt / 2.0;
+            let inner = Rect4 {
+                x: r.x + half,
+                y: r.y + half,
+                w: (r.w - bt).max(0.0),
+                h: (r.h - bt).max(0.0),
+            };
+            painter.stroke(inner, (radius - half).max(0.0), bt, ct);
+        } else {
+            if bt > 0.0 {
+                painter.rect(
+                    Rect4 {
+                        x: r.x,
+                        y: r.y,
+                        w: r.w,
+                        h: bt,
+                    },
+                    0.0,
+                    ct,
+                );
+            }
+            if bb > 0.0 {
+                painter.rect(
+                    Rect4 {
+                        x: r.x,
+                        y: r.y + r.h - bb,
+                        w: r.w,
+                        h: bb,
+                    },
+                    0.0,
+                    cb,
+                );
+            }
+            if bl > 0.0 {
+                painter.rect(
+                    Rect4 {
+                        x: r.x,
+                        y: r.y,
+                        w: bl,
+                        h: r.h,
+                    },
+                    0.0,
+                    cl,
+                );
+            }
+            if br > 0.0 {
+                painter.rect(
+                    Rect4 {
+                        x: r.x + r.w - br,
+                        y: r.y,
+                        w: br,
+                        h: r.h,
+                    },
+                    0.0,
+                    cr,
+                );
+            }
+        }
     }
     if extra.focus == Some(id) {
         let ring = Rect4 {
@@ -359,5 +569,84 @@ mod tests {
         );
         assert_eq!(Color::parse("transparent").map(|c| c.a), Some(0));
         assert_eq!(Color::parse("chartreuse"), None);
+    }
+
+    #[test]
+    fn meter_scale_is_minus_60_to_plus_6_db() {
+        assert_eq!(meter_fraction(0.0), 0.0);
+        assert!((meter_fraction(1.0) - 60.0 / 66.0).abs() < 1e-6, "0 dB");
+        assert!((meter_fraction(0.001) - 0.0).abs() < 1e-6, "-60 dB");
+        assert_eq!(meter_fraction(4.0), 1.0, "clipped at +6 dB");
+    }
+
+    #[derive(Default)]
+    struct Spy {
+        rects: Vec<(Rect4, Color)>,
+        strokes: Vec<(Rect4, f32, Color)>,
+    }
+
+    impl Painter for Spy {
+        fn rect(&mut self, r: Rect4, _radius: f32, color: Color) {
+            self.rects.push((r, color));
+        }
+        fn stroke(&mut self, r: Rect4, _radius: f32, width: f32, color: Color) {
+            self.strokes.push((r, width, color));
+        }
+        fn text(&mut self, _layout: &Layout<()>, _x: f32, _y: f32, _color: Color) {}
+        fn image(&mut self, _image: &ImageData, _r: Rect4) {}
+        fn push(&mut self, _clip: Rect4, _radius: f32, _opacity: f32) {}
+        fn pop(&mut self) {}
+    }
+
+    #[test]
+    fn per_side_borders_and_custom_meter_colors() {
+        let mut tree = Tree::default();
+        tree.apply_json(
+            r##"[
+              {"op":"create","id":1,"kind":"view","style":{"width":100,"height":40,"borderBottomWidth":2,"borderBottomColor":"#ff0000","borderRightWidth":1,"borderColor":"#0000ff"}},
+              {"op":"append","parent":0,"child":1},
+              {"op":"create","id":2,"kind":"meter","style":{"width":10,"height":100},"props":{"track":7,"meterColors":["#112233","#445566","#778899"]}},
+              {"op":"append","parent":0,"child":2}
+            ]"##,
+        )
+        .unwrap();
+        let mut text = crate::layout::Text::default();
+        let laid = crate::layout::layout(&tree, &mut text, 200.0, 200.0, 1.0);
+        let mut meters = HashMap::new();
+        meters.insert(7u64, (1.0f32, 1.0f32));
+        let mut spy = Spy::default();
+        paint_with(
+            &tree,
+            &laid,
+            &Paint {
+                meters: Some(&meters),
+                ..Default::default()
+            },
+            &mut spy,
+        );
+        assert!(
+            spy.strokes.is_empty(),
+            "non-uniform borders paint per-side rects"
+        );
+        assert!(spy
+            .rects
+            .iter()
+            .any(|(r, c)| r.h == 2.0 && r.w == 100.0 && *c == Color::parse("#ff0000").unwrap()));
+        assert!(spy
+            .rects
+            .iter()
+            .any(|(r, c)| r.w == 1.0 && r.h == 40.0 && *c == Color::parse("#0000ff").unwrap()));
+        assert!(spy
+            .rects
+            .iter()
+            .any(|(_, c)| *c == Color::parse("#112233").unwrap()));
+        assert!(spy
+            .rects
+            .iter()
+            .any(|(_, c)| *c == Color::parse("#445566").unwrap()));
+        assert!(spy
+            .rects
+            .iter()
+            .any(|(_, c)| *c == Color::parse("#778899").unwrap()));
     }
 }

@@ -22,6 +22,14 @@ pub enum Kind {
     Image,
     /// A view whose children scroll with the wheel and are clipped to it.
     Scroll,
+    /// A level meter for a track (`Props::track`), drawn from the
+    /// high-rate frame without a React render: vertical when taller than
+    /// wide, left and right side by side.
+    Meter,
+    /// The playhead: a line drawn from the high-rate frame without a React
+    /// render, at `Props::px_per_beat` × (playhead − `Props::beat0`)
+    /// from the node's left edge.
+    Playhead,
 }
 
 /// A length: points, a percentage of the parent (`"50%"`) or `"auto"`.
@@ -237,7 +245,15 @@ pub struct Style {
     pub left: Option<Dim>,
     pub overflow: Option<Overflow>,
     pub border_width: Option<f32>,
+    pub border_top_width: Option<f32>,
+    pub border_right_width: Option<f32>,
+    pub border_bottom_width: Option<f32>,
+    pub border_left_width: Option<f32>,
     pub border_color: Option<String>,
+    pub border_top_color: Option<String>,
+    pub border_right_color: Option<String>,
+    pub border_bottom_color: Option<String>,
+    pub border_left_color: Option<String>,
     pub border_radius: Option<f32>,
     pub background_color: Option<String>,
     pub opacity: Option<f32>,
@@ -265,6 +281,18 @@ pub struct Props {
     /// An image's PNG file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// A meter's track (its raw id in the bridge).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<u64>,
+    /// Optional [low, mid, high] CSS colours for a meter's bands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meter_colors: Option<[String; 3]>,
+    /// The beat at a playhead node's left edge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beat0: Option<f64>,
+    /// A playhead node's pixels a beat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub px_per_beat: Option<f32>,
 }
 
 /// One change to the tree.
