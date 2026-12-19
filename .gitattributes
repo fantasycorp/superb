@@ -1,0 +1,3 @@
+# Check out text with LF on every system: generated files (packages/react/generated)
+# and the docs are compared byte for byte, and CI runs on Windows too.
+* text=auto eol=lf

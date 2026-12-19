@@ -208,8 +208,9 @@ mod tests {
             linux
         );
         let err = binary_path_in(&bundle, Layout::Linux("x86_64")).unwrap_err();
+        let missing = Path::new("Contents").join("x86_64-linux").join("Echo.so");
         assert!(
-            err.to_string().contains("Contents/x86_64-linux/Echo.so"),
+            err.to_string().contains(&missing.display().to_string()),
             "{err}"
         );
         // A macOS executable named apart from the bundle.
