@@ -30,9 +30,10 @@ jobs:
       - name: Rust
         run: rustup toolchain install && rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: ALSA headers
+      # ALSA for audio I/O; fontconfig for the renderer's font lookup.
+      - name: Linux headers
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libfontconfig1-dev
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check

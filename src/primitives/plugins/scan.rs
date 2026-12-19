@@ -6,7 +6,9 @@
 //! use superb::primitives::plugins::vst3;
 //! use superb::primitives::plugins::PluginFormat;
 //!
-//! std::env::set_var("CLAP_PATH", "/tmp/superb-clap-a:/tmp/superb-clap-b");
+//! // `;` separates the list on Windows, `:` elsewhere.
+//! let list = std::env::join_paths(["/tmp/superb-clap-a", "/tmp/superb-clap-b"]).unwrap();
+//! std::env::set_var("CLAP_PATH", list);
 //! let paths = default_search_paths(PluginFormat::Clap);
 //! assert!(paths.contains(&PathBuf::from("/tmp/superb-clap-a")));
 //! assert!(paths.contains(&PathBuf::from("/tmp/superb-clap-b")));
