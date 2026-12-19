@@ -128,39 +128,48 @@ macro_rules! define_id {
 
 define_id!(
     /// Identifies a mixer track.
-    TrackId, "track"
+    TrackId,
+    "track"
 );
 define_id!(
     /// Identifies a mixer bus (including the master bus).
-    BusId, "bus"
+    BusId,
+    "bus"
 );
 define_id!(
     /// Identifies a send from a track to a bus.
-    SendId, "send"
+    SendId,
+    "send"
 );
 define_id!(
     /// Identifies a node in an audio graph.
-    NodeId, "node"
+    NodeId,
+    "node"
 );
 define_id!(
     /// Identifies a port on a graph node.
-    PortId, "port"
+    PortId,
+    "port"
 );
 define_id!(
     /// Identifies a clip (a placed region of audio or MIDI) on a track.
-    ClipId, "clip"
+    ClipId,
+    "clip"
 );
 define_id!(
     /// Identifies an automatable parameter.
-    ParamId, "param"
+    ParamId,
+    "param"
 );
 define_id!(
     /// Identifies a timeline marker in a session.
-    MarkerId, "marker"
+    MarkerId,
+    "marker"
 );
 define_id!(
     /// Identifies an insert (an effect in a track's chain).
-    InsertId, "insert"
+    InsertId,
+    "insert"
 );
 
 #[cfg(test)]

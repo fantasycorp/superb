@@ -710,8 +710,8 @@ unsafe extern "C" fn plugin_process<P: Processor>(
         let side = inputs
             .get(1)
             .filter(|port| !port.data32.is_null() && port.channel_count > 0);
-        for c in 0..2 {
-            let plane = &mut audio.side[c][..frames];
+        for (c, side_plane) in audio.side.iter_mut().enumerate() {
+            let plane = &mut side_plane[..frames];
             match side {
                 Some(port) => plane.copy_from_slice(slice::from_raw_parts(
                     *port.data32.add(c.min(port.channel_count as usize - 1)),

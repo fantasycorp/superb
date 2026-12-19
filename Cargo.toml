@@ -11,7 +11,7 @@ keywords = ["audio", "daw", "realtime", "midi"]
 categories = ["multimedia::audio"]
 autoexamples = false
 # The website, docs source and internal notes are not part of the crate.
-exclude = ["/.github", "/.cargo", "/www", "/docs", "/scripts", "/crates", "/packages", "/package.json", "/bun.lock", "/examples/daw/ui.tsx", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
+exclude = ["/.github", "/.cargo", "/rust-toolchain.toml", "/www", "/docs", "/scripts", "/crates", "/packages", "/package.json", "/bun.lock", "/examples/daw/ui.tsx", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
 
 # The SDK is the root package; cargo test, clippy and doc here still mean
 # superb alone. The native renderer and the cargo superb CLI are separate

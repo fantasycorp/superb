@@ -457,7 +457,11 @@ const fn plain(name: &'static str, default: f32, min: f32, max: f32) -> Param {
 built_in!(
     /// The insert chain's compressor (`Effect::Compressor`): threshold,
     /// ratio, attack, release, knee and makeup.
-    Compressor, Compressor, CompressorParams, "dev.superb.compressor", (-18.0, 4.0),
+    Compressor,
+    Compressor,
+    CompressorParams,
+    "dev.superb.compressor",
+    (-18.0, 4.0),
     [
         db("Threshold", -18.0, -80.0, 0.0),
         plain("Ratio", 4.0, 1.0, 20.0),
@@ -481,8 +485,15 @@ built_in!(
     /// The insert chain's true-peak limiter with lookahead
     /// (`Effect::Limiter`): ceiling and release. Reports its lookahead as
     /// latency.
-    Limiter, Limiter, LimiterParams, "dev.superb.limiter", (-1.0),
-    [db("Ceiling", -1.0, -24.0, 0.0), ms("Release", 50.0, 5.0, 2_000.0)],
+    Limiter,
+    Limiter,
+    LimiterParams,
+    "dev.superb.limiter",
+    (-1.0),
+    [
+        db("Ceiling", -1.0, -24.0, 0.0),
+        ms("Release", 50.0, 5.0, 2_000.0)
+    ],
     |p, v| {
         let [ceiling, release] = p.values();
         v.set_ceiling_db(ceiling);
@@ -493,7 +504,11 @@ built_in!(
 built_in!(
     /// The insert chain's gate (`Effect::Gate`): threshold, ratio (20 is a
     /// gate, less an expander), attack, hold, release and range.
-    Gate, Gate, GateParams, "dev.superb.gate", (-40.0),
+    Gate,
+    Gate,
+    GateParams,
+    "dev.superb.gate",
+    (-40.0),
     [
         db("Threshold", -40.0, -80.0, 0.0),
         plain("Ratio", 20.0, 1.0, 20.0),
@@ -516,7 +531,11 @@ built_in!(
 built_in!(
     /// The insert chain's de-esser (`Effect::DeEsser`): frequency,
     /// threshold and ratio.
-    DeEsser, DeEsser, DeEsserParams, "dev.superb.deesser", (6_000.0, -20.0),
+    DeEsser,
+    DeEsser,
+    DeEsserParams,
+    "dev.superb.deesser",
+    (6_000.0, -20.0),
     [
         Param::hz("Frequency", 6_000.0).range(2_000.0, 16_000.0),
         db("Threshold", -20.0, -80.0, 0.0),
@@ -533,7 +552,11 @@ built_in!(
 built_in!(
     /// The insert chain's leveler (`Effect::Leveler`): target, range,
     /// speed (dB a second) and floor.
-    Leveler, Leveler, LevelerParams, "dev.superb.leveler", (-18.0),
+    Leveler,
+    Leveler,
+    LevelerParams,
+    "dev.superb.leveler",
+    (-18.0),
     [
         db("Target", -18.0, -40.0, 0.0),
         db("Range", 12.0, 0.0, 80.0),

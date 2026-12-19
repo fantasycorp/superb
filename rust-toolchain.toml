@@ -1,0 +1,5 @@
+# One Rust for everyone: rustfmt and clippy change between releases, so CI
+# and every checkout format and lint with this version. Bump it on purpose.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

@@ -133,7 +133,10 @@ pub fn factory_with_editor<P: Processor + Default + 'static>(
     factory_inner::<P>(desc, Some(editor))
 }
 
+// Audio Units exist only on macOS; elsewhere the factory keeps the same
+// signature and makes nothing.
 #[cfg(not(target_os = "macos"))]
+#[allow(clippy::extra_unused_type_parameters)]
 fn factory_inner<P: Processor + Default + 'static>(
     _desc: *const c_void,
     _editor: Option<EditorFactory>,

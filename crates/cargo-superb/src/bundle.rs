@@ -442,6 +442,21 @@ fn rpaths(binary: &Path) -> Result<Vec<String>> {
     Ok(paths)
 }
 
+/// Removes every absolute (build-machine) rpath from `binary`. A linker can
+/// record the same path twice, and Xcode's `install_name_tool` refuses a
+/// repeated `-delete_rpath`, so each entry gets its own call.
+#[cfg(target_os = "macos")]
+fn drop_build_rpaths(binary: &Path) -> Result<()> {
+    for old in rpaths(binary)? {
+        if old.starts_with('/') {
+            let mut tool = Command::new("install_name_tool");
+            tool.arg("-delete_rpath").arg(&old).arg(binary);
+            run_checked(&mut tool, "install_name_tool")?;
+        }
+    }
+    Ok(())
+}
+
 /// Makes `binary` self-contained: drops build-machine rpaths and its build
 /// path install name, and when it links Hermes (a React editor) copies
 /// `libhermesvm` and `libjsi` into `frameworks` (or beside it when none is
@@ -449,13 +464,9 @@ fn rpaths(binary: &Path) -> Result<Vec<String>> {
 #[cfg(target_os = "macos")]
 pub fn hermes_beside(binary: &Path, frameworks: &[&Path]) -> Result<()> {
     let name = binary.file_name().ok_or("no file name")?.to_string_lossy();
+    drop_build_rpaths(binary)?;
     let mut tool = Command::new("install_name_tool");
     tool.arg("-id").arg(format!("@rpath/{name}"));
-    for old in rpaths(binary)? {
-        if old.starts_with('/') {
-            tool.arg("-delete_rpath").arg(old);
-        }
-    }
     let deps = Command::new("otool").arg("-L").arg(binary).output()?;
     let links_hermes = String::from_utf8_lossy(&deps.stdout).contains("libhermesvm");
     if links_hermes {
@@ -480,13 +491,9 @@ pub fn hermes_beside(binary: &Path, frameworks: &[&Path]) -> Result<()> {
             }
             let dst = dir.join(lib);
             std::fs::copy(&src, &dst)?;
+            drop_build_rpaths(&dst)?;
             let mut fix = Command::new("install_name_tool");
             fix.arg("-id").arg(format!("@rpath/{lib}"));
-            for old in rpaths(&dst)? {
-                if old.starts_with('/') {
-                    fix.arg("-delete_rpath").arg(old);
-                }
-            }
             fix.arg(&dst);
             run_checked(&mut fix, "install_name_tool")?;
         }

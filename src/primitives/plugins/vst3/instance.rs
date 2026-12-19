@@ -1,5 +1,9 @@
 //! One instance of a VST3 audio class, as a [`PluginInstance`].
 
+// The VST3 C enums are `i32` on Windows and `u32` elsewhere, so the `as i32`
+// casts below are needed everywhere but there.
+#![cfg_attr(windows, allow(clippy::unnecessary_cast))]
+
 use std::ptr;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -913,8 +917,8 @@ impl PluginInstance for Vst3Plugin {
         }
         if let Some(&channels) = self.out_bus_channels.first() {
             let spill = self.spill.as_mut_ptr();
-            for ch in 0..channels {
-                self.out_ptrs[ch] = spill;
+            for ptr in self.out_ptrs.iter_mut().take(channels) {
+                *ptr = spill;
             }
             for (ch, plane) in output.planes_mut().take(channels).enumerate() {
                 self.out_ptrs[ch] = plane.as_mut_ptr();

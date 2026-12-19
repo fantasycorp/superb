@@ -10,6 +10,11 @@ gone since Dec 16, but the code now uses newer standard-library methods, so
 1.95 stays). Nothing else is required for the default
 build; audio hardware and codec support are opt-in features.
 
+Inside this repository `rust-toolchain.toml` pins the Rust that builds,
+formats and lints it (rustup installs it on first use), so `cargo fmt`
+and `cargo clippy` give the same answer here as in CI. Bump the pin in
+its own commit and fix what the new rustfmt and clippy report.
+
 ```sh
 cargo test                                   # the whole suite, no hardware
 cargo test --features files                  # file decode / resample / bounce
