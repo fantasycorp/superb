@@ -19,4 +19,4 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.7"
 # Loading a bundle back and playing it through Superb's own VST3 and CLAP hosts.
-superb = { version = "0.1.1", path = "../..", default-features = false, features = ["clap", "vst3"] }
+superb = { version = "0.2.0", path = "../..", default-features = false, features = ["clap", "vst3"] }

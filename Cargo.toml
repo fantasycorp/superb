@@ -1,6 +1,6 @@
 [package]
 name = "superb"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.95"
 description = "A toolkit for building a digital audio workstation: everyday flows on top of real-time-safe primitives"
@@ -11,7 +11,7 @@ keywords = ["audio", "daw", "realtime", "midi"]
 categories = ["multimedia::audio"]
 autoexamples = false
 # The website, docs source and internal notes are not part of the crate.
-exclude = ["/.github", "/www", "/docs", "/scripts", "/crates", "/packages", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
+exclude = ["/.github", "/.cargo", "/www", "/docs", "/scripts", "/crates", "/packages", "/package.json", "/bun.lock", "/examples/daw/ui.tsx", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
 
 # The SDK is the root package; cargo test, clippy and doc here still mean
 # superb alone. The native renderer and the cargo superb CLI are separate

@@ -75,7 +75,11 @@ const MAX_CHANNELS: usize = 64;
 const HOST_NAME: &CStr = c"Superb SDK";
 const HOST_VENDOR: &CStr = c"Superb";
 const HOST_URL: &CStr = c"https://github.com/fantasycorp/superb";
-const HOST_VERSION: &CStr = c"0.1.1";
+const HOST_VERSION: &CStr =
+    match CStr::from_bytes_with_nul(concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes()) {
+        Ok(v) => v,
+        Err(_) => panic!("the crate version has no NUL"),
+    };
 
 fn msg(text: impl Into<String>) -> SuperbError {
     SuperbError::Message(text.into())
