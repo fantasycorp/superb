@@ -1,4 +1,4 @@
-// Step 8 browser demo: mounts @superb/react's themed DAW components onto an
+// Step 8 browser demo: mounts @fantasycorp/superb's themed DAW components onto an
 // HTML <canvas> backed by superb-native-ui compiled to WASM (wasm-bindgen).
 
 import { useState } from "react";

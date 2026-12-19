@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// superb-editor: builds a plugin editor (or any @superb/react screen) into
+// superb-editor: builds a plugin editor (or any @fantasycorp/superb screen) into
 // the one JavaScript file Superb's native renderer runs.
 //
 //   superb-editor build editor.tsx [--out dist/editor.js]   minified, for shipping
@@ -10,8 +10,8 @@
 // (default iife, what Hermes runs), --external NAME (repeatable).
 //
 // Every import of react and react-reconciler resolves to the copy
-// @superb/react itself uses, so an editor never ends up with two Reacts
-// (which breaks hooks) whether @superb/react comes from npm, a workspace or
+// @fantasycorp/superb itself uses, so an editor never ends up with two Reacts
+// (which breaks hooks) whether @fantasycorp/superb comes from npm, a workspace or
 // a local path. Tailwind then compiles every class the bundle names, and
 // the result rides in front of the bundle for the renderer (src/build.ts).
 
@@ -48,7 +48,7 @@ const oneReact: Bun.BunPlugin = {
       try {
         return { path: Bun.resolveSync(args.path, packageDir) };
       } catch {
-        return undefined; // not installed beside @superb/react: the usual lookup
+        return undefined; // not installed beside @fantasycorp/superb: the usual lookup
       }
     });
   },

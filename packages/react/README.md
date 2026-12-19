@@ -1,17 +1,17 @@
-# @superb/react
+# @fantasycorp/superb
 
 React components, hooks, Tailwind utility styling, and shadcn-extended theming
 for [Superb](../../README.md) DAWs and audio plugins, rendered natively by
 `superb-native-ui` (Hermes + Taffy + Parley + Vello + baseview).
 
-Superb's Rust SDK stays 100% usable on its own without any UI. `@superb/react`
+Superb's Rust SDK stays 100% usable on its own without any UI. `@fantasycorp/superb`
 is an optional UI layer connected through the off-by-default `bridge` feature
 (`superb::bridge::attach`).
 
 ## Quick start
 
 ```tsx
-import "@superb/react/install"; // must be first in a Hermes bundle
+import "@fantasycorp/superb/install"; // must be first in a Hermes bundle
 import {
   Arrangement,
   connect,
@@ -23,7 +23,7 @@ import {
   Transport,
   useSelection,
   View,
-} from "@superb/react";
+} from "@fantasycorp/superb";
 
 connect();
 
@@ -50,7 +50,7 @@ createRoot().render(<App />);
 
 Every primitive and component accepts Tailwind `className`. Tailwind v4
 itself compiles the classes at build time (`superb-editor`, or
-`@superb/react/build`), so its scale, palette, arbitrary values, opacity
+`@fantasycorp/superb/build`), so its scale, palette, arbitrary values, opacity
 modifiers, `hover:`/`focus:`/`sm:`/`dark:` variants and your own `@theme`
 work as documented; shadcn/ui token names (`bg-primary`,
 `text-muted-foreground`) and the audio tokens (`bg-meter-low`,
@@ -82,7 +82,7 @@ bun run bundle:hermes   # builds /tmp/superb-native-ui/app.js
 
 ## Browser (WASM + HTML `<canvas>`)
 
-The same `@superb/react` component tree runs in the browser with no Hermes
+The same `@fantasycorp/superb` component tree runs in the browser with no Hermes
 engine: React runs natively in the browser's JS engine and calls into
 `superb-native-ui` compiled to `wasm32-unknown-unknown` (`wasm` feature) for
 Taffy flexbox layout, hit-testing, high-rate meters/playhead, and HiDPI
@@ -90,7 +90,7 @@ Canvas 2D painting.
 
 ```tsx
 import init, { BrowserScreen } from "./pkg/superb_native_ui.js";
-import { mountBrowser } from "@superb/react/browser";
+import { mountBrowser } from "@fantasycorp/superb/browser";
 
 await init();
 const canvas = document.getElementById("superb") as HTMLCanvasElement;

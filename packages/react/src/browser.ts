@@ -1,4 +1,4 @@
-// Browser mount for @superb/react: mounts a React component tree onto an HTML
+// Browser mount for @fantasycorp/superb: mounts a React component tree onto an HTML
 // <canvas> backed by superb-native-ui compiled to WASM (wasm-bindgen).
 //
 // Features:
@@ -58,7 +58,7 @@ export type MountBrowserOptions = {
 };
 
 export type BrowserHandle = {
-  /** The underlying `@superb/react` root (call `root.render(...)` to update). */
+  /** The underlying `@fantasycorp/superb` root (call `root.render(...)` to update). */
   root: Root;
   /** Re-reads the canvas layout size and DPR, repainting if needed. */
   resize: () => void;
@@ -89,7 +89,7 @@ type A11yEntry = {
 const SR_ONLY_CSS =
   "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;";
 
-/** Mounts a `@superb/react` element onto an HTML `<canvas>` using the WASM renderer. */
+/** Mounts a `@fantasycorp/superb` element onto an HTML `<canvas>` using the WASM renderer. */
 export function mountBrowser(
   element: ReactNode,
   canvas: HTMLCanvasElement,

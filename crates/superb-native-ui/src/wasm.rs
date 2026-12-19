@@ -1,6 +1,6 @@
 //! Browser target (`wasm` feature): paints a [`Screen`] onto an HTML
 //! `<canvas>` through [`web_sys::CanvasRenderingContext2d`] and exposes
-//! [`BrowserScreen`] to `@superb/react` via `wasm-bindgen`.
+//! [`BrowserScreen`] to `@fantasycorp/superb` via `wasm-bindgen`.
 //!
 //! React runs natively in the browser's JS engine (no Hermes needed); this
 //! module handles tree mutations, taffy flexbox layout, pointer/wheel/keyboard
@@ -348,7 +348,7 @@ fn events_json(events: &[UiEvent]) -> String {
     serde_json::to_string(events).unwrap_or_else(|_| "[]".to_string())
 }
 
-/// A `@superb/react` screen running in the browser via WASM + HTML `<canvas>`.
+/// A `@fantasycorp/superb` screen running in the browser via WASM + HTML `<canvas>`.
 #[wasm_bindgen]
 pub struct BrowserScreen {
     screen: Screen,

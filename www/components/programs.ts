@@ -14,7 +14,7 @@ export type Program = {
 
 const DAW = `//! A DAW's session in a few lines: two synth tracks, clips written as
 //! notes, a compressor, the sound card, and play. Put any screen on top:
-//! @superb/react through superb::bridge, or a Rust UI over superb::state.
+//! @fantasycorp/superb through superb::bridge, or a Rust UI over superb::state.
 //!
 //! cargo run --example daw --features devices
 
@@ -67,13 +67,13 @@ impl Voice for Sub {
 export_plugin!(Poly<Sub, 8>);
 `;
 
-const UI = `// A native or browser DAW screen in @superb/react: transport, arrangement,
+const UI = `// A native or browser DAW screen in @fantasycorp/superb: transport, arrangement,
 // mixer with 60 fps meters, and the selected track's devices.
 
 import {
   Arrangement, Button, connect, createRoot, DeviceChain, Mixer,
   ThemeProvider, themes, Transport, useSelection, View,
-} from "@superb/react";
+} from "@fantasycorp/superb";
 import { useState } from "react";
 
 connect();
@@ -121,7 +121,7 @@ export const PROGRAMS: Program[] = [
     id: "ui",
     label: "React UI",
     tagline: "Build a native or browser DAW UI in React.",
-    install: "bun add @superb/react",
+    install: "bun add @fantasycorp/superb",
     source: UI,
   },
 ];

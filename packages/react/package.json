@@ -1,5 +1,5 @@
 {
-  "name": "@superb/react",
+  "name": "@fantasycorp/superb",
   "version": "0.1.0",
   "description": "React for Superb: DAW screens and audio plugin editors, styled with Tailwind classes and drawn natively by Superb's renderer.",
   "license": "Apache-2.0 OR MIT",

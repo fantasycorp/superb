@@ -1,5 +1,5 @@
 //! A fader drag through the screen's input rules, turned into bridge
-//! commands the way @superb/react's Fader and Volume do (begin on press,
+//! commands the way @fantasycorp/superb's Fader and Volume do (begin on press,
 //! perform on every captured move, end on release), applied to a real
 //! session: one undo step per drag, however far the pointer wanders.
 

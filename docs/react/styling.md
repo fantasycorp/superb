@@ -1,6 +1,6 @@
 # Styling with Tailwind
 
-Every `@superb/react` primitive and component takes `className` (Tailwind
+Every `@fantasycorp/superb` primitive and component takes `className` (Tailwind
 classes) and `style` (React Native-style objects or arrays). When both set
 the same property, **`style` wins**.
 
@@ -57,10 +57,10 @@ preset, so anything Tailwind's CSS can do there works:
 
 ### Other bundlers and tests
 
-`@superb/react/build` is the build step on its own (Bun or Node):
+`@fantasycorp/superb/build` is the build step on its own (Bun or Node):
 
 ```ts
-import { tailwind, withTailwind } from "@superb/react/build";
+import { tailwind, withTailwind } from "@fantasycorp/superb/build";
 
 const bundle = await withTailwind(js, { css });   // the sheet in front of a bundle
 const sheet = await tailwind({ text: source });   // or just the sheet
@@ -139,7 +139,7 @@ which the renderer doesn't match.
   values, like shadcn/ui's `cn`:
 
 ```tsx
-import { cn, View } from "@superb/react";
+import { cn, View } from "@fantasycorp/superb";
 
 function Card({ active, className }: { active?: boolean; className?: string }) {
   return <View className={cn("p-2 rounded bg-card border", active ? "border-primary" : "border-border", className)} />;
@@ -150,7 +150,7 @@ function Card({ active, className }: { active?: boolean; className?: string }) {
   variant classes:
 
 ```tsx
-import { cva, Pressable, Text } from "@superb/react";
+import { cva, Pressable, Text } from "@fantasycorp/superb";
 
 const pill = cva("px-2.5 h-6 rounded-full items-center justify-center border", {
   variants: {

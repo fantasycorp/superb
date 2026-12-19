@@ -4,7 +4,7 @@
 //!
 //! Styles use React Native's names (`flexDirection`, `marginHorizontal`,
 //! `borderRadius`, `backgroundColor`, ...), so a style object from
-//! `@superb/react` arrives as it was written.
+//! `@fantasycorp/superb` arrives as it was written.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

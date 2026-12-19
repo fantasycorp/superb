@@ -64,7 +64,7 @@ a `Fader` or `Knob` follows the pointer immediately while sending one undo
 step per drag:
 
 ```tsx
-import { Knob, Text, useDrag, useTrack, View } from "@superb/react";
+import { Knob, Text, useDrag, useTrack, View } from "@fantasycorp/superb";
 
 function CompactPan({ id }: { id: number }) {
   const t = useTrack(id);
@@ -87,7 +87,7 @@ Returns `{ bpm, dragging, handlers }` for a vertical tempo drag (0.5 BPM/px,
 0.1 BPM/px with Shift, clamped to 20..300 BPM, one undo step):
 
 ```tsx
-import { Text, useTempoDrag, View } from "@superb/react";
+import { Text, useTempoDrag, View } from "@fantasycorp/superb";
 
 function LcdTempo() {
   const { bpm, handlers } = useTempoDrag();

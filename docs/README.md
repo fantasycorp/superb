@@ -6,7 +6,7 @@ serves it.
 The Markdown is the source. `quick-start.md` is the task index.
 `flows.md` and `flows/<flow>.md` are the short flow pages;
 `flows/<flow>.ref.md` is the generated reference (`scripts/reference.py`).
-`react/` is the `@superb/react` UI documentation (quick start, shadcn theming, Tailwind utilities, components, and hooks). `primitives.md` and `primitives/<module>.md` are the engine contracts,
+`react/` is the `@fantasycorp/superb` UI documentation (quick start, shadcn theming, Tailwind utilities, components, and hooks). `primitives.md` and `primitives/<module>.md` are the engine contracts,
 `ARCHITECTURE.md` the rules and `TERMINOLOGY.md` the words; the
 repository's `README.md`, `examples/README.md` and `CONTRIBUTING.md`
 complete the set. GitHub renders all of it as it is.

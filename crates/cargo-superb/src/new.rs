@@ -316,7 +316,7 @@ fn package_json(package: &str, source: &Source) -> String {
     "dev": "superb-editor dev editor.tsx"
   }},
   "dependencies": {{
-    "@superb/react": "{}",
+    "@fantasycorp/superb": "{}",
     "react": "^19.3.0"
   }},
   "devDependencies": {{
@@ -352,8 +352,8 @@ fn editor_tsx(instrument: bool) -> String {
     format!(
         r#"// The plugin's editor: React, styled with Tailwind classes, drawn natively
 // inside the DAW's window. `cargo superb dev` reloads it on save.
-import "@superb/react/install";
-import {{ createRoot, Knob, Meter, PluginError, Presets, Text, ThemeProvider, themes, usePlugin, View }} from "@superb/react";
+import "@fantasycorp/superb/install";
+import {{ createRoot, Knob, Meter, PluginError, Presets, Text, ThemeProvider, themes, usePlugin, View }} from "@fantasycorp/superb";
 import {{ params }} from "./params.gen";
 
 function Editor() {{

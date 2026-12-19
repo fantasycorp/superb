@@ -1,4 +1,4 @@
-//! A `@superb/react` editor inside a plugin (VST3 `IPlugView`, Audio Unit
+//! A `@fantasycorp/superb` editor inside a plugin (VST3 `IPlugView`, Audio Unit
 //! CocoaUI, CLAP `gui`).
 //!
 //! A plugin crate enables `superb-native-ui` with the formats it ships
@@ -318,7 +318,7 @@ pub fn snapshot_json(host: &EditorHost) -> String {
     serde_json::to_string(&snapshot).unwrap_or_else(|_| "null".into())
 }
 
-/// An [`EditorView`] running a `@superb/react` bundle in Hermes inside a
+/// An [`EditorView`] running a `@fantasycorp/superb` bundle in Hermes inside a
 /// parented `baseview` + `vello` child view.
 pub struct ReactEditor {
     host: EditorHost,
@@ -414,7 +414,7 @@ impl Drop for ReactEditor {
     }
 }
 
-/// A fixed-size `@superb/react` editor running `bundle`
+/// A fixed-size `@fantasycorp/superb` editor running `bundle`
 /// ([`editor_js!`](crate::editor_js), or the JavaScript as a string).
 pub fn editor(
     host: EditorHost,
@@ -432,7 +432,7 @@ pub fn editor(
     })
 }
 
-/// A resizable `@superb/react` editor, between `min` and `max` logical
+/// A resizable `@fantasycorp/superb` editor, between `min` and `max` logical
 /// pixels.
 pub fn editor_resizable(
     host: EditorHost,

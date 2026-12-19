@@ -19,7 +19,7 @@ step with the files.
 ```rust
 //! A DAW's session in a few lines: two synth tracks, clips written as
 //! notes, a compressor, the sound card, and play. Put any screen on top:
-//! @superb/react through superb::bridge, or a Rust UI over superb::state.
+//! @fantasycorp/superb through superb::bridge, or a Rust UI over superb::state.
 //!
 //! cargo run --example daw --features devices
 
@@ -45,7 +45,7 @@ fn main() -> Result<()> {
 23 lines, 15 of code. **Dec 16: egui removed.** The DAW program is
 the SDK alone: a session (tracks, an instrument on each, a MIDI clip the
 synth plays, an insert, the sound card), then play until Enter. Screens
-are built with `@superb/react` over `superb::bridge`
+are built with `@fantasycorp/superb` over `superb::bridge`
 ([react.md](react.md)), or with any Rust UI over `superb::state`; the egui
 `ui` feature, its atoms and the window version of this program are
 archived outside the repository (`~/superb-egui-archive`). `session::new` is a scratch session in the temp
@@ -361,12 +361,12 @@ a save made before the first block (a zero-sample flush).
 > **Superseded Dec 16.** `superb::view` became `superb::state` (plain
 > state and commands; pixel maths in the optional `state::geometry`), and
 > the egui `ui` feature was removed the same day (archived in
-> `~/superb-egui-archive`). UIs are built with `@superb/react` over the
+> `~/superb-egui-archive`). UIs are built with `@fantasycorp/superb` over the
 > `bridge` feature, or with any Rust UI over `superb::state`: see
 > [react.md](react.md). The section below is kept as the record of how we
 > got there; names in it (`view`, `ui::*`) are the old ones.
 
-A public React UI library over the SDK (`@superb/react`, a bridge, a native
+A public React UI library over the SDK (`@fantasycorp/superb`, a bridge, a native
 renderer, also in the browser) is sketched in [react.md](react.md) (Dec 16).
 
 **Decision (Joe, Dec 16, 03:33 CT): docks rejected.** "Ui top/left etc is a

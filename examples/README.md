@@ -9,11 +9,11 @@ hardware is the point, and every example is registered in `Cargo.toml`, so
 
 | example | uses | shows | run |
 |---|---|---|---|
-| `daw` | `prelude`, `transport` | the website's DAW session in one file: two MIDI tracks with the built-in subtractive synth, clips written as notes, a compressor, the sound card, looped until Enter. No window: screens come from `@superb/react` over `superb::bridge`, or any Rust UI over `superb::state` | `cargo run --example daw --features devices` |
-| `daw/ui.tsx` | `@superb/react` | the website's React DAW screen: transport, arrangement, mixer with 60 fps meters, device chain, and live Hardware/Dark theme toggle (native window or browser WASM) | `cd packages/react && bun run build:browser` |
+| `daw` | `prelude`, `transport` | the website's DAW session in one file: two MIDI tracks with the built-in subtractive synth, clips written as notes, a compressor, the sound card, looped until Enter. No window: screens come from `@fantasycorp/superb` over `superb::bridge`, or any Rust UI over `superb::state` | `cargo run --example daw --features devices` |
+| `daw/ui.tsx` | `@fantasycorp/superb` | the website's React DAW screen: transport, arrangement, mixer with 60 fps meters, device chain, and live Hardware/Dark theme toggle (native window or browser WASM) | `cd packages/react && bun run build:browser` |
 | `plugins/subtractive` | `dsp`, `export_plugin!` | the website's plugin: a subtractive synth as a VST3, Audio Unit and CLAP instrument in one short file, its own `cdylib` crate | `cargo superb bundle examples/plugins/subtractive` |
 | `plugins/drive` | `dsp::Effect`, `Fx`, `Smooth`, presets | a saturating drive written once as a `dsp::Effect` and exported in every format, its own `cdylib` crate | `cargo superb bundle examples/plugins/drive` |
-| `plugins/drive-ui` | `@superb/react`, `superb-native-ui` | the drive with a React editor styled with Tailwind classes: knobs bound to parameters, presets, an output meter | `cargo superb dev examples/plugins/drive-ui` |
+| `plugins/drive-ui` | `@fantasycorp/superb`, `superb-native-ui` | the drive with a React editor styled with Tailwind classes: knobs bound to parameters, presets, an output meter | `cargo superb dev examples/plugins/drive-ui` |
 
 `cargo superb` is the `crates/cargo-superb` tool (`cargo install --path crates/cargo-superb`); `bundle` builds, lays out, signs and loads each bundle back through Superb's VST3 and CLAP hosts, playing a chord or a tone through it.
 

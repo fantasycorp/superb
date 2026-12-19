@@ -1,7 +1,7 @@
 {
   "name": "superb-workspace",
   "private": true,
-  "description": "The JavaScript side of the repository: @superb/react and the example plugin editors, installed together so they share one React.",
+  "description": "The JavaScript side of the repository: @fantasycorp/superb and the example plugin editors, installed together so they share one React.",
   "workspaces": [
     "packages/*",
     "examples/plugins/*/ui"

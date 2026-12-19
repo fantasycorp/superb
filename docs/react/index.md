@@ -1,10 +1,10 @@
-# React UI (@superb/react)
+# React UI (@fantasycorp/superb)
 
 Build native DAW and plugin interfaces for Superb in React, styled with
 Tailwind (the real compiler, v4) and shadcn/ui-extended semantic tokens.
 
 Superb's Rust engine (`superb`) has no UI in its default build and remains
-100% usable on its own. `@superb/react` is an optional UI layer that talks to
+100% usable on its own. `@fantasycorp/superb` is an optional UI layer that talks to
 a `Session` through the off-by-default `bridge` feature
 (`superb::bridge::attach`) and draws into a native window via
 `superb-native-ui` (Hermes, Taffy flexbox, Parley text, Vello GPU paint, and
@@ -16,7 +16,7 @@ A Superb UI splits state into two channels so React stays fast while meters
 and playheads run at display refresh rate:
 
 ```text
-Rust Session ──► superb::bridge ──┬── JSON Snapshot / Diffs ──► Hermes (@superb/react) ──► Tree Ops ──► Taffy + Parley + Vello
+Rust Session ──► superb::bridge ──┬── JSON Snapshot / Diffs ──► Hermes (@fantasycorp/superb) ──► Tree Ops ──► Taffy + Parley + Vello
                                   └── Binary HighRate Frame ──────────────────────────────► Painted directly in Rust (0 JS)
 ```
 
@@ -61,7 +61,7 @@ import {
   useSelection,
   useTrack,
   View,
-} from "@superb/react";
+} from "@fantasycorp/superb";
 
 connect();
 
@@ -139,7 +139,7 @@ cargo run --release -p superb-native-ui --features window,hermes --example react
 
 ## Browser (WASM + HTML `<canvas>`)
 
-The same `@superb/react` component tree runs in the browser with no Hermes
+The same `@fantasycorp/superb` component tree runs in the browser with no Hermes
 engine: React runs natively in the browser's JS engine and calls into
 `superb-native-ui` compiled to `wasm32-unknown-unknown` (`wasm` feature) for
 Taffy flexbox layout, hit-testing, high-rate meters/playhead, and HiDPI
@@ -147,7 +147,7 @@ Canvas 2D painting.
 
 ```tsx
 import init, { BrowserScreen } from "./pkg/superb_native_ui.js";
-import { mountBrowser } from "@superb/react/browser";
+import { mountBrowser } from "@fantasycorp/superb/browser";
 
 await init();
 const canvas = document.getElementById("superb") as HTMLCanvasElement;

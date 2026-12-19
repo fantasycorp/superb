@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<Knob param>`, `<ParamControl>`, `<ParamControls>`, `<Presets>`;
   `params.gen.ts` written from the plugin's parameters; `editor_js!` and
   in-place reloading of the editor in debug builds, in a host too.
-- `@superb/react` as a package: React as a peer dependency, a
+- `@fantasycorp/superb` as a package: React as a peer dependency, a
   `superb-editor` bundler (`build`, `dev`) that keeps one React per
   bundle, a root Bun workspace.
 - The renderer draws shadows (with spread, so Tailwind's rings),
@@ -52,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `calc()`, `oklch()` and `color-mix()` are evaluated into native styles.
   Arbitrary values, opacity modifiers, your own `@theme` and `@utility`
   (a `tailwind.css` beside the entry), and development warnings that say
-  why a class does nothing. `@superb/react/build` (`tailwind`,
+  why a class does nothing. `@fantasycorp/superb/build` (`tailwind`,
   `withTailwind`) for other bundlers and tests; `useTw`,
   `useTailwindTheme`, `installSheet`, `themeVars`; `Theme.scheme`.
 - `plugin::processor::<P>()`: a processor written with `superb::dsp`
@@ -101,10 +101,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `clap_entry` symbol was read with the wrong type.
 
 - Browser WASM + HTML `<canvas>` renderer (`superb-native-ui` `wasm` feature
-  and `@superb/react` `mountBrowser` / `@superb/react/browser`): compiles the
+  and `@fantasycorp/superb` `mountBrowser` / `@fantasycorp/superb/browser`): compiles the
   layout, hit-testing, high-rate meter/playhead, and `Canvas2dPainter` stack
   to `wasm32-unknown-unknown` via `wasm-bindgen` (`BrowserScreen`), letting
-  any `@superb/react` DAW or plugin UI mount onto a HiDPI `<canvas>` in the
+  any `@fantasycorp/superb` DAW or plugin UI mount onto a HiDPI `<canvas>` in the
   browser with zero Hermes overhead (`packages/react/demo/browser.tsx`,
   `bun run build:browser`).
 
@@ -257,7 +257,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   start of each block) and `MixerHandles::instruments` /
   `MixerHandles::instrument`. Saved as `instrument_params` on a track
   (format version 2). `state::devices` shows the synth's controls.
-- `docs/design/react.md`: UIs for Superb are written with `@superb/react`
+- `docs/design/react.md`: UIs for Superb are written with `@fantasycorp/superb`
   (React over the `bridge` feature, drawn by a native renderer: baseview,
   wgpu and vello, taffy, parley, Hermes), or with any Rust UI over
   `superb::state`. The egui `ui` feature, tried during this release, was
@@ -284,7 +284,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every time it polled: idle CPU of the release React window went from
   about 21% (39% for a debug build) to 0.4%. It also quits when its
   timer runs out (macOS: an empty event wakes NSApp after the close).
-- `@superb/react` primitives with React Native names and styles: `View`,
+- `@fantasycorp/superb` primitives with React Native names and styles: `View`,
   `Text`, `Image` (PNG), `ScrollView`, `Pressable` (pressed, hovered
   and focused states; Enter and Space press), `TextInput` (one line,
   no selection or IME yet), and controls `Fader`, `Knob`, `Volume`,
@@ -402,7 +402,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   operating system's error kind), `Format`, `DeviceNotFound`, `Device`,
   `MissingAudio`, `InvalidState` and `Unsupported`.
 
-- `@superb/react` DAW and plugin components (step 6 of
+- `@fantasycorp/superb` DAW and plugin components (step 6 of
   `docs/design/react.md`): `Transport` (`Play`, `Stop`, `Loop`, optional
   `Record`, `Tempo` dragged vertically, half a BPM per point or a tenth
   with Shift, as one gesture, `Clock` with the bar.beat.tick position and
@@ -439,7 +439,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   crashed in `JSParserImpl::parseLazyFunction`.
 
 - Tailwind `className` utilities and shadcn-extended theming in
-  `@superb/react`: `Theme` / `ThemeProvider` / `useTheme` with shadcn/ui's
+  `@fantasycorp/superb`: `Theme` / `ThemeProvider` / `useTheme` with shadcn/ui's
   semantic tokens plus audio tokens (`meterLow`, `meterMid`, `meterHigh`,
   `meterBackground`, `playhead`, `tracks`, `fontSans`, `fontMono`) and
   built-in `themes.dark` and `themes.hardware` presets; cached `tw()`
@@ -451,7 +451,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The Hermes demo switches live between the `hardware` and `dark` themes in
   49 lines.
 
-- `@superb/react` documentation in `docs/react/` (overview & quick start,
+- `@fantasycorp/superb` documentation in `docs/react/` (overview & quick start,
   shadcn theming & token tables, Tailwind utility reference, components
   reference, and hooks/gestures guide), `packages/react/README.md`,
   top-level `README.md` links, and Fumadocs site integration
@@ -464,7 +464,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`beginEdit` / `performEdit` / `endEdit` + host automation -> UI),
   `superb-native-ui` `vst3` feature (`superb_native_ui::plugin::{editor,
   editor_resizable, ReactEditor, snapshot_json}` + `window::embed`),
-  `usePlugin` / `usePluginParam` hooks in `@superb/react`, Hermes dylib
+  `usePlugin` / `usePluginParam` hooks in `@fantasycorp/superb`, Hermes dylib
   bundling in `examples/plugins/bundle.rs`, and the `examples/plugins/drive-ui`
   VST3 plugin with an embedded 20-line React editor.
 

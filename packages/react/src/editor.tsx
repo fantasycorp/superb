@@ -37,7 +37,7 @@ export function setPlugin(p: PluginSnapshot | null): void {
 }
 
 // The host hands the plugin over through this entry point: importing
-// @superb/react is all an editor needs.
+// @fantasycorp/superb is all an editor needs.
 g.__superbPlugin = (json: string) => setPlugin(JSON.parse(json) as PluginSnapshot);
 
 /** Sends one command to the plugin. */
@@ -97,7 +97,7 @@ export function useParam(ref: ParamRef): BoundParam {
     const name = typeof ref === "object" ? `#${ref.index}` : String(ref);
     if (!warned.has(name)) {
       warned.add(name);
-      console.warn(`@superb/react: the plugin has no parameter ${name}`);
+      console.warn(`@fantasycorp/superb: the plugin has no parameter ${name}`);
     }
   }
   const state: PluginParamState = found ?? {

@@ -1,4 +1,4 @@
-// shadcn/ui-extended semantic theme tokens for @superb/react.
+// shadcn/ui-extended semantic theme tokens for @fantasycorp/superb.
 // Core tokens match shadcn/ui (background, foreground, card, primary,
 // secondary, muted, accent, destructive, border, input, ring, radius);
 // audio tokens extend it for meters, the playhead, track accents and fonts.
@@ -131,7 +131,7 @@ export function themeVars(theme: Theme): { vars: Record<string, string>; dark: b
 const ThemeContext = createContext<Theme>(themes.dark);
 
 /** Provides a theme (or partial overrides merged onto the current theme)
- * to all @superb/react primitives and components underneath. */
+ * to all @fantasycorp/superb primitives and components underneath. */
 export function ThemeProvider({ theme, children }: { theme: Theme | Partial<Theme>; children?: ReactNode }) {
   const parent = useContext(ThemeContext);
   const value: Theme = theme === themes.dark || theme === themes.hardware ? (theme as Theme) : { ...parent, ...theme };

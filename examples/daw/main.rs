@@ -1,6 +1,6 @@
 //! A DAW's session in a few lines: two synth tracks, clips written as
 //! notes, a compressor, the sound card, and play. Put any screen on top:
-//! @superb/react through superb::bridge, or a Rust UI over superb::state.
+//! @fantasycorp/superb through superb::bridge, or a Rust UI over superb::state.
 //!
 //! cargo run --example daw --features devices
 

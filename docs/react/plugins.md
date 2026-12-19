@@ -37,7 +37,7 @@ tape-drive/
   src/lib.rs          the processor, its parameters and presets, export_plugin!
   examples/dev.rs     the editor in a window, with a test signal running
   ui/
-    package.json      @superb/react and the superb-editor bundler
+    package.json      @fantasycorp/superb and the superb-editor bundler
     editor.tsx        the editor
     params.gen.ts     the parameters, written by cargo superb from src/lib.rs
 ```
@@ -106,8 +106,8 @@ export_plugin!(Fx<TapeDrive>, editor = editor);
 ## The editor: `ui/editor.tsx`
 
 ```tsx
-import "@superb/react/install";
-import { createRoot, Knob, Meter, ParamControl, Presets, Text, ThemeProvider, themes, usePlugin, View } from "@superb/react";
+import "@fantasycorp/superb/install";
+import { createRoot, Knob, Meter, ParamControl, Presets, Text, ThemeProvider, themes, usePlugin, View } from "@fantasycorp/superb";
 import { params } from "./params.gen";
 
 function Editor() {

@@ -1,4 +1,4 @@
-// Tailwind classes on @superb/react elements. Tailwind itself compiles the
+// Tailwind classes on @fantasycorp/superb elements. Tailwind itself compiles the
 // classes (superb-editor runs it on the bundle, see build.ts); sheet.ts
 // applies its CSS. This file is the API components use: cn, cva, tw and
 // the useTw hook, and the window size breakpoints are matched against.

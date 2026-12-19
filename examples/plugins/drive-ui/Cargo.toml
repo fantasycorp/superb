@@ -3,7 +3,7 @@ name = "drive-ui"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "A saturating drive effect (VST3, Audio Unit, CLAP) with an embedded @superb/react editor."
+description = "A saturating drive effect (VST3, Audio Unit, CLAP) with an embedded @fantasycorp/superb editor."
 license = "Apache-2.0 OR MIT"
 
 [lib]

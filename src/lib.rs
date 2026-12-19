@@ -27,7 +27,7 @@
 //! `geometry` (pixel maths for Rust renderers, `state::geometry`) and
 //! `bridge` (state, events and commands for a React screen,
 //! `superb::bridge`; off by default and costs nothing when off). The SDK
-//! draws nothing: screens are built with `@superb/react` over the bridge,
+//! draws nothing: screens are built with `@fantasycorp/superb` over the bridge,
 //! or with any Rust UI over [`state`], which needs no feature. Hardware
 //! and codecs are off by default so the crate builds and tests without
 //! audio hardware.

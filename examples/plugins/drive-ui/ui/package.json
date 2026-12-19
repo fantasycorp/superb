@@ -8,7 +8,7 @@
     "types:check": "tsc --noEmit"
   },
   "dependencies": {
-    "@superb/react": "workspace:*",
+    "@fantasycorp/superb": "workspace:*",
     "react": "^19.3.0"
   },
   "devDependencies": {

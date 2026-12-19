@@ -6,7 +6,7 @@
 //! ```ignore
 //! use superb::dsp::*;
 //! export_au!(Fx<Drive>);
-//! // Or with a @superb/react editor:
+//! // Or with a @fantasycorp/superb editor:
 //! export_au!(Fx<Drive>, editor = my_editor);
 //! ```
 //!

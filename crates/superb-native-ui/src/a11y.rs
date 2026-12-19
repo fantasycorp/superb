@@ -1,7 +1,7 @@
 //! Accessibility projection using `accesskit`: turns a laid-out [`Tree`] into
 //! an [`accesskit::TreeUpdate`] (roles, labels, values, numeric ranges, bounds,
 //! focus) and translates incoming [`accesskit::ActionRequest`]s into
-//! [`UiEvent`]s for `@superb/react`.
+//! [`UiEvent`]s for `@fantasycorp/superb`.
 
 use crate::layout::Laid;
 use crate::screen::{Screen, UiEvent};

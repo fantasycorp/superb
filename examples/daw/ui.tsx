@@ -1,10 +1,10 @@
-// A native or browser DAW screen in @superb/react: transport, arrangement,
+// A native or browser DAW screen in @fantasycorp/superb: transport, arrangement,
 // mixer with 60 fps meters, and the selected track's devices.
 
 import {
   Arrangement, Button, connect, createRoot, DeviceChain, Mixer,
   ThemeProvider, themes, Transport, useSelection, View,
-} from "@superb/react";
+} from "@fantasycorp/superb";
 import { useState } from "react";
 
 connect();

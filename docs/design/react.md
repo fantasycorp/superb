@@ -3,7 +3,7 @@
 Status: **steps 1 to 3 built (Dec 16, section 9); the rest is design.** Written Dec 16, 2026, against the
 working tree at `101529d` plus its uncommitted work (the egui `ui` atoms, the
 dsp kit, VST3 export). **Revised Dec 16, 2026, 11:44 AM CT** for Joe's
-decisions: `@superb/react` is a public package; a native renderer only, no
+decisions: `@fantasycorp/superb` is a public package; a native renderer only, no
 webview; Mac, Windows and Linux together; no UI code in the `superb` crate;
 the browser is a target. **Revised again Dec 16, 2026, 11:52 AM CT:** the
 Rust SDK stays fully usable on its own, and the bridge becomes an optional
@@ -15,7 +15,7 @@ here changes code. Anything marked
 
 Decided by Joe on Dec 16, 2026.
 
-1. **Public.** `@superb/react` is a public package for outside app and
+1. **Public.** `@fantasycorp/superb` is a public package for outside app and
    plugin authors.
 2. **Native renderer only.** React runs in an embedded JS engine; Rust lays
    out and draws. The system webview (`wry`) is dropped (2.4).
@@ -37,16 +37,16 @@ Decided by Joe on Dec 16, 2026.
    (11:52 AM CT).
 
 **Direction:** the Rust crate is purely the SDK. The companion React
-library, `@superb/react`, is how people build DAW apps and plugin editors,
+library, `@fantasycorp/superb`, is how people build DAW apps and plugin editors,
 and it talks to the SDK through a bridge.
 
 ## 1. Three layers
 
 ```
-@superb/react     hooks (useTransport, useTrack, useParam, ...)
+@fantasycorp/superb     hooks (useTransport, useTrack, useParam, ...)
                   unstyled primitives (<View>, <Text>, <Image>, <Pressable>, <Knob>, <Fader>, <Meter>, <Lane>, ...)
                   pixel geometry and layout (beats to pixels, hit testing of clips)
-                  optional styled set (@superb/react/styled)
+                  optional styled set (@fantasycorp/superb/styled)
       |
 bridge            view state out: snapshot + change events (with revisions)
                   commands in: typed, with begin/perform/end gestures
@@ -165,7 +165,7 @@ bridge.detach();                                // stop tracking
 The signatures are a sketch. `attach` borrows or shares the session;
 whether it takes `&mut Session` or an `Arc` is left open **(guess)**.
 
-**Dependency direction.** The renderer crate(s) and `@superb/react`
+**Dependency direction.** The renderer crate(s) and `@fantasycorp/superb`
 depend on `superb` with `features = ["bridge"]`. `superb` never
 depends on them.
 
@@ -178,7 +178,7 @@ described, not as the separate `superb-bridge` crate proposed earlier:
 one crate to depend on, and the feature switch is the option Joe asked
 for. The renderer stays a separate crate.
 
-### 1.4 `@superb/react`
+### 1.4 `@fantasycorp/superb`
 
 **Hooks** read view state and return intents:
 
@@ -197,7 +197,7 @@ for. The renderer stays a separate crate.
 `<Waveform>`. Each takes `style` (a flexbox subset: sizes, flex, gap,
 padding, position, colours, fonts, borders, radius) and behaviour props
 (`value`, `onChange`, `onGesture`). An optional styled set,
-`@superb/react/styled`, puts a look on top: play, stop, arm, tempo and
+`@fantasycorp/superb/styled`, puts a look on top: play, stop, arm, tempo and
 track pieces like the egui atoms have today, as short components people
 can copy and change. Built so far (step 5, section 9): `View`, `Text`,
 `Image`, `Pressable`, `ScrollView`, `TextInput` (without IME),
@@ -279,7 +279,7 @@ WebView UI** as an option, hosting a web page inside the plugin.
 | VST3 / AU plugin in any host (Logic, Live, Cubase, Reaper) | the host calls `process`; the plugin owns its parameters and state | the editor drawn by the native renderer into the host's window; gestures reach the host for automation |
 | browser | the audio engine as WASM in an AudioWorklet **(guess: the engine builds for `wasm32` with little change; to check)**; no VST3 hosting (browsers cannot load native plugins) | React in the page's own JS; the renderer compiled to WASM draws into a `<canvas>` |
 
-All three run the same `@superb/react` app.
+All three run the same `@fantasycorp/superb` app.
 
 ### 3.1 Browser caveats
 
@@ -301,15 +301,15 @@ superb/                       the SDK crate: engine, session, plugins, dsp,
                               snapshots, events, commands, high-rate frames, TS types
 crates/superb-native-ui/      JS engine, tree ops, taffy, text, wgpu drawing,
                               input, AccessKit, baseview windows; WASM build
-packages/react/               npm @superb/react: hooks, primitives, geometry
-packages/react-native/        @superb/react/native: entry for the embedded engine
-packages/react-web/           @superb/react/web: entry for the browser canvas
-packages/react-styled/        @superb/react/styled (or a subpath export)
+packages/react/               npm @fantasycorp/superb: hooks, primitives, geometry
+packages/react-native/        @fantasycorp/superb/native: entry for the embedded engine
+packages/react-web/           @fantasycorp/superb/web: entry for the browser canvas
+packages/react-styled/        @fantasycorp/superb/styled (or a subpath export)
 examples/react-daw/           the website's DAW in TSX
 examples/plugins/*/ui/        a plugin editor in TSX
 ```
 
-Names are suggestions. `superb-native-ui` and `@superb/react` depend
+Names are suggestions. `superb-native-ui` and `@fantasycorp/superb` depend
 on `superb` with the `bridge` feature; nothing in `superb` depends on
 the renderer or React.
 
@@ -321,10 +321,10 @@ The same custom transport as `examples/daw/main.rs`: play, arm for
 Keys, tempo, no pause; the transport in a column on the left.
 
 ```tsx
-import { createRoot } from "@superb/react/native";
+import { createRoot } from "@fantasycorp/superb/native";
 import {
   View, Play, Arm, Tempo, Clock, Arrangement, DeviceChain, useTracks,
-} from "@superb/react/styled";
+} from "@fantasycorp/superb/styled";
 
 function Daw() {
   const keys = useTracks().find((t) => t.name === "Keys")!;
@@ -346,14 +346,14 @@ function Daw() {
 
 // The embedded engine has no document: the root is the window (or the
 // plugin's editor view). In the browser, import { createRoot } from
-// "@superb/react/web" and pass the <canvas>: createRoot(canvas).
+// "@fantasycorp/superb/web" and pass the <canvas>: createRoot(canvas).
 createRoot(window).render(<Daw />);
 ```
 
 And the pieces are made of primitives, so a transport can be anything:
 
 ```tsx
-import { Pressable, Text, useTransport } from "@superb/react";
+import { Pressable, Text, useTransport } from "@fantasycorp/superb";
 
 function MyPlay() {
   const { playing, play, pause } = useTransport();
@@ -415,8 +415,8 @@ Each step leaves the tree green.
 | 4 | **JS engine** (done Dec 16) | embed Hermes (prebuilt per platform), measure startup and memory per instance | S |
 | 5 | **Reconciler and primitives** (done Dec 16, committed as 03ba3a4) | a custom `react-reconciler` sending tree ops to Rust; `View`, `Text`, `Image`, `Pressable`; the flexbox style subset; input, hit-testing, drag, focus | L |
 | 6 | **DAW and plugin components** (done Dec 17, uncommitted) | `Play`, `Arm`, `Tempo`, `Knob`, `Fader`, `Meter`, `Lane`, `Arrangement`; beats-to-pixels and clip hit testing on the React side; high-rate visuals drawn by Rust; the hooks | L |
-| 7 | **Plugin editors** (VST3 + AU done Dec 18, uncommitted) | VST3 `IPlugView` and macOS AUv2 CocoaUI open the same `@superb/react` UI in the host window | L |
-| 8 | **Browser build** (WASM + canvas done Dec 18, uncommitted) | `superb-native-ui` `wasm` feature (`Canvas2dPainter` + `BrowserScreen` via `wasm-bindgen`) painting into HTML `<canvas>`, `@superb/react` `mountBrowser` (`@superb/react/browser`), working browser DAW demo; hidden DOM a11y/IME deferred to step 9 | L |
+| 7 | **Plugin editors** (VST3 + AU done Dec 18, uncommitted) | VST3 `IPlugView` and macOS AUv2 CocoaUI open the same `@fantasycorp/superb` UI in the host window | L |
+| 8 | **Browser build** (WASM + canvas done Dec 18, uncommitted) | `superb-native-ui` `wasm` feature (`Canvas2dPainter` + `BrowserScreen` via `wasm-bindgen`) painting into HTML `<canvas>`, `@fantasycorp/superb` `mountBrowser` (`@fantasycorp/superb/browser`), working browser DAW demo; hidden DOM a11y/IME deferred to step 9 | L |
 | 9 | **Hard parts** (done Dec 18, uncommitted) | live HiDPI surface/DPR sync, full `TextInput` editing/selection/clipboard/IME, `accesskit` 0.25 desktop projection + browser hidden DOM a11y/IME mirror, and cross-OS GitHub Actions CI | L |
 | 10 | **Port and clean up** (done Dec 18, uncommitted) | added `examples/daw/ui.tsx`, ported `www/` showcase with a verified `React UI` tab (`scripts/site_examples.py`), updated `examples/README.md`, and confirmed zero egui remnants | M |
 
@@ -452,7 +452,7 @@ measures startup and memory per instance).
    transforms)?~~ **Decided: Tailwind `className` utilities + `Style` props**
    (Dec 17; flexbox, per-side borders, spacing, typography, arbitrary values,
    opacity modifiers and `hover:` / `active:` / `focus:` state variants).
-5. ~~**Styled set:** ship `@superb/react/styled` with a Live-like look, or
+5. ~~**Styled set:** ship `@fantasycorp/superb/styled` with a Live-like look, or
    only unstyled primitives plus examples?~~ **Decided: shadcn-extended
    semantic tokens + themed DAW/plugin components** (Dec 17; `ThemeProvider`
    with `themes.dark` and `themes.hardware` presets, plus `cn`/`cva` and
@@ -460,7 +460,7 @@ measures startup and memory per instance).
 6. **Hosted third-party plugins:** editors for exported plugins only, or
    also show the editors of hosted third-party plugins (their own native
    windows) inside a Superb app?
-7. **Names:** the `bridge` feature, `superb-native-ui`, `@superb/react` and
+7. **Names:** the `bridge` feature, `superb-native-ui`, `@fantasycorp/superb` and
    its `/native` and `/web` entries?
 
 ## 9. Progress
@@ -595,7 +595,7 @@ docs).
   only notices on its next event; the window now posts an empty
   application event after closing, so `react_window … 30` exits 0 after
   30 s.
-- **Primitives** in `@superb/react`, with React Native names: `View`,
+- **Primitives** in `@fantasycorp/superb`, with React Native names: `View`,
   `Text` (children joined into one run), `Image` (PNG, decoded in
   Rust; takes the file's size or keeps its aspect ratio), `ScrollView`
   (`horizontal`, `contentContainerStyle`, `onScroll`; wheel scrolling
@@ -657,7 +657,7 @@ docs).
   offscreen by `examples/react.rs`), Windows and Linux, plugin hosts.
 
 **Dec 17, 2026 (step 6: DAW and plugin components; uncommitted).**
-- **Components** in `@superb/react`, short and readable:
+- **Components** in `@fantasycorp/superb`, short and readable:
   - `Transport`: `Play` (Play/Pause), `Stop`, `Loop`, `Record` when
     `record` is set, `Tempo` (vertical drag, 0.5 BPM per point, 0.1 with
     Shift, one gesture), `Clock` (position and meter), Undo and Redo, and
@@ -744,7 +744,7 @@ docs).
   live Hardware / Dark theme switcher button.
 
 **Dec 17, 2026 (React SDK documentation; uncommitted).**
-- Added full user-facing documentation for `@superb/react` modeled on
+- Added full user-facing documentation for `@fantasycorp/superb` modeled on
   React, shadcn/ui, and Tailwind CSS docs: `packages/react/README.md` and
   five guides under `docs/react/` (`index.md`, `theming.md`,
   `styling.md`, `components.md`, `hooks.md`).
@@ -761,10 +761,10 @@ docs).
   metering in `Plugin::process`. Core `superb` keeps zero UI dependencies.
 - Added `superb-native-ui` feature `vst3` (`plugin.rs` + `window::embed`):
   embeds Hermes + `baseview` + `vello` inside the host's native `NSView` /
-  `HWND` / X11 parent handle, reusing the exact `@superb/react` `Snapshot` /
+  `HWND` / X11 parent handle, reusing the exact `@fantasycorp/superb` `Snapshot` /
   `Command` / `HighRate` protocol with bidirectional parameter sync and
   60 fps native meters.
-- Added `usePlugin` and `usePluginParam` in `@superb/react`, self-contained
+- Added `usePlugin` and `usePluginParam` in `@fantasycorp/superb`, self-contained
   Hermes dylib bundling in `examples/plugins/bundle.rs`, and
   `examples/plugins/drive-ui` (a 3-parameter Drive/Tone/Output VST3 effect
   with a 20-line React + Tailwind + shadcn editor).
@@ -798,7 +798,7 @@ docs).
   - `Painter::text_run` + `Text::set_measurer` let the browser backend measure and draw text natively via `CanvasRenderingContext2d` (zero bundled OS font files, crisp HiDPI browser typography).
   - `src/wasm.rs` adds `Canvas2dPainter` and `wasm-bindgen` `BrowserScreen` (`attach`, `commit`, `resize`, `high_rate`, `needs_redraw`, `paint`, `set_mods`, `pointer_move`, `pointer_down`, `pointer_up`, `pointer_leave`, `wheel`, `key`).
 - `packages/react`:
-  - `src/browser.ts` exports `mountBrowser(element, canvas, { screen, snapshot, onCommand, highRate })` (also via `@superb/react/browser`) wiring React directly in the browser's JS engine (no Hermes needed) with HiDPI `ResizeObserver`, pointer/wheel/keyboard input, and `requestAnimationFrame` high-rate updates.
+  - `src/browser.ts` exports `mountBrowser(element, canvas, { screen, snapshot, onCommand, highRate })` (also via `@fantasycorp/superb/browser`) wiring React directly in the browser's JS engine (no Hermes needed) with HiDPI `ResizeObserver`, pointer/wheel/keyboard input, and `requestAnimationFrame` high-rate updates.
   - `demo/browser.tsx` + `demo/index.html` + `bun run build:browser` bundle the full themed DAW UI (Hardware/Dark toggle, live meters + playhead) to HTML + JS + WASM, verified in headless Google Chrome with zero console errors.
 
 ### Step 9: Hard parts (Dec 18, uncommitted)
@@ -806,10 +806,10 @@ docs).
 - **Live HiDPI scaling:** `window.rs` syncs logical size, scale factor, and `wgpu` physical surface dimensions on both `resized()` and before `render()` (covering live Retina/non-Retina display moves for standalone windows and embedded VST3/AU views); `Screen` exposes `scale()`, `logical_size()`, and `physical_size()`; `packages/react/src/browser.ts` tracks live `devicePixelRatio` changes via `matchMedia`.
 - **Full `TextInput` editing, clipboard & IME:** `tree.rs`/`paint.rs` render text selection highlights, IME preedit underlines, and carets; `screen.rs`/`wasm.rs` route `compositionstart`/`compositionupdate`/`compositionend`/`paste`/`setvalue`; `src/clipboard.rs` provides lightweight cross-platform desktop clipboard access (zero GPL); `packages/react/src/components.ts` upgrades `TextInput` with caret navigation, `Shift+Arrow`/`Cmd+A`/double-click selection, `Cmd/Ctrl+C/X/V` clipboard, and IME composition.
 - **Accessibility (`accesskit` + browser DOM mirror):** `crates/superb-native-ui/src/a11y.rs` projects laid-out nodes (`role`, `accessibilityLabel`, `accessibilityValue`, numeric ranges, bounds, focus, disabled) to `accesskit::TreeUpdate` and handles `Action::{Focus, Click, SetValue}`; `packages/react/src/browser.ts` maintains a visually-hidden (`sr-only`) ARIA DOM mirror and hidden `<input>` for native browser IME/paste.
-- **Cross-OS CI:** `.github/workflows/ci.yml` runs formatting, tests, doctests, full clippy matrix (including macOS `au-export` and `wasm32-unknown-unknown --features wasm`), rustdoc `-D warnings`, `scripts/site_examples.py`, `@superb/react`, `www/`, and `docs/` across `macos-latest`, `ubuntu-latest`, and `windows-latest`.
+- **Cross-OS CI:** `.github/workflows/ci.yml` runs formatting, tests, doctests, full clippy matrix (including macOS `au-export` and `wasm32-unknown-unknown --features wasm`), rustdoc `-D warnings`, `scripts/site_examples.py`, `@fantasycorp/superb`, `www/`, and `docs/` across `macos-latest`, `ubuntu-latest`, and `windows-latest`.
 
 ### Step 10: Port and clean up (Dec 18, uncommitted)
 
-- Added `examples/daw/ui.tsx` (the 20-line `@superb/react` DAW screen paired with `examples/daw/main.rs`) and documented `daw/ui.tsx` + `plugins/drive-ui` in `examples/README.md`.
+- Added `examples/daw/ui.tsx` (the 20-line `@fantasycorp/superb` DAW screen paired with `examples/daw/main.rs`) and documented `daw/ui.tsx` + `plugins/drive-ui` in `examples/README.md`.
 - Updated `www/` (`www/components/programs.ts`, `Hero.tsx`, `highlight.ts`) with a third `React UI` tab verified byte-for-byte against `examples/daw/ui.tsx` by `scripts/site_examples.py`, keeping the Radwave `SUPERB` wordmark (`www/app/layout.tsx`) untouched and zero layout shift across tabs.
 - Confirmed zero leftover egui references in `src/`, `crates/`, `examples/`, `www/`, `README.md`, and `docs/react/`.

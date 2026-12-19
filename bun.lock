@@ -8,7 +8,7 @@
     "examples/plugins/drive-ui/ui": {
       "name": "drive-ui-editor",
       "dependencies": {
-        "@superb/react": "workspace:*",
+        "@fantasycorp/superb": "workspace:*",
         "react": "^19.3.0",
       },
       "devDependencies": {
@@ -17,7 +17,7 @@
       },
     },
     "packages/react": {
-      "name": "@superb/react",
+      "name": "@fantasycorp/superb",
       "version": "0.1.0",
       "bin": {
         "superb-editor": "./bin/superb-editor.ts",
@@ -39,7 +39,7 @@
     },
   },
   "packages": {
-    "@superb/react": ["@superb/react@workspace:packages/react"],
+    "@fantasycorp/superb": ["@fantasycorp/superb@workspace:packages/react"],
 
     "@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 

@@ -1,4 +1,4 @@
-// @superb/react: React components drawn by Superb's native renderer: a
+// @fantasycorp/superb: React components drawn by Superb's native renderer: a
 // DAW's screens over the session state superb::bridge sends, and a
 // plugin's editor over the plugin it is the editor of.
 

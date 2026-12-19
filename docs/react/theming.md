@@ -1,6 +1,6 @@
 # Theming & shadcn Tokens
 
-`@superb/react` uses **shadcn/ui's semantic color tokens** extended with
+`@fantasycorp/superb` uses **shadcn/ui's semantic color tokens** extended with
 audio-specific tokens for meters, the playhead, track accents, and fonts.
 Switching the entire look of a DAW or plugin is a one-line `<ThemeProvider>`
 change.
@@ -16,7 +16,7 @@ Two built-in themes ship under `themes`:
   2 px radius, Helvetica Neue + Berkeley Mono).
 
 ```tsx
-import { ThemeProvider, themes, Transport, View } from "@superb/react";
+import { ThemeProvider, themes, Transport, View } from "@fantasycorp/superb";
 
 <ThemeProvider theme={themes.hardware}>
   <View className="flex-1 p-3 bg-background">
@@ -60,7 +60,7 @@ const studio = {
 Use `useTheme()` inside any component to read the resolved `Theme` object:
 
 ```tsx
-import { useTheme, View } from "@superb/react";
+import { useTheme, View } from "@fantasycorp/superb";
 
 function AccentBar() {
   const theme = useTheme();
@@ -143,7 +143,7 @@ Copy the hex values from any shadcn/ui theme into a `Theme` object (spreading
 specify):
 
 ```tsx
-import { themes, type Theme } from "@superb/react";
+import { themes, type Theme } from "@fantasycorp/superb";
 
 export const zincLight: Theme = {
   ...themes.hardware,

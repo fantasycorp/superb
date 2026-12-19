@@ -96,7 +96,7 @@ const warned = new Set<string>();
 function warn(key: string, message: string) {
   if (!development() || warned.has(key)) return;
   warned.add(key);
-  console.warn(`@superb/react: ${message}`);
+  console.warn(`@fantasycorp/superb: ${message}`);
 }
 
 /** The style `className` gives an element in `ctx`. */

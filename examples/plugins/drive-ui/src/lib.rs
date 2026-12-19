@@ -1,4 +1,4 @@
-//! A saturating drive + tone effect with an embedded `@superb/react`
+//! A saturating drive + tone effect with an embedded `@fantasycorp/superb`
 //! editor, exported as VST3, Audio Unit and CLAP.
 //!
 //! `cargo superb bundle examples/plugins/drive-ui` builds the editor in
