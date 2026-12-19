@@ -19,14 +19,15 @@ use vst3::Steinberg::{
 };
 use vst3::{ComPtr, ComWrapper, Interface};
 
+use super::editor::{probe_editor, Vst3Editor};
 use super::host::{ComponentHandler, Edit, EventList, HostApp, MemoryStream, ParamChanges};
 use super::module::{msg, utf16_to_string, Vst3Module};
 use crate::primitives::buffers::PlanarBuffer;
 use crate::primitives::graph::{ProcessContext, ProcessStatus};
 use crate::primitives::midi::{MidiEvent, MidiMessage};
 use crate::primitives::plugins::{
-    AudioPortLayout, ParamInfo, PluginChange, PluginControl, PluginDescriptor, PluginInstance,
-    PluginRequests,
+    AudioPortLayout, HostedEditor, ParamInfo, PluginChange, PluginControl, PluginDescriptor,
+    PluginInstance, PluginRequests,
 };
 use crate::primitives::realtime::spsc::Consumer;
 use crate::primitives::{Result, SampleRate, SuperbError};
@@ -1016,6 +1017,19 @@ impl PluginInstance for Vst3Plugin {
             _module: Arc::clone(&self.module),
         }))
     }
+
+    fn has_editor(&self) -> bool {
+        probe_editor(&self.parts.controller)
+    }
+
+    fn create_editor(&self) -> Result<Box<dyn HostedEditor>> {
+        Ok(Box::new(Vst3Editor::create(
+            &self.parts.controller,
+            Arc::clone(&self.alive),
+            Arc::clone(&self.parts.name),
+            Arc::clone(&self.module),
+        )?))
+    }
 }
 
 impl Drop for Vst3Plugin {
@@ -1087,6 +1101,23 @@ impl PluginControl for Vst3Control {
 
     fn take_requests(&self) -> PluginRequests {
         requests_of(self.restart.swap(0, Ordering::AcqRel))
+    }
+
+    fn has_editor(&self) -> bool {
+        self.with_plugin(|| Ok(probe_editor(&self.parts.controller)))
+            .unwrap_or(false)
+    }
+
+    fn create_editor(&self) -> Result<Box<dyn HostedEditor>> {
+        self.with_plugin(|| {
+            let ed = Vst3Editor::create(
+                &self.parts.controller,
+                Arc::clone(&self.alive),
+                Arc::clone(&self.parts.name),
+                Arc::clone(&self._module),
+            )?;
+            Ok(Box::new(ed) as Box<dyn HostedEditor>)
+        })
     }
 }
 

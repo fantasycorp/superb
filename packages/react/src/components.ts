@@ -26,6 +26,9 @@ export type ViewProps = EventProps & {
   focusable?: boolean;
   /** "none": the pointer passes through to what is underneath. */
   pointerEvents?: "auto" | "none";
+  role?: string;
+  accessibilityLabel?: string;
+  "aria-label"?: string;
 };
 
 /** A box: flexbox layout, background, border, corners, opacity. */
@@ -230,6 +233,8 @@ export function Pressable({
   );
 }
 
+let fallbackClipboard = "";
+
 export type TextInputProps = {
   value?: string;
   defaultValue?: string;
@@ -242,10 +247,26 @@ export type TextInputProps = {
   onBlur?: () => void;
   className?: string;
   style?: StyleProp;
+  accessibilityLabel?: string;
+  "aria-label"?: string;
 };
 
-/** One line of editable text (printable keys, Backspace, Enter submits;
- * selection and IME are a later step). */
+const isWordChar = (ch: string) => /[A-Za-z0-9_]/.test(ch);
+function wordLeft(s: string, pos: number): number {
+  let i = Math.max(0, Math.min(pos, s.length));
+  while (i > 0 && !isWordChar(s[i - 1])) i--;
+  while (i > 0 && isWordChar(s[i - 1])) i--;
+  return i;
+}
+function wordRight(s: string, pos: number): number {
+  let i = Math.max(0, Math.min(pos, s.length));
+  while (i < s.length && isWordChar(s[i])) i++;
+  while (i < s.length && !isWordChar(s[i])) i++;
+  return i;
+}
+
+/** One line of editable text with caret navigation, selection, clipboard
+ * (Cmd/Ctrl+C/X/V), and IME composition (preedit + commit). */
 export function TextInput({
   value,
   defaultValue = "",
@@ -258,22 +279,57 @@ export function TextInput({
   onBlur,
   className,
   style,
+  accessibilityLabel,
+  "aria-label": ariaLabel,
 }: TextInputProps) {
   const theme = useTailwindTheme();
-  const [inner, setInner] = useState(defaultValue);
+  const [local, setLocal] = useState(defaultValue);
   const [focused, setFocused] = useState(false);
-  const text = value ?? inner;
-  const set = (next: string) => {
-    const clipped = maxLength === undefined ? next : next.slice(0, maxLength);
-    if (value === undefined) setInner(clipped);
+  const text = value ?? local;
+  const [caret, setCaret] = useState(text.length);
+  const [anchor, setAnchor] = useState(text.length);
+  const [preedit, setPreedit] = useState("");
+  const lastClick = useRef(0);
+
+  const clampedCaret = Math.min(caret, text.length);
+  const clampedAnchor = Math.min(anchor, text.length);
+  const selLo = Math.min(clampedCaret, clampedAnchor);
+  const selHi = Math.max(clampedCaret, clampedAnchor);
+  const hasSel = selHi > selLo;
+
+  const set = (next: string, nextCaret: number) => {
+    const clipped = maxLength !== undefined ? next.slice(0, maxLength) : next;
+    const c = Math.min(Math.max(0, nextCaret), clipped.length);
+    if (value === undefined) setLocal(clipped);
+    setCaret(c);
+    setAnchor(c);
     onChangeText?.(clipped);
   };
+
+  const replaceRange = (lo: number, hi: number, insert: string) => {
+    const next = text.slice(0, lo) + insert + text.slice(hi);
+    set(next, lo + insert.length);
+  };
+
+  const moveTo = (pos: number, extend: boolean) => {
+    const c = Math.min(Math.max(0, pos), text.length);
+    setCaret(c);
+    if (!extend) setAnchor(c);
+  };
+
   const flat = flatten([className ? tw(className, theme, { focused }) : undefined, style]);
-  const empty = text.length === 0;
+  const fontSize = flat.fontSize ?? 13;
+  const display = preedit ? text.slice(0, selLo) + preedit + text.slice(selHi) : text;
+  const empty = display.length === 0;
+  const visualCaret = preedit ? selLo + preedit.length : clampedCaret;
+
   return createElement(
     "view",
     {
       focusable: true,
+      role: "textbox",
+      accessibilityLabel: accessibilityLabel ?? ariaLabel ?? (placeholder || "Text input"),
+      accessibilityValue: text,
       style: [
         {
           minHeight: 28,
@@ -287,33 +343,108 @@ export function TextInput({
         },
         flat,
       ],
+      onPointerDown: (e: UiEvent) => {
+        if (e.button !== 0) return;
+        const approxCharW = Math.max(4, fontSize * 0.56);
+        const idx = Math.min(text.length, Math.max(0, Math.round((e.locationX - 8) / approxCharW)));
+        const now = Date.now();
+        if (now - lastClick.current < 350 && text.length > 0) {
+          setAnchor(wordLeft(text, idx));
+          setCaret(wordRight(text, idx));
+        } else {
+          moveTo(idx, e.mods.shift);
+        }
+        lastClick.current = now;
+      },
       onFocus: () => {
         setFocused(true);
         onFocus?.();
       },
       onBlur: () => {
         setFocused(false);
+        setPreedit("");
         onBlur?.();
       },
+      onCompositionStart: () => setPreedit(""),
+      onCompositionUpdate: (e: UiEvent) => setPreedit(e.text ?? ""),
+      onCompositionEnd: (e: UiEvent) => {
+        const committed = e.text ?? "";
+        setPreedit("");
+        if (committed) replaceRange(selLo, selHi, committed);
+      },
+      onPaste: (e: UiEvent) => {
+        if (e.text) replaceRange(selLo, selHi, e.text);
+      },
+      onSetValue: (e: UiEvent) => {
+        if (e.text !== undefined) set(e.text, e.text.length);
+      },
       onKeyDown: (e: UiEvent) => {
-        if (e.mods.ctrl || e.mods.meta) return;
-        if (e.key === "Backspace") {
-          set(text.slice(0, -1));
-        } else if (e.key === "Enter") {
+        const cmd = e.mods.meta || e.mods.ctrl;
+        const k = e.key ?? "";
+        if (cmd) {
+          const low = k.toLowerCase();
+          if (low === "a") {
+            setAnchor(0);
+            setCaret(text.length);
+          } else if (low === "c" && hasSel) {
+            const slice = text.slice(selLo, selHi);
+            fallbackClipboard = slice;
+            (g.__superbClipboardWrite as ((t: string) => void) | undefined)?.(slice);
+          } else if (low === "x" && hasSel) {
+            const slice = text.slice(selLo, selHi);
+            fallbackClipboard = slice;
+            (g.__superbClipboardWrite as ((t: string) => void) | undefined)?.(slice);
+            replaceRange(selLo, selHi, "");
+          } else if (low === "v") {
+            const clip = (g.__superbClipboardRead as (() => string | null) | undefined)?.() ?? fallbackClipboard;
+            if (clip) replaceRange(selLo, selHi, clip);
+          } else if (k === "ArrowLeft") {
+            moveTo(0, e.mods.shift);
+          } else if (k === "ArrowRight") {
+            moveTo(text.length, e.mods.shift);
+          } else if (k === "Backspace") {
+            replaceRange(0, selHi, "");
+          }
+          return;
+        }
+        if (k === "ArrowLeft") {
+          if (hasSel && !e.mods.shift) moveTo(selLo, false);
+          else moveTo(e.mods.alt ? wordLeft(text, clampedCaret) : clampedCaret - 1, e.mods.shift);
+        } else if (k === "ArrowRight") {
+          if (hasSel && !e.mods.shift) moveTo(selHi, false);
+          else moveTo(e.mods.alt ? wordRight(text, clampedCaret) : clampedCaret + 1, e.mods.shift);
+        } else if (k === "Home") {
+          moveTo(0, e.mods.shift);
+        } else if (k === "End") {
+          moveTo(text.length, e.mods.shift);
+        } else if (k === "Backspace") {
+          if (hasSel) replaceRange(selLo, selHi, "");
+          else if (clampedCaret > 0) {
+            const from = e.mods.alt ? wordLeft(text, clampedCaret) : clampedCaret - 1;
+            replaceRange(from, clampedCaret, "");
+          }
+        } else if (k === "Delete") {
+          if (hasSel) replaceRange(selLo, selHi, "");
+          else if (clampedCaret < text.length) replaceRange(clampedCaret, clampedCaret + 1, "");
+        } else if (k === "Enter") {
           onSubmitEditing?.(text);
-        } else if (e.key && e.key.length === 1) {
-          set(text + e.key);
+        } else if (k.length === 1) {
+          replaceRange(selLo, selHi, k);
         }
       },
     },
     createElement("text", {
       pointerEvents: "none",
+      caret: focused ? visualCaret : undefined,
+      selection: focused && hasSel && !preedit ? [selLo, selHi] : undefined,
+      preedit: focused && preedit ? preedit : undefined,
+      caretColor: theme.ring,
       style: {
         color: empty ? (placeholderTextColor ?? theme.mutedForeground) : (flat.color ?? theme.foreground),
-        fontSize: flat.fontSize ?? 13,
+        fontSize,
         fontFamily: flat.fontFamily ?? theme.fontSans,
       },
-      children: empty ? placeholder : focused ? text + "|" : text,
+      children: empty ? placeholder : display,
     }),
   );
 }

@@ -1,14 +1,16 @@
 // Browser mount for @superb/react: mounts a React component tree onto an HTML
 // <canvas> backed by superb-native-ui compiled to WASM (wasm-bindgen).
 //
-// React runs natively in the browser's JS engine (no Hermes needed); the WASM
-// module handles tree ops, taffy flexbox layout, pointer/wheel/keyboard
-// hit-testing, high-rate meter/playhead updates, and HiDPI Canvas 2D painting.
+// Features:
+// - React runs natively in the browser's JS engine (no Hermes needed)
+// - Live HiDPI devicePixelRatio tracking (ResizeObserver + matchMedia)
+// - Hidden DOM accessibility mirror (ARIA roles/labels/values) + hidden IME
+//   <input> for native browser composition (CJK/dead-keys) and clipboard paste
 
 import type { ReactNode } from "react";
 import type { Command } from "../generated/Command";
 import type { Snapshot } from "../generated/Snapshot";
-import { createRoot, dispatch, type NativeEvent, type Root } from "./host";
+import { createRoot, dispatch, type NativeEvent, type Op, type Root } from "./host";
 import { setSnapshot } from "./session";
 
 /** Minimal interface implemented by `superb-native-ui`'s wasm-bindgen `BrowserScreen`. */
@@ -27,6 +29,10 @@ export interface WasmScreen {
   pointer_leave(): string;
   wheel(dx: number, dy: number): string;
   key(down: boolean, key: string, code: string, repeat: boolean): string;
+  composition_start?(): string;
+  composition_update?(text: string): string;
+  composition_end?(text: string): string;
+  paste?(text: string): string;
   free?(): void;
 }
 
@@ -54,19 +60,34 @@ export type MountBrowserOptions = {
 export type BrowserHandle = {
   /** The underlying `@superb/react` root (call `root.render(...)` to update). */
   root: Root;
-  /** Re-reads the canvas layout size and repaints if needed. */
+  /** Re-reads the canvas layout size and DPR, repainting if needed. */
   resize: () => void;
   /** Schedules a paint on the next animation frame if the screen is dirty. */
   repaint: () => void;
-  /** Detaches DOM listeners, cancels animation frames, and unmounts the React tree. */
+  /** Detaches DOM listeners, removes the hidden a11y/IME mirror, and unmounts React. */
   unmount: () => void;
 };
 
-function dispatchJson(json: string): void {
+function dispatchJson(json?: string): void {
   if (!json || json === "[]") return;
   const events = JSON.parse(json) as NativeEvent[];
   if (events.length > 0) dispatch(events);
 }
+
+type A11yEntry = {
+  id: number;
+  role?: string;
+  label?: string;
+  value?: string;
+  min?: number;
+  max?: number;
+  now?: number;
+  disabled?: boolean;
+  focusable?: boolean;
+};
+
+const SR_ONLY_CSS =
+  "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;";
 
 /** Mounts a `@superb/react` element onto an HTML `<canvas>` using the WASM renderer. */
 export function mountBrowser(
@@ -87,6 +108,9 @@ export function mountBrowser(
   let unmounted = false;
   let lastTime = typeof performance !== "undefined" ? performance.now() : 0;
   let meterBuf = new Float64Array(0);
+  const a11yNodes = new Map<number, A11yEntry>();
+  let a11yContainer: HTMLElement | null = null;
+  let imeInput: HTMLInputElement | null = null;
 
   const paintIfDirty = () => {
     if (unmounted) return;
@@ -132,10 +156,123 @@ export function mountBrowser(
     }
   };
 
+  const syncA11yDom = () => {
+    if (!a11yContainer || typeof document === "undefined") return;
+    while (a11yContainer.firstChild) a11yContainer.removeChild(a11yContainer.firstChild);
+    for (const entry of a11yNodes.values()) {
+      if (!entry.role && !entry.label && !entry.focusable) continue;
+      const el = document.createElement(entry.role === "button" ? "button" : "div");
+      el.setAttribute("data-superb-id", String(entry.id));
+      if (entry.role) el.setAttribute("role", entry.role);
+      if (entry.label) el.setAttribute("aria-label", entry.label);
+      if (entry.value !== undefined) el.setAttribute("aria-valuetext", entry.value);
+      if (entry.min !== undefined) el.setAttribute("aria-valuemin", String(entry.min));
+      if (entry.max !== undefined) el.setAttribute("aria-valuemax", String(entry.max));
+      if (entry.now !== undefined) el.setAttribute("aria-valuenow", String(entry.now));
+      if (entry.disabled) el.setAttribute("aria-disabled", "true");
+      a11yContainer.appendChild(el);
+    }
+  };
+
+  const trackOpsForA11y = (opsJson: string) => {
+    try {
+      const ops = JSON.parse(opsJson) as Op[];
+      let changed = false;
+      for (const op of ops) {
+        if (op.op === "create") {
+          const p = op.props;
+          if (p?.role || p?.accessibilityLabel || p?.focusable) {
+            a11yNodes.set(op.id, {
+              id: op.id,
+              role: p.role,
+              label: p.accessibilityLabel,
+              value: p.accessibilityValue,
+              min: p.accessibilityMin,
+              max: p.accessibilityMax,
+              now: p.accessibilityNow,
+              disabled: p.disabled,
+              focusable: p.focusable,
+            });
+            changed = true;
+          }
+        } else if (op.op === "props") {
+          const p = op.props;
+          if (p.role || p.accessibilityLabel || p.focusable) {
+            a11yNodes.set(op.id, {
+              id: op.id,
+              role: p.role,
+              label: p.accessibilityLabel,
+              value: p.accessibilityValue,
+              min: p.accessibilityMin,
+              max: p.accessibilityMax,
+              now: p.accessibilityNow,
+              disabled: p.disabled,
+              focusable: p.focusable,
+            });
+            changed = true;
+          } else if (a11yNodes.delete(op.id)) {
+            changed = true;
+          }
+        } else if (op.op === "remove") {
+          if (a11yNodes.delete(op.child)) changed = true;
+        }
+      }
+      if (changed) syncA11yDom();
+    } catch {
+      // Ignore malformed ops in tests.
+    }
+  };
+
+  // Optional hidden DOM mirror for screen readers + browser IME/paste.
+  const onCompStart = () => {
+    dispatchJson(screen.composition_start?.());
+    scheduleFrame();
+  };
+  const onCompUpdate = (e: CompositionEvent) => {
+    dispatchJson(screen.composition_update?.(e.data ?? ""));
+    scheduleFrame();
+  };
+  const onCompEnd = (e: CompositionEvent) => {
+    dispatchJson(screen.composition_end?.(e.data ?? ""));
+    if (imeInput) imeInput.value = "";
+    scheduleFrame();
+  };
+  const onPaste = (e: ClipboardEvent) => {
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (text) {
+      e.preventDefault?.();
+      dispatchJson(screen.paste?.(text));
+      scheduleFrame();
+    }
+  };
+
+  if (typeof document !== "undefined" && canvas.parentElement) {
+    const mirror = document.createElement("div");
+    mirror.setAttribute("data-superb-a11y", "true");
+    mirror.setAttribute("style", SR_ONLY_CSS);
+    a11yContainer = document.createElement("div");
+    mirror.appendChild(a11yContainer);
+
+    imeInput = document.createElement("input");
+    imeInput.type = "text";
+    imeInput.setAttribute("aria-hidden", "true");
+    imeInput.tabIndex = -1;
+    imeInput.autocomplete = "off";
+    imeInput.addEventListener("compositionstart", onCompStart as EventListener);
+    imeInput.addEventListener("compositionupdate", onCompUpdate as EventListener);
+    imeInput.addEventListener("compositionend", onCompEnd as EventListener);
+    imeInput.addEventListener("paste", onPaste as EventListener);
+    mirror.appendChild(imeInput);
+
+    canvas.parentElement.appendChild(mirror);
+  }
+
   const prevCommit = g.__superbCommit;
   const prevCommand = g.__superbCommand;
+  const prevClipWrite = g.__superbClipboardWrite;
   g.__superbCommit = (opsJson: string) => {
     screen.commit(opsJson);
+    trackOpsForA11y(opsJson);
     scheduleFrame();
   };
   if (onCommand) {
@@ -143,6 +280,22 @@ export function mountBrowser(
       onCommand(JSON.parse(cmdJson) as Command);
     };
   }
+  g.__superbClipboardWrite = (text: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(() => {});
+    }
+  };
+
+  let dprMql: MediaQueryList | null = null;
+  const watchDpr = (dpr: number) => {
+    if (options.dpr !== undefined || typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    dprMql?.removeEventListener?.("change", onDprChange);
+    dprMql = window.matchMedia(`(resolution: ${dpr}dppx)`);
+    dprMql.addEventListener?.("change", onDprChange);
+  };
+  const onDprChange = () => syncSize();
 
   const syncSize = () => {
     if (unmounted) return;
@@ -156,6 +309,7 @@ export function mountBrowser(
     if (canvas.height !== ph) canvas.height = ph;
     const sized = screen.resize(w, h, dpr);
     if (typeof sized === "string") dispatchJson(sized);
+    watchDpr(dpr);
     paintIfDirty();
   };
 
@@ -224,6 +378,10 @@ export function mountBrowser(
   canvas.addEventListener("wheel", onWheel as EventListener, { passive: false });
   canvas.addEventListener("keydown", onKeyDown as EventListener);
   canvas.addEventListener("keyup", onKeyUp as EventListener);
+  canvas.addEventListener("compositionstart", onCompStart as EventListener);
+  canvas.addEventListener("compositionupdate", onCompUpdate as EventListener);
+  canvas.addEventListener("compositionend", onCompEnd as EventListener);
+  canvas.addEventListener("paste", onPaste as EventListener);
 
   let ro: ResizeObserver | null = null;
   if (typeof ResizeObserver !== "undefined") {
@@ -256,6 +414,7 @@ export function mountBrowser(
         cancelAnimationFrame(rafId);
       }
       ro?.disconnect();
+      dprMql?.removeEventListener?.("change", onDprChange);
       if (typeof window !== "undefined") {
         window.removeEventListener("resize", onWinResize);
       }
@@ -266,9 +425,21 @@ export function mountBrowser(
       canvas.removeEventListener("wheel", onWheel as EventListener);
       canvas.removeEventListener("keydown", onKeyDown as EventListener);
       canvas.removeEventListener("keyup", onKeyUp as EventListener);
+      canvas.removeEventListener("compositionstart", onCompStart as EventListener);
+      canvas.removeEventListener("compositionupdate", onCompUpdate as EventListener);
+      canvas.removeEventListener("compositionend", onCompEnd as EventListener);
+      canvas.removeEventListener("paste", onPaste as EventListener);
+      if (imeInput) {
+        imeInput.removeEventListener("compositionstart", onCompStart as EventListener);
+        imeInput.removeEventListener("compositionupdate", onCompUpdate as EventListener);
+        imeInput.removeEventListener("compositionend", onCompEnd as EventListener);
+        imeInput.removeEventListener("paste", onPaste as EventListener);
+      }
+      a11yContainer?.parentElement?.remove();
       root.unmount();
       g.__superbCommit = prevCommit;
       g.__superbCommand = prevCommand;
+      g.__superbClipboardWrite = prevClipWrite;
     },
   };
 }

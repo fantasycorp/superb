@@ -136,7 +136,7 @@ describe("mountBrowser", () => {
     expect(canvas.height).toBe(960);
     expect(screen.commits.length).toBeGreaterThan(0);
     expect(screen.paints()).toBeGreaterThan(0);
-    expect(canvas.listenerCount()).toBe(7);
+    expect(canvas.listenerCount()).toBe(11);
 
     // Find the Button's Pressable node id from the committed ops and simulate a click.
     const ops = screen.commits.flatMap((c) => JSON.parse(c) as any[]);

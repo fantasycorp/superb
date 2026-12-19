@@ -29,6 +29,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: ALSA headers
         if: runner.os == 'Linux'
@@ -50,6 +51,13 @@ jobs:
         run: cargo test --doc --features hardware,files
       - name: cargo-superb
         run: cargo test -p cargo-superb
+      - name: Renderer (native and wasm)
+        run: |
+          cargo clippy -p superb-native-ui --all-targets -- -D warnings
+          cargo clippy -p superb-native-ui --target wasm32-unknown-unknown --no-default-features --features wasm -- -D warnings
+      - name: Website code samples match the examples
+        if: runner.os == 'Linux'
+        run: python3 scripts/site_examples.py
       - name: Docs
         run: cargo doc --no-deps
         env:
@@ -71,6 +79,12 @@ jobs:
       - name: The drive-ui editor builds and type-checks
         working-directory: examples/plugins/drive-ui/ui
         run: bunx tsc --noEmit && bun run build
+      - name: Website (www/)
+        working-directory: www
+        run: bun install --frozen-lockfile && bun run lint && bun run types:check && bun run build
+      - name: Docs site (docs/)
+        working-directory: docs
+        run: bun install --frozen-lockfile && bun run sync && bun run build
 
   plugins:
     name: Plugins (macOS)

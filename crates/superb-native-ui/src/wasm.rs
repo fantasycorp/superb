@@ -471,6 +471,26 @@ impl BrowserScreen {
     pub fn key(&mut self, down: bool, key: &str, code: &str, repeat: bool) -> String {
         events_json(&self.screen.key(down, key, code, repeat))
     }
+
+    /// Routes an IME compositionstart event.
+    pub fn composition_start(&mut self) -> String {
+        events_json(&self.screen.composition_start())
+    }
+
+    /// Routes an IME compositionupdate event.
+    pub fn composition_update(&mut self, text: &str) -> String {
+        events_json(&self.screen.composition_update(text))
+    }
+
+    /// Routes an IME compositionend event.
+    pub fn composition_end(&mut self, text: &str) -> String {
+        events_json(&self.screen.composition_end(text))
+    }
+
+    /// Routes a clipboard paste event.
+    pub fn paste(&mut self, text: &str) -> String {
+        events_json(&self.screen.paste(text))
+    }
 }
 
 impl Default for BrowserScreen {

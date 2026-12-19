@@ -12,6 +12,8 @@
 //! The tree, layout, paint and input path has no platform code and compiles
 //! for `wasm32-unknown-unknown`.
 
+pub mod a11y;
+pub mod clipboard;
 pub mod layout;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod offscreen;

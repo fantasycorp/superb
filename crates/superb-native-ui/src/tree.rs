@@ -384,11 +384,47 @@ pub struct Props {
     /// A path's outline width, in view-box units.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<f32>,
+    /// Caret character index inside a text node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caret: Option<usize>,
+    /// Selected character range [start, end] inside a text node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection: Option<[usize; 2]>,
+    /// Active IME composition (preedit) string inserted at caret.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preedit: Option<String>,
+    /// Optional CSS colour for the text selection highlight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_color: Option<String>,
+    /// Optional CSS colour for the text caret.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caret_color: Option<String>,
+    /// Accessibility role (button, textbox, slider, meter, ...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Accessible label for screen readers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accessibility_label: Option<String>,
+    /// Accessible string value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accessibility_value: Option<String>,
+    /// Accessible numeric minimum.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accessibility_min: Option<f64>,
+    /// Accessible numeric maximum.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accessibility_max: Option<f64>,
+    /// Accessible current numeric value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accessibility_now: Option<f64>,
+    /// Whether the control is disabled for accessibility.
+    pub disabled: bool,
 }
 
 /// One change to the tree.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
+#[allow(clippy::large_enum_variant)]
 pub enum Op {
     /// A new node, not yet attached.
     Create {

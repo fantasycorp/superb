@@ -135,6 +135,18 @@ type NativeProps = {
   meterColors?: [string, string, string];
   beat0?: number;
   pxPerBeat?: number;
+  caret?: number;
+  selection?: [number, number];
+  preedit?: string;
+  selectionColor?: string;
+  caretColor?: string;
+  role?: string;
+  accessibilityLabel?: string;
+  accessibilityValue?: string;
+  accessibilityMin?: number;
+  accessibilityMax?: number;
+  accessibilityNow?: number;
+  disabled?: boolean;
 };
 
 export type Op =
@@ -163,7 +175,13 @@ export type NativeEvent = {
     | "keyup"
     | "focus"
     | "blur"
-    | "resize";
+    | "resize"
+    | "compositionstart"
+    | "compositionupdate"
+    | "compositionend"
+    | "paste"
+    | "setvalue"
+    | "setselection";
   path: Box[];
   x: number;
   y: number;
@@ -175,6 +193,8 @@ export type NativeEvent = {
   repeat: boolean;
   mods: { shift: boolean; ctrl: boolean; alt: boolean; meta: boolean };
   hits?: number[];
+  text?: string;
+  selection?: [number, number];
 };
 
 /** What a handler gets: the event, the node handling it and where the
@@ -202,6 +222,12 @@ export type EventProps = {
   onKeyUp?: Handler;
   onFocus?: Handler;
   onBlur?: Handler;
+  onCompositionStart?: Handler;
+  onCompositionUpdate?: Handler;
+  onCompositionEnd?: Handler;
+  onPaste?: Handler;
+  onSetValue?: Handler;
+  onSetSelection?: Handler;
 };
 
 export type HostProps = EventProps & {
@@ -232,6 +258,19 @@ export type HostProps = EventProps & {
   stroke?: string;
   /** A path's outline width, in viewBox units. */
   strokeWidth?: number;
+  caret?: number;
+  selection?: [number, number];
+  preedit?: string;
+  selectionColor?: string;
+  caretColor?: string;
+  role?: string;
+  accessibilityLabel?: string;
+  "aria-label"?: string;
+  accessibilityValue?: string;
+  accessibilityMin?: number;
+  accessibilityMax?: number;
+  accessibilityNow?: number;
+  disabled?: boolean;
 };
 
 const names: Record<Exclude<NativeEvent["type"], "resize">, keyof EventProps> = {
@@ -246,6 +285,12 @@ const names: Record<Exclude<NativeEvent["type"], "resize">, keyof EventProps> = 
   keyup: "onKeyUp",
   focus: "onFocus",
   blur: "onBlur",
+  compositionstart: "onCompositionStart",
+  compositionupdate: "onCompositionUpdate",
+  compositionend: "onCompositionEnd",
+  paste: "onPaste",
+  setvalue: "onSetValue",
+  setselection: "onSetSelection",
 };
 
 /** Events that go to every node they list rather than bubbling to the first
@@ -278,6 +323,19 @@ const native = (p: HostProps): NativeProps => {
   if (p.fill !== undefined) n.fill = p.fill;
   if (p.stroke !== undefined) n.stroke = p.stroke;
   if (p.strokeWidth !== undefined) n.strokeWidth = p.strokeWidth;
+  if (p.caret !== undefined) n.caret = p.caret;
+  if (p.selection !== undefined) n.selection = p.selection;
+  if (p.preedit !== undefined) n.preedit = p.preedit;
+  if (p.selectionColor !== undefined) n.selectionColor = p.selectionColor;
+  if (p.caretColor !== undefined) n.caretColor = p.caretColor;
+  if (p.role !== undefined) n.role = p.role;
+  const lbl = p.accessibilityLabel ?? p["aria-label"];
+  if (lbl !== undefined) n.accessibilityLabel = lbl;
+  if (p.accessibilityValue !== undefined) n.accessibilityValue = p.accessibilityValue;
+  if (p.accessibilityMin !== undefined) n.accessibilityMin = p.accessibilityMin;
+  if (p.accessibilityMax !== undefined) n.accessibilityMax = p.accessibilityMax;
+  if (p.accessibilityNow !== undefined) n.accessibilityNow = p.accessibilityNow;
+  if (p.disabled) n.disabled = true;
   return n;
 };
 

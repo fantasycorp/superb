@@ -63,6 +63,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `move_to`, `split`, `trim`, `marker::add`, `move_to`,
   `transport::seek`) also takes a bar (`At::bar(5)`), a `BeatPosition` or
   a `Bbt`, through the session's tempo map; `TempoMap::position`.
+- `TextInput` edits like a native field: caret, selection, clipboard and
+  IME composition, natively and in the browser.
+- Accessibility: windows expose their controls through AccessKit (roles,
+  labels, values, actions), and the browser renderer mirrors them in
+  hidden DOM for screen readers and IME.
+- The renderer follows the window's scale factor live (moving to a
+  display with another scale), natively and in the browser.
+- `examples/daw/ui.tsx`, the website's React DAW screen, and a React UI
+  tab on the website, checked against it by `scripts/site_examples.py`.
 
 ### Changed
 

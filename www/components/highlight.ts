@@ -9,6 +9,7 @@ const KEYWORDS = new Set([
   "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
   "self", "Self", "static", "struct", "super", "trait", "type", "use",
   "where", "while", "true", "false", "Some", "None", "Ok", "Err",
+  "import", "from", "function", "export", "default", "null", "undefined",
 ]);
 
 const TOKEN =

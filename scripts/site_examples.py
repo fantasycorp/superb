@@ -13,6 +13,7 @@ SITE = ROOT / "www" / "components" / "programs.ts"
 FILES = {
     "DAW": ROOT / "examples" / "daw" / "main.rs",
     "PLUGIN": ROOT / "examples" / "plugins" / "subtractive" / "src" / "lib.rs",
+    "UI": ROOT / "examples" / "daw" / "ui.tsx",
 }
 
 

@@ -2,7 +2,7 @@
 // example file byte for byte: examples/daw/main.rs and
 // examples/plugins/subtractive/src/lib.rs (scripts/site_examples.py checks).
 
-export type ProgramId = "daw" | "plugins";
+export type ProgramId = "daw" | "plugins" | "ui";
 
 export type Program = {
   id: ProgramId;
@@ -67,6 +67,41 @@ impl Voice for Sub {
 export_plugin!(Poly<Sub, 8>);
 `;
 
+const UI = `// A native or browser DAW screen in @superb/react: transport, arrangement,
+// mixer with 60 fps meters, and the selected track's devices.
+
+import {
+  Arrangement, Button, connect, createRoot, DeviceChain, Mixer,
+  ThemeProvider, themes, Transport, useSelection, View,
+} from "@superb/react";
+import { useState } from "react";
+
+connect();
+
+function Daw() {
+  const [mode, setMode] = useState<"hardware" | "dark">("hardware");
+  const { track } = useSelection();
+  return (
+    <ThemeProvider theme={themes[mode]}>
+      <View className="flex-1 gap-2.5 p-3 bg-background">
+        <Transport>
+          <View className="flex-1" />
+          <Button label={mode === "hardware" ? "Dark" : "Hardware"} variant="outline"
+                  onPress={() => setMode((m) => (m === "hardware" ? "dark" : "hardware"))} />
+        </Transport>
+        <Arrangement className="flex-1" />
+        <View className="flex-row gap-3">
+          <Mixer height={110} />
+          {track !== null ? <DeviceChain track={track} /> : null}
+        </View>
+      </View>
+    </ThemeProvider>
+  );
+}
+
+createRoot().render(<Daw />);
+`;
+
 export const PROGRAMS: Program[] = [
   {
     id: "daw",
@@ -82,13 +117,20 @@ export const PROGRAMS: Program[] = [
     install: "cargo install --git https://github.com/fantasycorp/superb cargo-superb",
     source: PLUGIN,
   },
+  {
+    id: "ui",
+    label: "React UI",
+    tagline: "Build a native or browser DAW UI in React.",
+    install: "bun add @superb/react",
+    source: UI,
+  },
 ];
 
 /** The program without its leading `//!` header, as the page shows it. */
 export function body(source: string): string {
   const lines = source.split("\n");
   let i = 0;
-  while (i < lines.length && lines[i].startsWith("//!")) i++;
+  while (i < lines.length && (lines[i].startsWith("//!") || lines[i].startsWith("// "))) i++;
   while (i < lines.length && lines[i].trim() === "") i++;
   return lines.slice(i).join("\n").trimEnd();
 }

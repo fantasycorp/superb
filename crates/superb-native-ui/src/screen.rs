@@ -97,6 +97,12 @@ pub struct UiEvent {
     /// On `pointerup`: the ids under the pointer at release.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hits: Option<Vec<u32>>,
+    /// Text payload for IME, paste, and setvalue events.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Selection range for setselection events.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection: Option<[usize; 2]>,
 }
 
 impl UiEvent {
@@ -114,6 +120,8 @@ impl UiEvent {
             repeat: false,
             mods: Mods::default(),
             hits: None,
+            text: None,
+            selection: None,
         }
     }
 }
@@ -199,11 +207,17 @@ impl Screen {
         r
     }
 
-    /// The window's size in logical pixels and its scale factor. When the
+    /// The window's size in logical pixels and its scale factor (a scale
+    /// that isn't finite counts as 1, and none is under 0.5). When the
     /// size changed, a `resize` event (no path; `x` and `y` are the new
     /// width and height) for the content, which picks breakpoint styles
     /// (`sm:`, `md:`) by it.
     pub fn resize(&mut self, width: f32, height: f32, scale: f64) -> Vec<UiEvent> {
+        let scale = if scale.is_finite() {
+            scale.max(0.5)
+        } else {
+            1.0
+        };
         if self.size == (width, height, scale) {
             return Vec::new();
         }
@@ -215,6 +229,25 @@ impl Screen {
         } else {
             Vec::new()
         }
+    }
+
+    /// Current HiDPI scale factor.
+    pub fn scale(&self) -> f64 {
+        self.size.2
+    }
+
+    /// Current logical viewport size.
+    pub fn logical_size(&self) -> (f32, f32) {
+        (self.size.0, self.size.1)
+    }
+
+    /// Current physical surface size at the active scale factor.
+    pub fn physical_size(&self) -> (u32, u32) {
+        let (w, h, scale) = self.size;
+        (
+            (f64::from(w) * scale).round().max(1.0) as u32,
+            (f64::from(h) * scale).round().max(1.0) as u32,
+        )
     }
 
     fn invalidate(&mut self) {
@@ -626,6 +659,68 @@ impl Screen {
         e.repeat = repeat;
         vec![e]
     }
+
+    /// Delivers an IME compositionstart event to the focused node.
+    pub fn composition_start(&mut self) -> Vec<UiEvent> {
+        let Some(f) = self.focus else {
+            return Vec::new();
+        };
+        let path = self.tree.ancestry(f);
+        vec![self.event("compositionstart", &path)]
+    }
+
+    /// Delivers an IME compositionupdate event to the focused node.
+    pub fn composition_update(&mut self, text: &str) -> Vec<UiEvent> {
+        let Some(f) = self.focus else {
+            return Vec::new();
+        };
+        let path = self.tree.ancestry(f);
+        let mut e = self.event("compositionupdate", &path);
+        e.text = Some(text.to_string());
+        vec![e]
+    }
+
+    /// Delivers an IME compositionend event to the focused node.
+    pub fn composition_end(&mut self, text: &str) -> Vec<UiEvent> {
+        let Some(f) = self.focus else {
+            return Vec::new();
+        };
+        let path = self.tree.ancestry(f);
+        let mut e = self.event("compositionend", &path);
+        e.text = Some(text.to_string());
+        vec![e]
+    }
+
+    /// Delivers a clipboard paste event to the focused node.
+    pub fn paste(&mut self, text: &str) -> Vec<UiEvent> {
+        let Some(f) = self.focus else {
+            return Vec::new();
+        };
+        let path = self.tree.ancestry(f);
+        let mut e = self.event("paste", &path);
+        e.text = Some(text.to_string());
+        vec![e]
+    }
+
+    /// Delivers an accessibility setvalue event to node id.
+    pub fn set_value(&mut self, id: u32, text: &str) -> Vec<UiEvent> {
+        let path = self.tree.ancestry(id);
+        let mut e = self.event("setvalue", &path);
+        e.text = Some(text.to_string());
+        vec![e]
+    }
+
+    /// Projects the current laid-out tree into an accesskit::TreeUpdate.
+    pub fn a11y_tree(&mut self, window_title: &str) -> accesskit::TreeUpdate {
+        self.laid();
+        let laid = self.laid.as_ref().expect("laid out");
+        crate::a11y::tree_update(&self.tree, laid, self.focus, window_title)
+    }
+
+    /// Handles an incoming accesskit::ActionRequest.
+    pub fn a11y_action(&mut self, req: &accesskit::ActionRequest) -> Vec<UiEvent> {
+        crate::a11y::handle_action(self, req)
+    }
 }
 
 fn empty_image() -> ImageData {
@@ -916,5 +1011,36 @@ mod tests {
         let n = s.paints();
         s.paint();
         assert_eq!(s.paints(), n + 1);
+    }
+
+    #[test]
+    fn hidpi_scale_change_invalidates_and_updates_physical_size() {
+        let mut s = Screen::default();
+        s.resize(640.0, 360.0, 1.0);
+        assert_eq!(s.physical_size(), (640, 360));
+        let _ = s.paint();
+        assert!(!s.needs_redraw());
+        s.resize(640.0, 360.0, 2.0);
+        assert!(s.needs_redraw());
+        assert_eq!(s.scale(), 2.0);
+        assert_eq!(s.physical_size(), (1280, 720));
+        let _ = s.paint();
+        s.resize(640.0, 360.0, 1.5);
+        assert!(s.needs_redraw());
+        assert_eq!(s.physical_size(), (960, 540));
+    }
+
+    #[test]
+    fn ime_composition_and_paste_route_to_focused_node() {
+        let mut s = Screen::default();
+        s.resize(300.0, 100.0, 1.0);
+        let ops = serde_json::json!([{"op": "create", "id": 1, "kind": "view", "style": {"width": 200, "height": 30}, "props": {"focusable": true}}, {"op": "append", "parent": 0, "child": 1}]);
+        s.commit(&ops.to_string()).unwrap();
+        assert!(s.composition_update("a").is_empty());
+        s.set_focus(Some(1));
+        assert_eq!(s.composition_start()[0].kind, "compositionstart");
+        assert_eq!(s.composition_update("ab")[0].text.as_deref(), Some("ab"));
+        assert_eq!(s.composition_end("AB")[0].text.as_deref(), Some("AB"));
+        assert_eq!(s.paste("clip")[0].text.as_deref(), Some("clip"));
     }
 }
