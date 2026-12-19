@@ -30,7 +30,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "superb-editor": "./bin/superb-editor.ts"
+    "superb-editor": "bin/superb-editor.ts"
   },
   "files": [
     "src",
