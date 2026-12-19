@@ -1,12 +1,32 @@
 # @fantasycorp/superb
 
 React components, hooks, Tailwind utility styling, and shadcn-extended theming
-for [Superb](../../README.md) DAWs and audio plugins, rendered natively by
+for [Superb](https://github.com/fantasycorp/superb/blob/main/README.md) DAWs and audio plugins, rendered natively by
 `superb-native-ui` (Hermes + Taffy + Parley + Vello + baseview).
 
 Superb's Rust SDK stays 100% usable on its own without any UI. `@fantasycorp/superb`
 is an optional UI layer connected through the off-by-default `bridge` feature
 (`superb::bridge::attach`).
+
+## Install
+
+```sh
+bun add @fantasycorp/superb react
+```
+
+The package ships TypeScript source and its `superb-editor` bundler runs
+on [Bun](https://bun.sh), so build with Bun (or a bundler that compiles
+TypeScript). To make a plugin, start from the Rust side, which sets all
+of this up:
+
+```sh
+cargo install --git https://github.com/fantasycorp/superb cargo-superb
+cargo superb setup                 # once per machine: the Hermes engine
+cargo superb new "My Drive" --ui   # a plugin crate with a React editor in ui/
+cd my-drive && cargo superb dev    # the editor in a window, reloading on save
+```
+
+See the [plugin guide](https://github.com/fantasycorp/superb/blob/main/docs/react/plugins.md).
 
 ## Quick start
 
@@ -74,11 +94,11 @@ bun run bundle:hermes   # builds /tmp/superb-native-ui/app.js
 
 ## Documentation
 
-- [Overview & Quick Start](../../docs/react/index.md)
-- [Theming & shadcn Tokens](../../docs/react/theming.md)
-- [Styling with Tailwind](../../docs/react/styling.md)
-- [Components Reference](../../docs/react/components.md)
-- [Hooks, Gestures & Custom Controls](../../docs/react/hooks.md)
+- [Overview & Quick Start](https://github.com/fantasycorp/superb/blob/main/docs/react/index.md)
+- [Theming & shadcn Tokens](https://github.com/fantasycorp/superb/blob/main/docs/react/theming.md)
+- [Styling with Tailwind](https://github.com/fantasycorp/superb/blob/main/docs/react/styling.md)
+- [Components Reference](https://github.com/fantasycorp/superb/blob/main/docs/react/components.md)
+- [Hooks, Gestures & Custom Controls](https://github.com/fantasycorp/superb/blob/main/docs/react/hooks.md)
 
 ## Browser (WASM + HTML `<canvas>`)
 

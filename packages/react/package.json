@@ -36,7 +36,9 @@
     "src",
     "generated",
     "bin",
-    "README.md"
+    "README.md",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
   ],
   "sideEffects": [
     "./src/install.ts",
@@ -62,5 +64,15 @@
     "typescript": "^5.9.0",
     "@types/bun": "latest",
     "react": "^19.3.0"
+  },
+  "homepage": "https://github.com/fantasycorp/superb/tree/main/packages/react#readme",
+  "bugs": {
+    "url": "https://github.com/fantasycorp/superb/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "bun": ">=1.3"
   }
 }
