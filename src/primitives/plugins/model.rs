@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::primitives::buffers::PlanarBuffer;
 use crate::primitives::graph::{ProcessContext, ProcessStatus};
-use crate::primitives::{Result, SampleRate};
+use crate::primitives::{Result, SampleRate, SuperbError};
 
 /// A plugin API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -252,6 +252,52 @@ pub enum PluginChange {
 /// calls; `process`, `reset`, `drain_changes`, `set_param` and
 /// `set_param_at` (which only queue) are audio-thread safe once active and
 /// must not allocate.
+/// Native parent window handle passed when embedding a hosted plugin's editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorParent {
+    /// macOS `NSView *` address.
+    NsView(usize),
+    /// Windows `HWND` address.
+    Hwnd(usize),
+    /// Linux X11 window ID.
+    X11Window(u32),
+}
+
+impl EditorParent {
+    /// Wraps a macOS `NSView *`.
+    pub fn ns_view(ptr: *mut core::ffi::c_void) -> Self {
+        Self::NsView(ptr as usize)
+    }
+    /// Wraps a Windows `HWND`.
+    pub fn hwnd(ptr: *mut core::ffi::c_void) -> Self {
+        Self::Hwnd(ptr as usize)
+    }
+}
+
+/// A live native editor view opened from a hosted third-party plugin (e.g. VST3 `IPlugView`).
+///
+/// Call [`attach`](Self::attach) with a platform parent window handle, and
+/// [`detach`](Self::detach) (or drop the handle) before destroying the parent.
+pub trait HostedEditor: Send {
+    /// Preferred logical size `(width, height)` in pixels.
+    fn size(&self) -> (u32, u32);
+    /// Whether the plugin editor supports resizing.
+    fn can_resize(&self) -> bool {
+        false
+    }
+    /// Registers a callback invoked when the plugin requests a new size (e.g. VST3 `IPlugFrame::resizeView`).
+    fn set_resize_callback(&mut self, cb: Box<dyn FnMut(u32, u32) + Send>) {
+        let _ = cb;
+    }
+    /// Attaches the plugin's native view inside `parent`.
+    fn attach(&mut self, parent: EditorParent) -> Result<()>;
+    /// Resizes the attached editor to `(width, height)` logical pixels.
+    fn resize(&mut self, width: u32, height: u32) -> Result<()>;
+    /// Detaches the plugin's native view from its parent.
+    fn detach(&mut self);
+}
+
+/// A hosted plugin instance (CLAP or VST3).
 pub trait PluginInstance: Send {
     /// Static description.
     fn descriptor(&self) -> &PluginDescriptor;
@@ -322,6 +368,18 @@ pub trait PluginInstance: Send {
     fn control(&self) -> Option<Box<dyn PluginControl>> {
         None
     }
+
+    /// Whether this plugin provides a native editor view.
+    fn has_editor(&self) -> bool {
+        false
+    }
+
+    /// Creates a native editor view for this plugin.
+    fn create_editor(&self) -> Result<Box<dyn HostedEditor>> {
+        Err(SuperbError::Unsupported(
+            "plugin has no native editor".into(),
+        ))
+    }
 }
 
 /// The main-thread side of a plugin whose instance runs on the audio
@@ -348,6 +406,18 @@ pub trait PluginControl: Send {
     /// a format that cannot ask keeps it.
     fn take_requests(&self) -> PluginRequests {
         PluginRequests::default()
+    }
+
+    /// Whether this plugin provides a native editor view.
+    fn has_editor(&self) -> bool {
+        false
+    }
+
+    /// Creates a native editor view for this plugin.
+    fn create_editor(&self) -> Result<Box<dyn HostedEditor>> {
+        Err(SuperbError::Unsupported(
+            "plugin has no native editor".into(),
+        ))
     }
 }
 

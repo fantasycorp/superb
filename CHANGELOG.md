@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@superb/react` DAW showcase (`examples/daw/ui.tsx`) and `www/` `React UI`
+  tab verified byte-for-byte by `scripts/site_examples.py`, completing all 10
+  steps of the React UI roadmap (`docs/design/react.md`).
+
+- Step 9 renderer hard parts (`superb-native-ui` and `@superb/react`): live
+  HiDPI scale-factor synchronization (`window.rs`, `screen.rs`, `browser.ts`),
+  full `TextInput` caret/selection/clipboard/IME editing (`paint.rs`,
+  `clipboard.rs`, `components.ts`), `accesskit` 0.25 desktop accessibility
+  projection & action handling (`a11y.rs`) plus hidden DOM ARIA/IME mirror in
+  `mountBrowser`, and cross-OS GitHub Actions CI (`.github/workflows/ci.yml`).
+
 - Browser WASM + HTML `<canvas>` renderer (`superb-native-ui` `wasm` feature
   and `@superb/react` `mountBrowser` / `@superb/react/browser`): compiles the
   layout, hit-testing, high-rate meter/playhead, and `Canvas2dPainter` stack

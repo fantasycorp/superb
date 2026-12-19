@@ -10,6 +10,8 @@ hardware is the point, and every example is registered in `Cargo.toml`, so
 | example | uses | shows | run |
 |---|---|---|---|
 | `daw` | `prelude`, `transport` | the website's DAW session in one file: two MIDI tracks with the built-in subtractive synth, clips written as notes, a compressor, the sound card, looped until Enter. No window: screens come from `@superb/react` over `superb::bridge`, or any Rust UI over `superb::state` | `cargo run --example daw --features devices` |
+| `daw/ui.tsx` | `@superb/react` | the website's React DAW screen: transport, arrangement, mixer with 60 fps meters, device chain, and live Hardware/Dark theme toggle (native window or browser WASM) | `cd packages/react && bun run build:browser` |
+| `plugins/drive-ui` | `dsp::Effect`, `export_vst3!`, `export_au!`, `@superb/react` | dual VST3 + macOS AUv2 saturating drive plugin with an embedded 20-line React editor | `cargo run --example bundle --features "vst3,au-export" -- examples/plugins/drive-ui` |
 | `plugins/subtractive` | `dsp`, `export_vst3!` | the website's plugin: a subtractive synth as a VST3 instrument in one 22-line file, its own `cdylib` crate | (built by `bundle`) |
 | `plugins/drive` | `dsp::Effect`, `Fx`, `export_vst3!` | a saturating drive written once as a `dsp::Effect` and exported as a VST3 effect, its own `cdylib` crate | (built by `bundle`) |
 | `bundle` | `primitives::plugins::vst3` | builds a plugin crate, lays it out as `Name.vst3` in `target/plugins/bundles`, loads it back through the VST3 host and plays a chord (an instrument) or a tone (an effect) through it | `cargo run --example bundle --features vst3 -- examples/plugins/subtractive` |

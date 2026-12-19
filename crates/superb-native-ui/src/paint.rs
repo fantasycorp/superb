@@ -268,6 +268,12 @@ const METER_RED: Color = Color {
     b: 84,
     a: 255,
 };
+const SELECTION_BG: Color = Color {
+    r: 59,
+    g: 130,
+    b: 246,
+    a: 96,
+};
 const PLAYHEAD: Color = Color {
     r: 255,
     g: 179,
@@ -380,9 +386,83 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
             };
             let style = crate::layout::TextStyle::of(s);
             let raw = tree.text_of(id);
+            let total_chars = raw.chars().count();
+            let char_x = |idx: usize| -> f32 {
+                if total_chars == 0 || idx == 0 {
+                    return inner.x;
+                }
+                let frac = (idx.min(total_chars) as f32) / (total_chars as f32);
+                let mw = b
+                    .text
+                    .as_ref()
+                    .map(|l| l.full_width())
+                    .filter(|w| *w > 0.0)
+                    .unwrap_or_else(|| (total_chars as f32 * style.size * 0.56).min(inner.w));
+                inner.x + mw * frac
+            };
+            let lh = style
+                .line_height
+                .unwrap_or(style.size * 1.25)
+                .min(inner.h.max(style.size));
+            if let Some([a, z]) = n.props.selection {
+                let (lo, hi) = (a.min(z), a.max(z));
+                if hi > lo {
+                    let (x0, x1) = (char_x(lo), char_x(hi));
+                    let sel_col = n
+                        .props
+                        .selection_color
+                        .as_deref()
+                        .and_then(Color::parse)
+                        .unwrap_or(SELECTION_BG);
+                    painter.rect(
+                        Rect4 {
+                            x: x0,
+                            y: inner.y,
+                            w: (x1 - x0).max(2.0),
+                            h: lh,
+                        },
+                        2.0,
+                        sel_col,
+                    );
+                }
+            }
             if !painter.text_run(&raw, &style, inner, c) {
                 if let Some(l) = &b.text {
                     painter.text(l, inner.x, inner.y, c);
+                }
+            }
+            if let Some(pre) = n.props.preedit.as_deref().filter(|p| !p.is_empty()) {
+                let ci = n.props.caret.unwrap_or(total_chars).min(total_chars);
+                let (x0, x1) = (char_x(ci.saturating_sub(pre.chars().count())), char_x(ci));
+                painter.rect(
+                    Rect4 {
+                        x: x0,
+                        y: inner.y + lh - 1.5,
+                        w: (x1 - x0).max(style.size * 0.5),
+                        h: 1.5,
+                    },
+                    0.0,
+                    c,
+                );
+            }
+            if let Some(ci) = n.props.caret {
+                if !n.props.selection.is_some_and(|[a, z]| a != z) {
+                    let col = n
+                        .props
+                        .caret_color
+                        .as_deref()
+                        .and_then(Color::parse)
+                        .unwrap_or(c);
+                    painter.rect(
+                        Rect4 {
+                            x: char_x(ci),
+                            y: inner.y + 1.0,
+                            w: 1.5,
+                            h: (lh - 2.0).max(8.0),
+                        },
+                        0.0,
+                        col,
+                    );
                 }
             }
         }

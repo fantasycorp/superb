@@ -45,7 +45,7 @@
 //! # Ok::<(), superb::primitives::SuperbError>(())
 //! ```
 
-use crate::primitives::plugins::{scan as host_scan, ParamChange, ParamInfo};
+use crate::primitives::plugins::{scan as host_scan, HostedEditor, ParamChange, ParamInfo};
 use crate::primitives::plugins::{PluginChange, PluginDescriptor, PluginFormat, PluginParamId};
 use crate::primitives::progress;
 use crate::primitives::session::commands;
@@ -218,6 +218,18 @@ pub fn missing(session: &Session) -> Vec<(InsertId, SuperbError)> {
             PluginSlot::Loaded(_) => None,
         })
         .collect()
+}
+
+/// Whether the hosted plugin at insert `id` provides a native editor view.
+pub fn has_editor(session: &mut Session, id: InsertId) -> Result<bool> {
+    ensure(session, id)?;
+    Ok(plugins::loaded(session, id)?.has_editor())
+}
+
+/// Creates a native editor view ([`HostedEditor`]) for the hosted plugin at insert `id`.
+pub fn create_editor(session: &mut Session, id: InsertId) -> Result<Box<dyn HostedEditor>> {
+    ensure(session, id)?;
+    plugins::loaded(session, id)?.create_editor()
 }
 
 #[cfg(test)]

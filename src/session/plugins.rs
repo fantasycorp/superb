@@ -16,8 +16,8 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crate::primitives::plugins::{
-    AudioPortLayout, ParamChange, ParamInfo, PluginChange, PluginControl, PluginDescriptor,
-    PluginFormat, PluginInstance, PluginNode,
+    AudioPortLayout, HostedEditor, ParamChange, ParamInfo, PluginChange, PluginControl,
+    PluginDescriptor, PluginFormat, PluginInstance, PluginNode,
 };
 use crate::primitives::realtime::spsc::Consumer;
 use crate::primitives::session::{commands, Effect, Insert, Instrument, PluginRef, Track};
@@ -100,6 +100,27 @@ impl core::fmt::Debug for LoadedPlugin {
 }
 
 impl LoadedPlugin {
+    /// Whether this loaded plugin provides a native editor view.
+    pub fn has_editor(&self) -> bool {
+        if let Some(c) = &self.control {
+            return c.has_editor();
+        }
+        self.waiting.as_ref().is_some_and(|w| w.has_editor())
+    }
+
+    /// Creates a native editor view for this loaded plugin.
+    pub fn create_editor(&self) -> Result<Box<dyn HostedEditor>> {
+        if let Some(c) = &self.control {
+            return c.create_editor();
+        }
+        if let Some(w) = &self.waiting {
+            return w.create_editor();
+        }
+        Err(SuperbError::InvalidState {
+            why: "plugin instance is not available",
+        })
+    }
+
     /// The value a parameter has right now, read from the plugin.
     pub fn value(&self, param: u32) -> Result<f64> {
         match (&self.waiting, &self.control) {

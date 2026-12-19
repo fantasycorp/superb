@@ -417,8 +417,8 @@ Each step leaves the tree green.
 | 6 | **DAW and plugin components** (done Dec 17, uncommitted) | `Play`, `Arm`, `Tempo`, `Knob`, `Fader`, `Meter`, `Lane`, `Arrangement`; beats-to-pixels and clip hit testing on the React side; high-rate visuals drawn by Rust; the hooks | L |
 | 7 | **Plugin editors** (VST3 + AU done Dec 18, uncommitted) | VST3 `IPlugView` and macOS AUv2 CocoaUI open the same `@superb/react` UI in the host window | L |
 | 8 | **Browser build** (WASM + canvas done Dec 18, uncommitted) | `superb-native-ui` `wasm` feature (`Canvas2dPainter` + `BrowserScreen` via `wasm-bindgen`) painting into HTML `<canvas>`, `@superb/react` `mountBrowser` (`@superb/react/browser`), working browser DAW demo; hidden DOM a11y/IME deferred to step 9 | L |
-| 9 | **Hard parts** | text input and IME, accessibility (AccessKit), HiDPI, CI on all three OSes | L |
-| 10 | **Port and clean up** | port the DAW example and the website to `@superb/react`; delete the egui code | M |
+| 9 | **Hard parts** (done Dec 18, uncommitted) | live HiDPI surface/DPR sync, full `TextInput` editing/selection/clipboard/IME, `accesskit` 0.25 desktop projection + browser hidden DOM a11y/IME mirror, and cross-OS GitHub Actions CI | L |
+| 10 | **Port and clean up** (done Dec 18, uncommitted) | added `examples/daw/ui.tsx`, ported `www/` showcase with a verified `React UI` tab (`scripts/site_examples.py`), updated `examples/README.md`, and confirmed zero egui remnants | M |
 
 Steps 3 and 4 can run alongside 1 and 2.
 
@@ -800,3 +800,16 @@ docs).
 - `packages/react`:
   - `src/browser.ts` exports `mountBrowser(element, canvas, { screen, snapshot, onCommand, highRate })` (also via `@superb/react/browser`) wiring React directly in the browser's JS engine (no Hermes needed) with HiDPI `ResizeObserver`, pointer/wheel/keyboard input, and `requestAnimationFrame` high-rate updates.
   - `demo/browser.tsx` + `demo/index.html` + `bun run build:browser` bundle the full themed DAW UI (Hardware/Dark toggle, live meters + playhead) to HTML + JS + WASM, verified in headless Google Chrome with zero console errors.
+
+### Step 9: Hard parts (Dec 18, uncommitted)
+
+- **Live HiDPI scaling:** `window.rs` syncs logical size, scale factor, and `wgpu` physical surface dimensions on both `resized()` and before `render()` (covering live Retina/non-Retina display moves for standalone windows and embedded VST3/AU views); `Screen` exposes `scale()`, `logical_size()`, and `physical_size()`; `packages/react/src/browser.ts` tracks live `devicePixelRatio` changes via `matchMedia`.
+- **Full `TextInput` editing, clipboard & IME:** `tree.rs`/`paint.rs` render text selection highlights, IME preedit underlines, and carets; `screen.rs`/`wasm.rs` route `compositionstart`/`compositionupdate`/`compositionend`/`paste`/`setvalue`; `src/clipboard.rs` provides lightweight cross-platform desktop clipboard access (zero GPL); `packages/react/src/components.ts` upgrades `TextInput` with caret navigation, `Shift+Arrow`/`Cmd+A`/double-click selection, `Cmd/Ctrl+C/X/V` clipboard, and IME composition.
+- **Accessibility (`accesskit` + browser DOM mirror):** `crates/superb-native-ui/src/a11y.rs` projects laid-out nodes (`role`, `accessibilityLabel`, `accessibilityValue`, numeric ranges, bounds, focus, disabled) to `accesskit::TreeUpdate` and handles `Action::{Focus, Click, SetValue}`; `packages/react/src/browser.ts` maintains a visually-hidden (`sr-only`) ARIA DOM mirror and hidden `<input>` for native browser IME/paste.
+- **Cross-OS CI:** `.github/workflows/ci.yml` runs formatting, tests, doctests, full clippy matrix (including macOS `au-export` and `wasm32-unknown-unknown --features wasm`), rustdoc `-D warnings`, `scripts/site_examples.py`, `@superb/react`, `www/`, and `docs/` across `macos-latest`, `ubuntu-latest`, and `windows-latest`.
+
+### Step 10: Port and clean up (Dec 18, uncommitted)
+
+- Added `examples/daw/ui.tsx` (the 20-line `@superb/react` DAW screen paired with `examples/daw/main.rs`) and documented `daw/ui.tsx` + `plugins/drive-ui` in `examples/README.md`.
+- Updated `www/` (`www/components/programs.ts`, `Hero.tsx`, `highlight.ts`) with a third `React UI` tab verified byte-for-byte against `examples/daw/ui.tsx` by `scripts/site_examples.py`, keeping the Radwave `SUPERB` wordmark (`www/app/layout.tsx`) untouched and zero layout shift across tabs.
+- Confirmed zero leftover egui references in `src/`, `crates/`, `examples/`, `www/`, `README.md`, and `docs/react/`.

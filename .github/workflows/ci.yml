@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux audio dev headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+
+      - name: Unit and integration tests
+        run: cargo test
+
+      - name: Doc tests (hardware, files)
+        run: cargo test --doc --features hardware,files
+
+      - name: Clippy matrix (superb)
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --all-targets --all-features -- -D warnings
+          cargo clippy --all-targets --features hardware -- -D warnings
+          cargo clippy --all-targets --features vst3 -- -D warnings
+          cargo clippy --all-targets --features vst3-export -- -D warnings
+          cargo clippy --all-targets --no-default-features --features vst3-export -- -D warnings
+          cargo clippy --all-targets --features bridge -- -D warnings
+          cargo clippy --all-targets --features geometry -- -D warnings
+
+      - name: Clippy AU export (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cargo clippy --all-targets --features au-export -- -D warnings
+          cargo clippy --all-targets --no-default-features --features au-export -- -D warnings
+
+      - name: Clippy superb-native-ui (native + wasm32)
+        run: |
+          cargo clippy -p superb-native-ui --all-targets -- -D warnings
+          cargo clippy -p superb-native-ui --target wasm32-unknown-unknown --features wasm -- -D warnings
+
+      - name: Rustdoc (-D warnings)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          cargo doc --no-deps
+          cargo doc --no-deps --all-features
+
+      - name: Verify website code examples
+        if: runner.os == 'Linux'
+        run: python3 scripts/site_examples.py
+
+  web-and-react:
+    name: React SDK, Website & Docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Check @superb/react
+        working-directory: packages/react
+        run: |
+          bun install --frozen-lockfile
+          bun x tsc --noEmit
+          bun test
+
+      - name: Check website (www/)
+        working-directory: www
+        run: |
+          bun install --frozen-lockfile
+          bun run lint
+          bun run types:check
+          bun run build
+
+      - name: Check docs (docs/)
+        working-directory: docs
+        run: |
+          bun install --frozen-lockfile
+          bun run sync
+          bun run build

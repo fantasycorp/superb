@@ -84,7 +84,9 @@ function Code({ source }: { source: string }) {
 }
 
 function idFromHash(): ProgramId {
-  return window.location.hash === "#plugins" ? "plugins" : "daw";
+  if (window.location.hash === "#plugins") return "plugins";
+  if (window.location.hash === "#ui") return "ui";
+  return "daw";
 }
 
 export function Hero() {
@@ -105,7 +107,9 @@ export function Hero() {
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
-      choose(active === "daw" ? "plugins" : "daw");
+      const idx = PROGRAMS.findIndex((p) => p.id === active);
+      const step = e.key === "ArrowRight" ? 1 : -1;
+      choose(PROGRAMS[(idx + step + PROGRAMS.length) % PROGRAMS.length].id);
     }
   };
 

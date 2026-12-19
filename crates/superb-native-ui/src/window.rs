@@ -222,7 +222,23 @@ impl View {
         }
     }
 
+    fn sync_size(&self, size: WindowSize) {
+        let scale = if size.scale_factor.is_finite() {
+            size.scale_factor.max(0.5)
+        } else {
+            1.0
+        };
+        let (lw, lh) = (size.logical.width as f32, size.logical.height as f32);
+        let (pw, ph) = (size.physical.width.max(1), size.physical.height.max(1));
+        self.screen.borrow_mut().resize(lw, lh, scale);
+        let gpu = &mut *self.gpu.borrow_mut();
+        if gpu.surface.config.width != pw || gpu.surface.config.height != ph {
+            gpu.cx.resize_surface(&mut gpu.surface, pw, ph);
+        }
+    }
+
     fn render(&self) -> Result<(), HandlerError> {
+        self.sync_size(self.ctx.size());
         let gpu = &mut *self.gpu.borrow_mut();
         // Take the surface texture first: when the window is hidden
         // (occluded, a locked screen) there is none, and painting would be
@@ -334,20 +350,13 @@ impl WindowHandler for View {
     }
 
     fn resized(&self, size: WindowSize) -> Result<(), HandlerError> {
-        self.screen.borrow_mut().resize(
-            size.logical.width as f32,
-            size.logical.height as f32,
-            size.scale_factor,
-        );
-        let gpu = &mut *self.gpu.borrow_mut();
-        let (pw, ph) = (size.physical.width.max(1), size.physical.height.max(1));
-        gpu.cx.resize_surface(&mut gpu.surface, pw, ph);
+        self.sync_size(size);
         self.ctx.request_redraw();
         Ok(())
     }
 
     fn on_event(&self, event: Event) -> EventStatus {
-        let scale = self.ctx.size().scale_factor;
+        let scale = self.ctx.size().scale_factor.max(0.5);
         let events = match event {
             Event::Mouse(m) => {
                 let mut screen = self.screen.borrow_mut();
@@ -394,13 +403,21 @@ impl WindowHandler for View {
                 if screen.focus().is_none() && key != "Tab" {
                     return EventStatus::Ignored;
                 }
-                screen.set_mods(mods(k.modifiers));
-                screen.key(
+                let m = mods(k.modifiers);
+                screen.set_mods(m);
+                let mut evs = screen.key(
                     k.state == KeyState::Down,
                     &key,
                     &k.code.to_string(),
                     k.repeat,
-                )
+                );
+                if k.state == KeyState::Down && (m.meta || m.ctrl) && key.eq_ignore_ascii_case("v")
+                {
+                    if let Some(clip) = crate::clipboard::read_text() {
+                        evs.extend(screen.paste(&clip));
+                    }
+                }
+                evs
             }
             _ => return EventStatus::Ignored,
         };

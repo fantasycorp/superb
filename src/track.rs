@@ -39,7 +39,7 @@
 //! ```
 
 use crate::dsp::{Param, SubtractiveVoice, Voice};
-use crate::primitives::plugins::{ParamChange, ParamInfo};
+use crate::primitives::plugins::{HostedEditor, ParamChange, ParamInfo};
 use crate::primitives::session::commands::{
     self, AddTrack, ArchiveTrack, MoveTrack, SetTrackOutput,
 };
@@ -146,6 +146,21 @@ pub fn instrument_plugin_params(session: &mut Session, track: TrackId) -> Result
     Ok(crate::session::plugins::loaded_instrument(session, track)?
         .params
         .clone())
+}
+
+/// Whether the hosted instrument plugin on `track` provides a native editor view.
+pub fn instrument_has_editor(session: &mut Session, track: TrackId) -> Result<bool> {
+    ensure_plugin(session, track)?;
+    Ok(crate::session::plugins::loaded_instrument(session, track)?.has_editor())
+}
+
+/// Creates a native editor view ([`HostedEditor`]) for the hosted instrument plugin on `track`.
+pub fn create_instrument_editor(
+    session: &mut Session,
+    track: TrackId,
+) -> Result<Box<dyn HostedEditor>> {
+    ensure_plugin(session, track)?;
+    crate::session::plugins::loaded_instrument(session, track)?.create_editor()
 }
 
 /// Makes sure a track's plugin instrument is loaded.

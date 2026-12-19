@@ -55,6 +55,7 @@ use crate::primitives::{Result, SuperbError};
 #[cfg(feature = "vst3")]
 mod bundle;
 #[cfg(feature = "vst3")]
+mod editor;
 mod host;
 #[cfg(feature = "vst3")]
 mod instance;
@@ -64,6 +65,7 @@ mod module;
 pub(crate) mod test_bundle;
 
 #[cfg(feature = "vst3")]
+pub use editor::Vst3Editor;
 pub use instance::{Vst3Control, Vst3Plugin};
 #[cfg(feature = "vst3")]
 pub use module::Vst3Module;
