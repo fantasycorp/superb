@@ -9,6 +9,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `cargo superb` (`crates/cargo-superb`): `new` scaffolds a plugin crate
+  (effect or `--instrument`, with `--ui` a React editor), `bundle` builds
+  VST3, Audio Unit and CLAP bundles (`--universal`, `--sign`, `--notarize`,
+  Hermes copied into the bundle, build paths kept out of the binary) and
+  loads each back to play audio through it, `install`, `validate`
+  (pluginval, clap-validator, auval), `dev` (the editor in a window with a
+  test signal, reloaded on save) and `setup` (builds Hermes).
+- CLAP export (feature `clap-export`, `dsp::clap`) and `export_plugin!`,
+  which exports every format the crate enables, plus `superb_plugin_info`
+  for tools.
+- Parameters: stable host ids (`Param::id`), `Param::toggle`, `choice`
+  and `int` (stepped, shown as switches and lists), display and parsing in
+  the parameter's unit; `Preset`s; `dsp::Smooth` for click-free changes.
+- Processors get the host's transport (`Params::transport`), MIDI
+  controllers, pitch bend, channel pressure and sustain
+  (`Params::midi`), stereo voices (`Voice::next_stereo`), a side chain
+  (`Effect::SIDECHAIN`, `process_sidechain`) and a tail length.
+- Audio Units: parameters by stable id, value strings for stepped
+  parameters, factory presets, host tempo and position, a side chain
+  input, `Info::au` for the manufacturer and subtype codes.
+- A processor that panics is caught in every format: it goes silent, the
+  host keeps running and the editor shows it.
+- Plugin editors: a typed protocol (`dsp::wire::PluginSnapshot`,
+  `PluginCommand`), `usePlugin`, `useParam`, `usePresets`,
+  `<Knob param>`, `<ParamControl>`, `<ParamControls>`, `<Presets>`;
+  `params.gen.ts` written from the plugin's parameters; `editor_js!` and
+  in-place reloading of the editor in debug builds, in a host too.
+- `@superb/react` as a package: React as a peer dependency, a
+  `superb-editor` bundler (`build`, `dev`) that keeps one React per
+  bundle, a root Bun workspace.
+- The renderer draws shadows (with spread, so Tailwind's rings),
+  linear gradients, transforms (rotate, scale, translate), vector paths
+  (`<Path d>`) and filmstrip images (`<Image frames frame>`), natively
+  and in the browser, and tells the content its window size (a `resize`
+  event).
+- Tailwind is the real compiler now (`tailwindcss` v4, MIT): Superb's
+  hand-written class tables are gone. `superb-editor` runs Tailwind over
+  each bundle and carries the CSS it makes; at runtime each element's
+  classes are matched (cascade, `hover:`/`active:`/`focus:`/`disabled:`,
+  breakpoints, `dark:`), CSS variables come from the active theme, and
+  `calc()`, `oklch()` and `color-mix()` are evaluated into native styles.
+  Arbitrary values, opacity modifiers, your own `@theme` and `@utility`
+  (a `tailwind.css` beside the entry), and development warnings that say
+  why a class does nothing. `@superb/react/build` (`tailwind`,
+  `withTailwind`) for other bundlers and tests; `useTw`,
+  `useTailwindTheme`, `installSheet`, `themeVars`; `Theme.scheme`.
+- `plugin::processor::<P>()`: a processor written with `superb::dsp`
+  (`Fx<MyEffect>`, `Poly<MyVoice, N>`) goes on a track as an insert or an
+  instrument, without a bundle (`PluginFormat::Processor`, stored by its
+  `Info::id`).
+- `At`: every flow that takes a place on the timeline (`clip::add`,
+  `move_to`, `split`, `trim`, `marker::add`, `move_to`,
+  `transport::seek`) also takes a bar (`At::bar(5)`), a `BeatPosition` or
+  a `Bbt`, through the session's tempo map; `TempoMap::position`.
+
+### Changed
+
+- Classes follow Tailwind v4: its palette (oklch; `red-500` is
+  `#fb2c36`), `tracking-*` in em, `text-*` with their line heights,
+  `shadow-*` with their spreads. `rounded-*` still follows the theme's
+  radius.
+- The example plugins build into the repository's `target/`, and
+  development builds keep line numbers only (`.cargo/config.toml`):
+  a fraction of the disk space.
+- `superb_native_ui::Screen::resize` returns the events for the content
+  (a `resize` when the size changed); the wasm `BrowserScreen::resize`
+  returns them as JSON.
+- `Meter`'s `track` defaults to 0, the plugin's own output in an editor.
+- `plugin::params` and `track::instrument_plugin_params` leave out the
+  parameters a plugin marks hidden (a VST3 instrument's MIDI controller
+  mappings); `plugin::param` still sets one by id.
+- `superb_native_ui::tree::Op::{Create, Style, Props}` box their style and
+  props. The JSON is unchanged.
+- `dsp::clap::Factory::get` is `unsafe` (it reads the host's C string).
+- `examples/plugins/bundle.rs` is gone; `cargo superb bundle` replaces it.
+- `scripts/hermes.sh` moved into `cargo superb setup`.
+
+### Fixed
+
+- Loading a CLAP plugin from disk failed for every plugin: the
+  `clap_entry` symbol was read with the wrong type.
+
 - Browser WASM + HTML `<canvas>` renderer (`superb-native-ui` `wasm` feature
   and `@superb/react` `mountBrowser` / `@superb/react/browser`): compiles the
   layout, hit-testing, high-rate meter/playhead, and `Canvas2dPainter` stack

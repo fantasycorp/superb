@@ -1,7 +1,7 @@
 # Components Reference
 
 All components read the active `Theme` (`useTheme()`) and accept Tailwind
-`className` and `style` overrides.
+`className` (see [Styling](styling.md)) and `style` overrides.
 
 ## Primitives
 
@@ -9,12 +9,13 @@ All components read the active `Theme` (`useTheme()`) and accept Tailwind
 |---|---|---|
 | `View` | `className`, `style`, `focusable`, `pointerEvents`, pointer/key handlers | Flexbox container |
 | `Text` | `className`, `style`, `pointerEvents`, `children` | Joins children into one shaped text run |
-| `Image` | `source` (`string \| { uri }`), `className`, `style` | PNG decoded in Rust; preserves aspect ratio |
+| `Image` | `source` (`string \| { uri }`), `frames`, `frame`, `className`, `style` | PNG decoded in Rust; preserves aspect ratio. With `frames`, a filmstrip: equal frames stacked vertically, `frame` (from 0) shown |
+| `Path` | `d` (SVG path data), `viewBox` (default `[0, 0, 24, 24]`), `fill`, `stroke`, `strokeWidth`, `className`, `style` | A vector shape fitted evenly into its box: icons, arcs, curves you compute |
 | `ScrollView` | `horizontal`, `contentContainerClassName`, `contentContainerStyle`, `onScroll`, `className`, `style` | Native wheel scrolling (no JS round trip) |
 | `Pressable` | `onPress`, `onPressIn`, `onPressOut`, `onHoverIn`, `onHoverOut`, `disabled`, `className`, `style`, `children` | Supports `hover:`/`active:`/`focus:`; Enter & Space trigger `onPress` |
 | `TextInput` | `value`, `defaultValue`, `placeholder`, `placeholderTextColor`, `maxLength`, `onChangeText`, `onSubmitEditing`, `className`, `style` | Single-line editable text (printable keys, Backspace, Enter) |
 | `Fader` | `value`, `min`, `max`, `step`, `vertical`, `fillColor`, `trackColor`, `onBegin`, `onChange`, `onEnd`, `className`, `style` | Press jumps to pointer, captured drag, arrow keys nudge |
-| `Knob` | `value`, `min`, `max`, `travel` (default 150 px), `size`, `color`, `label`, `onBegin`, `onChange`, `onEnd`, `className`, `style` | Vertical drag relative to press, captured until release |
+| `Knob` | `value`, `min`, `max`, `travel` (default 150 px), `size`, `color`, `label`, `onBegin`, `onChange`, `onEnd`, `className`, `style`; or `param` in a plugin editor | Vertical drag relative to press, captured until release. `<Knob param="drive" />` binds it to a plugin parameter: its range, its display text, one host gesture per drag |
 
 Bridge-bound primitive controls (one undo step per drag):
 - `<Volume track={id} db={volumeDb} fillColor={...} className={...} />` (-60 to +6 dB)
@@ -113,7 +114,20 @@ exported standalone and accepts `className` (and `style` on `Tempo` / `Clock`).
 - Track headers sit over the left column, and a native `Playhead` spans the
   lanes.
 
-## Plugin components
+## Plugin editor components
+
+In a plugin's own editor (see [Build and Ship a Plugin](plugins.md)):
+
+| component | props | what it is |
+|---|---|---|
+| `Knob` | `param` (key, name, index or `params.x` from `params.gen.ts`), `size`, `className`, `style` | a knob bound to a parameter |
+| `ParamControl` | `param`, `size`, `className`, `style` | a switch for a toggle, a list button for a choice, a knob otherwise |
+| `ParamControls` | `className`, `style` | every parameter in a row |
+| `Presets` | `className`, `style` | the plugin's presets, ‹ name › |
+| `Meter` | `className`, `style` | the plugin's output level (`track` defaults to 0, the plugin) |
+| `PluginError` | `className`, `style` | nothing while the plugin runs; a notice once its processor panicked |
+
+## Device components (a DAW)
 
 ### `DeviceChain`, `DevicePanel` & `Control`
 

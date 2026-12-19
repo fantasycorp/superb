@@ -1,4 +1,4 @@
-// Plugin components: a device's controls as knobs (auto-laid out, or one
+// Device components for a DAW: a device's controls as knobs (auto-laid out, or one
 // at a time with Control), a bypass switch for inserts, the track's meter,
 // and a chain of a track's devices. Controls come from the bridge
 // (instrument parameters, built-in effects, hosted plugins); each knob drag
@@ -28,11 +28,6 @@ export function fromKnob(c: Pick<ControlState, "min" | "max" | "log">, t: number
   if (c.log && c.min > 0) return c.min * Math.pow(c.max / c.min, k);
   return c.min + k * (c.max - c.min);
 }
-
-const show = (v: number, unit: string) => {
-  const n = Math.abs(v) >= 1000 ? (v / 1000).toFixed(2) + " k" : Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2);
-  return unit ? n + " " + unit : n;
-};
 
 /** One control as a knob with its label and value. */
 export function Control({
@@ -74,7 +69,8 @@ export function Control({
         }}
       />
       <Text className="text-[10px] font-semibold text-foreground">{c.label}</Text>
-      <Text className="font-mono text-[9px] text-muted-foreground">{drag === null ? c.display : show(drag, c.unit)}</Text>
+      {/* The session's own text for the value: it follows the drag a tick behind. */}
+      <Text className="font-mono text-[9px] text-muted-foreground">{c.display}</Text>
     </View>
   );
 }
@@ -134,19 +130,4 @@ export function DeviceChain({ track, className, style }: { track: number; classN
       ))}
     </View>
   );
-}
-
-/** The plugin's device state when running inside a VST3/AU plugin editor
- * (track 0, first device). Returns `null` before the initial snapshot arrives. */
-export function usePlugin(): DeviceState | null {
-  return useDevices(0)[0] ?? null;
-}
-
-/** One parameter of the current plugin, looked up by label or 0-based index. */
-export function usePluginParam(nameOrIndex: string | number): ControlState | undefined {
-  const plugin = usePlugin();
-  if (!plugin) return undefined;
-  return typeof nameOrIndex === "number"
-    ? plugin.controls[nameOrIndex]
-    : plugin.controls.find((c) => c.label === nameOrIndex);
 }

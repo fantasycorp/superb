@@ -37,10 +37,12 @@ fn main() -> Result<()> {
 }
 `;
 
-const PLUGIN = `//! A subtractive synth as a VST3 plugin: saw -> low-pass filter -> amp
-//! envelope, eight voices, played over MIDI. To make Sub.vst3:
+const PLUGIN = `//! A subtractive synth as a VST3, Audio Unit and CLAP plugin: saw ->
+//! low-pass filter -> amp envelope, eight voices, played over MIDI, the mod
+//! wheel opening the filter and the pitch bend wheel bending two semitones.
+//! To make the bundles:
 //!
-//! cargo run --example bundle --features vst3 -- examples/plugins/subtractive
+//! cargo superb bundle examples/plugins/subtractive
 
 use superb::dsp::*;
 
@@ -48,17 +50,21 @@ use superb::dsp::*;
 struct Sub { osc: Saw, filter: Lowpass, amp: Adsr }
 
 impl Voice for Sub {
-    const PARAMS: &[Param] = &[Param::hz("Cutoff", 1_200.0), Param::ms("Release", 250.0)];
+    const PARAMS: &[Param] = &[
+        Param::hz("Cutoff", 1_200.0).id("cutoff"),
+        Param::ms("Release", 250.0).id("release"),
+    ];
 
     fn next(&mut self, note: &Note, p: &Params) -> Option<f32> {
         let [cutoff, release] = p.values();
+        let cutoff = cutoff * (1.0 + 4.0 * p.midi.mod_wheel(note.channel));
         let saw = self.osc.next(note.hz, p.rate);
         let amp = self.amp.next(note.held, 5.0, 0.0, 1.0, release, p.rate)?;
         Some(self.filter.next(saw, cutoff, 0.3, p.rate) * amp * note.velocity)
     }
 }
 
-export_vst3!(Poly<Sub, 8>);
+export_plugin!(Poly<Sub, 8>);
 `;
 
 export const PROGRAMS: Program[] = [
@@ -72,8 +78,8 @@ export const PROGRAMS: Program[] = [
   {
     id: "plugins",
     label: "Plugins",
-    tagline: "Build a VST3 plugin in a few lines of code.",
-    install: "cargo add superb --no-default-features --features vst3-export",
+    tagline: "Build a VST3, Audio Unit and CLAP plugin in a few lines of code.",
+    install: "cargo install --git https://github.com/fantasycorp/superb cargo-superb",
     source: PLUGIN,
   },
 ];

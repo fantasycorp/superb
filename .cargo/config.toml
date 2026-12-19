@@ -1,0 +1,11 @@
+# Development builds keep line numbers for backtraces and panics, without
+# full debug info: a fraction of the size on disk, and faster to link.
+# Dependencies carry none. `cargo build --release` is unchanged.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = "line-tables-only"

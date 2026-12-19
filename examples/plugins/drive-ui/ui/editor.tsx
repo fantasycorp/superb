@@ -1,27 +1,28 @@
-// Embedded @superb/react VST3 plugin editor for Drive UI (~20 lines).
-import "../../../../packages/react/src/install";
-import { connect, Control, createRoot, Meter, Text, ThemeProvider, themes, usePlugin, View } from "../../../../packages/react/src";
-
-connect();
+// Drive UI's editor: React, styled with Tailwind classes, drawn natively in
+// the DAW's window. `cargo superb dev examples/plugins/drive-ui` opens it
+// in a window and reloads it on every save.
+import "@superb/react/install";
+import { createRoot, Knob, Meter, PluginError, Presets, Text, ThemeProvider, themes, usePlugin, View } from "@superb/react";
+import { params } from "./params.gen";
 
 function DriveEditor() {
   const plugin = usePlugin();
-  if (!plugin) return null;
   return (
     <ThemeProvider theme={themes.hardware}>
       <View className="flex-1 bg-background p-3 gap-3">
         <View className="flex-row items-center justify-between pb-2 border-b border-border">
-          <Text className="text-[14px] font-semibold text-foreground">{plugin.name}</Text>
-          <Text className="font-mono text-[10px] text-muted-foreground">{plugin.detail ?? "VST3"}</Text>
+          <Text className="text-sm font-semibold text-foreground">{plugin.name}</Text>
+          <Presets />
         </View>
         <View className="flex-1 flex-row items-center justify-between gap-4 px-2">
-          <View className="flex-row items-center gap-4">
-            {plugin.controls.map((c, i) => (
-              <Control key={i} control={c} size={46} />
-            ))}
+          <View className="flex-row items-center gap-5">
+            <Knob param={params.drive} />
+            <Knob param={params.tone} />
+            <Knob param={params.output} />
           </View>
-          <Meter track={0} className="h-[112px]" />
+          <Meter className="h-28" />
         </View>
+        <PluginError />
       </View>
     </ThemeProvider>
   );

@@ -14,11 +14,11 @@ autoexamples = false
 exclude = ["/.github", "/www", "/docs", "/scripts", "/crates", "/packages", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
 
 # The SDK is the root package; cargo test, clippy and doc here still mean
-# superb alone. The native renderer is a separate crate beside it (cargo
-# ... -p superb-native-ui). The example plugin crates and the VST3 test
+# superb alone. The native renderer and the cargo superb CLI are separate
+# crates beside it (cargo ... -p superb-native-ui, -p cargo-superb). The example plugin crates and the VST3 test
 # fixture keep their own workspaces.
 [workspace]
-members = [".", "crates/superb-native-ui"]
+members = [".", "crates/superb-native-ui", "crates/cargo-superb"]
 exclude = ["examples/plugins/subtractive", "examples/plugins/drive", "examples/plugins/drive-ui", "tests/fixtures/vst3-test-plugin"]
 
 [features]
@@ -37,13 +37,17 @@ clap = ["dep:clap-sys", "dep:libloading"]
 # VST3 effect hosting through the vst3 bindings (MIT OR Apache-2.0) and
 # libloading (ISC). The VST 3 SDK itself is MIT from 3.8.
 vst3 = ["dep:vst3", "dep:libloading"]
-# Exporting a superb::dsp Processor as a VST3 plugin (export_vst3!, superb::dsp::vst3),
+# Exporting a superb::dsp Processor as a VST3 plugin (export_plugin! or export_vst3!, superb::dsp::vst3),
 # through the same vst3 bindings. No hosting code; a plugin crate turns on only this.
 vst3-export = ["dep:vst3"]
 # Exporting a superb::dsp Processor as a macOS Audio Unit v2 (.component)
-# plugin (export_au!, superb::dsp::au). No external crates; links Apple
+# plugin (export_plugin! or export_au!, superb::dsp::au). No external crates; links Apple
 # system frameworks on macOS and compiles as a no-op stub on other OSes.
 au-export = []
+# Exporting a superb::dsp Processor as a CLAP plugin (export_plugin! or export_clap!,
+# superb::dsp::clap), through the clap-sys bindings (MIT OR Apache-2.0). No
+# hosting code; a plugin crate turns on only this.
+clap-export = ["dep:clap-sys"]
 # Pixel maths for Rust renderers over superb::state (superb::state::geometry):
 # beats to x, hit-testing, a snapping clip drag. No dependencies, nothing drawn.
 geometry = []
@@ -180,13 +184,6 @@ required-features = ["devices"]
 name = "daw"
 path = "examples/daw/main.rs"
 required-features = ["devices"]
-
-# Builds a plugin crate (examples/plugins/subtractive) into a .vst3 bundle and
-# loads it back through the VST3 host.
-[[example]]
-name = "bundle"
-path = "examples/plugins/bundle.rs"
-required-features = ["vst3"]
 
 [profile.release]
 debug = 1

@@ -10,9 +10,11 @@ hardware is the point, and every example is registered in `Cargo.toml`, so
 | example | uses | shows | run |
 |---|---|---|---|
 | `daw` | `prelude`, `transport` | the website's DAW session in one file: two MIDI tracks with the built-in subtractive synth, clips written as notes, a compressor, the sound card, looped until Enter. No window: screens come from `@superb/react` over `superb::bridge`, or any Rust UI over `superb::state` | `cargo run --example daw --features devices` |
-| `plugins/subtractive` | `dsp`, `export_vst3!` | the website's plugin: a subtractive synth as a VST3 instrument in one 22-line file, its own `cdylib` crate | (built by `bundle`) |
-| `plugins/drive` | `dsp::Effect`, `Fx`, `export_vst3!` | a saturating drive written once as a `dsp::Effect` and exported as a VST3 effect, its own `cdylib` crate | (built by `bundle`) |
-| `bundle` | `primitives::plugins::vst3` | builds a plugin crate, lays it out as `Name.vst3` in `target/plugins/bundles`, loads it back through the VST3 host and plays a chord (an instrument) or a tone (an effect) through it | `cargo run --example bundle --features vst3 -- examples/plugins/subtractive` |
+| `plugins/subtractive` | `dsp`, `export_plugin!` | the website's plugin: a subtractive synth as a VST3, Audio Unit and CLAP instrument in one short file, its own `cdylib` crate | `cargo superb bundle examples/plugins/subtractive` |
+| `plugins/drive` | `dsp::Effect`, `Fx`, `Smooth`, presets | a saturating drive written once as a `dsp::Effect` and exported in every format, its own `cdylib` crate | `cargo superb bundle examples/plugins/drive` |
+| `plugins/drive-ui` | `@superb/react`, `superb-native-ui` | the drive with a React editor styled with Tailwind classes: knobs bound to parameters, presets, an output meter | `cargo superb dev examples/plugins/drive-ui` |
+
+`cargo superb` is the `crates/cargo-superb` tool (`cargo install --path crates/cargo-superb`); `bundle` builds, lays out, signs and loads each bundle back through Superb's VST3 and CLAP hosts, playing a chord or a tone through it.
 
 ## Flows
 

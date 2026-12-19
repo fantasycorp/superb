@@ -40,8 +40,9 @@ cargo doc --no-deps
   MPL code stays behind the `files` feature and inside one file.
 - `prepare` may allocate; `process` never does. New audio-path code gets a
   no-alloc test under `tests/`.
-- No unsafe outside `primitives::realtime::{alloc, spsc}` and
-  `primitives::plugins::clap`.
+- No unsafe outside `primitives::realtime::{alloc, spsc}`,
+  `primitives::plugins::{clap, vst3}` and the plugin exporters
+  `dsp::{vst3, au, clap, editor}` (CONTRIBUTING.md "Unsafe code").
 - Structural edits go through `session::structural` (rebuilds the mixer);
   state (mute, solo, arm, monitor, input, send on/off, insert bypass, looping) goes through
   `session::set_state`, never enters the undo history and is saved only

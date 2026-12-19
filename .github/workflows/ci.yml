@@ -1,0 +1,121 @@
+# The checks CONTRIBUTING.md asks for, the React package, and the example
+# plugins built, bundled, loaded back and run through each format's
+# validator.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: ALSA headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy (hardware)
+        run: cargo clippy --all-targets --features hardware -- -D warnings
+      - name: Clippy (plugin export and hosting)
+        run: cargo clippy --all-targets --features vst3,vst3-export,au-export,clap-export,bridge,geometry -- -D warnings
+      - name: Tests
+        run: cargo test
+      - name: Tests (plugin export and hosting)
+        run: cargo test --features vst3,vst3-export,au-export,clap-export,bridge,geometry
+      - name: Examples in the docs
+        run: cargo test --doc --features hardware,files
+      - name: cargo-superb
+        run: cargo test -p cargo-superb
+      - name: Docs
+        run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  react:
+    name: React
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Types
+        working-directory: packages/react
+        run: bunx tsc --noEmit
+      - name: Tests
+        working-directory: packages/react
+        run: bun test
+      - name: The drive-ui editor builds and type-checks
+        working-directory: examples/plugins/drive-ui/ui
+        run: bunx tsc --noEmit && bun run build
+
+  plugins:
+    name: Plugins (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            examples/plugins/drive
+            examples/plugins/subtractive
+            examples/plugins/drive-ui
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Hermes cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.superb/hermes
+          key: hermes-${{ runner.os }}-${{ hashFiles('crates/cargo-superb/src/hermes.sh') }}
+      - name: cargo superb
+        run: cargo install --path crates/cargo-superb --locked
+      - name: Hermes
+        run: brew install ninja && cargo superb setup
+      # Each bundle is loaded back through Superb's own VST3 and CLAP hosts
+      # and played; the universal build checks both architectures link.
+      - name: Bundle drive
+        run: cargo superb bundle examples/plugins/drive --universal
+      - name: Bundle subtractive
+        run: cargo superb bundle examples/plugins/subtractive
+      - name: Bundle drive-ui (React editor)
+        run: cargo superb bundle examples/plugins/drive-ui
+      - name: Editor renders
+        run: cargo test -p superb-native-ui --features vst3,au,clap --lib plugin
+      - name: pluginval (VST3)
+        run: |
+          curl -sSLo pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          for p in target/bundles/*.vst3; do
+            ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --skip-gui-tests "$p"
+          done
+      - name: auval (Audio Unit)
+        run: |
+          cargo superb install examples/plugins/drive --format au --no-check
+          cargo superb install examples/plugins/subtractive --format au --no-check

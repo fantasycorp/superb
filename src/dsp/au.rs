@@ -12,18 +12,35 @@
 //!
 //! On macOS this implements Apple's `AudioComponentPlugInInterface` C ABI
 //! directly (no external crates, zero GPL dependencies), supporting both
-//! stereo effects (`aufx`) and MIDI instruments (`aumu`), parameters,
-//! `ClassInfo` state save/restore, lock-free stereo peak metering, and
-//! dynamic CocoaUI (`kAudioUnitProperty_CocoaUI`) backed by [`EditorView`].
-//! On non-macOS targets the module compiles cleanly as a stub so
-//! `--all-features` builds everywhere.
+//! stereo effects (`aufx`) and MIDI instruments (`aumu`), parameters by
+//! their stable [`Param::host_id`](super::Param::host_id) (stepped ones as
+//! indexed lists with value strings), factory presets, `ClassInfo` state
+//! save/restore, the host's tempo and transport, every MIDI message a
+//! [`Processor`] takes, a side-chain input bus for an effect that wants
+//! one, lock-free stereo peak metering, and dynamic CocoaUI
+//! (`kAudioUnitProperty_CocoaUI`) backed by [`EditorView`]. A panic in the
+//! processor or the editor is caught: the unit goes silent instead of
+//! taking the host down. On non-macOS targets the module compiles cleanly
+//! as a stub so `--all-features` builds everywhere.
+//!
+//! The Audio Unit's codes come from [`Info`]: set your own
+//! manufacturer and subtype with [`Info::au`](super::Info::au) before you
+//! ship. Without them the manufacturer is derived from the vendor name
+//! and the subtype from the plugin's id.
 
+// Every `unsafe fn` in the `macos` module is an Audio Unit entry point (or
+// a helper called only from one), and its body runs under that call's
+// contract: the pointers the host passes are valid for the call, `self_` is
+// the `Instance` this module boxed in `factory`, and the host follows the
+// Audio Unit threading rules (render on one thread at a time, properties
+// from others). So the operations inside are not wrapped one by one; the
+// few unsafe blocks outside an entry point carry their own SAFETY comment.
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::ffi::c_void;
 
 pub use super::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
-use super::{Kind, Processor};
+use super::{Info, Kind, Processor};
 
 /// Four-character Audio Unit type code (`"aufx"` for effects, `"aumu"` for
 /// MIDI instruments).
@@ -34,8 +51,38 @@ pub const fn au_type(kind: Kind) -> [u8; 4] {
     }
 }
 
-/// Default Audio Unit manufacturer four-character code (`"SpbA"`).
+/// The manufacturer code of Superb's own example plugins (`"SpbA"`), and
+/// of any plugin whose vendor is still the default `"Superb"`.
 pub const MANUFACTURER: [u8; 4] = *b"SpbA";
+
+/// The Audio Unit manufacturer code of a plugin: [`Info::au_manufacturer`]
+/// when set, `"SpbA"` for the default vendor, else four characters derived
+/// from the vendor name with the first one upper case (Apple keeps
+/// all-lower-case codes for itself).
+pub fn manufacturer(info: &Info) -> [u8; 4] {
+    if info.au_manufacturer != [0; 4] {
+        return info.au_manufacturer;
+    }
+    if info.vendor == "Superb" {
+        return MANUFACTURER;
+    }
+    let mut code = fourcc(info.vendor);
+    const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    if !code[0].is_ascii_uppercase() {
+        code[0] = UPPER[usize::from(code[0]) % UPPER.len()];
+    }
+    code
+}
+
+/// The Audio Unit subtype code of a plugin: [`Info::au_subtype`] when set,
+/// else derived from [`Info::id`].
+pub fn subtype(info: &Info) -> [u8; 4] {
+    if info.au_subtype != [0; 4] {
+        info.au_subtype
+    } else {
+        fourcc(info.id)
+    }
+}
 
 /// Deterministic four-character Audio Unit subtype code derived from
 /// [`Info::id`](super::Info::id): four printable ASCII letters/digits so it
@@ -66,8 +113,8 @@ pub fn codes<P: Processor + Default + 'static>() -> (u32, u32, u32) {
     let info = P::default().info();
     (
         fourcc_u32(au_type(info.kind)),
-        fourcc_u32(fourcc(info.id)),
-        fourcc_u32(MANUFACTURER),
+        fourcc_u32(subtype(&info)),
+        fourcc_u32(manufacturer(&info)),
     )
 }
 
@@ -146,12 +193,15 @@ macro_rules! export_au {
             out_manufacturer: *mut u32,
         ) {
             let (t, st, m) = $crate::dsp::au::codes::<$plugin>();
+            // SAFETY: the caller passes pointers to three writable u32s (or null).
             if !out_type.is_null() {
                 unsafe { *out_type = t; }
             }
+            // SAFETY: as above.
             if !out_subtype.is_null() {
                 unsafe { *out_subtype = st; }
             }
+            // SAFETY: as above.
             if !out_manufacturer.is_null() {
                 unsafe { *out_manufacturer = m; }
             }
@@ -161,12 +211,12 @@ macro_rules! export_au {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::super::editor::{peak_of, EditNotifier, SharedParams};
     use super::super::param::check;
-    use super::super::{Event, Kind, Processor, Unit};
+    use super::super::shared::{peak_of, EditNotifier, SharedParams};
+    use super::super::{sort_by_frame, Event, Kind, Processor, Transport, Unit};
     use super::{
-        au_type, fourcc, fourcc_u32, EditorFactory, EditorHost, EditorView, ParentWindow,
-        MANUFACTURER,
+        au_type, fourcc_u32, manufacturer, subtype, EditorFactory, EditorHost, EditorView,
+        ParentWindow,
     };
 
     use std::ffi::{c_char, c_int, c_void, CStr};
@@ -231,6 +281,9 @@ mod macos {
     const PROP_PARAMETER_INFO: u32 = 4;
     const PROP_STREAM_FORMAT: u32 = 8;
     const PROP_ELEMENT_COUNT: u32 = 11;
+    const PROP_PARAMETER_VALUE_STRINGS: u32 = 16;
+    const PROP_FACTORY_PRESETS: u32 = 24;
+    const PROP_HOST_CALLBACKS: u32 = 27;
     const PROP_LATENCY: u32 = 12;
     const PROP_SUPPORTED_NUM_CHANNELS: u32 = 13;
     const PROP_MAX_FRAMES_PER_SLICE: u32 = 14;
@@ -247,8 +300,11 @@ mod macos {
     const FLAG_HAS_CF_NAME: u32 = 0x0800_0000;
     const FLAG_CF_NAME_RELEASE: u32 = 0x0000_0010;
     const FLAG_DISPLAY_LOG: u32 = 0x0040_0000;
+    const FLAG_VALUES_HAVE_STRINGS: u32 = 0x0020_0000;
 
     const UNIT_GENERIC: u32 = 0;
+    const UNIT_INDEXED: u32 = 1;
+    const UNIT_BOOLEAN: u32 = 2;
     const UNIT_HZ: u32 = 8;
     const UNIT_DB: u32 = 13;
     const UNIT_MS: u32 = 24;
@@ -265,6 +321,10 @@ mod macos {
     const K_CF_URL_POSIX_PATH_STYLE: isize = 0;
 
     const EVENT_CAPACITY: usize = 1024;
+    /// Render notifications kept; more are refused rather than allocated
+    /// for on the audio thread.
+    const RENDER_NOTIFIES: usize = 8;
+    const PARAMETER_EVENT_RAMPED: u32 = 2;
     const DEFAULT_SAMPLE_RATE: f64 = 44_100.0;
     const DEFAULT_MAX_FRAMES: u32 = 4_096;
 
@@ -438,15 +498,133 @@ mod macos {
         parameter: AudioUnitParameter,
     }
 
+    /// `AudioUnitParameterEvent`: its union read as the immediate form
+    /// (`a` the frame, `b` the value) or the ramped one (`a` the start
+    /// frame, `b` the duration's bits, `start`, `end`).
     #[repr(C)]
     struct AudioUnitParameterEvent {
         scope: u32,
         element: u32,
         parameter: u32,
         event_type: u32,
-        buffer_offset: i32,
-        value: f32,
-        _rest: [u8; 8],
+        a: i32,
+        b: f32,
+        start: f32,
+        end: f32,
+    }
+
+    /// `HostCallbackInfo`: what the host offers to tell a unit about its
+    /// song. Every proc may be absent.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct HostCallbackInfo {
+        host_user_data: *mut c_void,
+        beat_and_tempo: Option<unsafe extern "C" fn(*mut c_void, *mut f64, *mut f64) -> OSStatus>,
+        musical_time_location: Option<
+            unsafe extern "C" fn(*mut c_void, *mut u32, *mut f32, *mut u32, *mut f64) -> OSStatus,
+        >,
+        transport_state: Option<
+            unsafe extern "C" fn(
+                *mut c_void,
+                *mut u8,
+                *mut u8,
+                *mut f64,
+                *mut u8,
+                *mut f64,
+                *mut f64,
+            ) -> OSStatus,
+        >,
+        transport_state2: Option<
+            unsafe extern "C" fn(
+                *mut c_void,
+                *mut u8,
+                *mut u8,
+                *mut u8,
+                *mut f64,
+                *mut u8,
+                *mut f64,
+                *mut f64,
+            ) -> OSStatus,
+        >,
+    }
+    // SAFETY: plain C data; the host's procs may be called from the render thread.
+    unsafe impl Send for HostCallbackInfo {}
+
+    /// The host's song position, through the callbacks it registered.
+    unsafe fn transport_of(host: &HostCallbackInfo) -> Option<Transport> {
+        let mut t = Transport::default();
+        let mut known = false;
+        if let Some(f) = host.beat_and_tempo {
+            let (mut beat, mut tempo) = (0.0, 0.0);
+            if f(host.host_user_data, &mut beat, &mut tempo) == NO_ERR {
+                t.beat = beat;
+                if tempo > 0.0 {
+                    t.tempo = tempo;
+                }
+                known = true;
+            }
+        }
+        if let Some(f) = host.musical_time_location {
+            let (mut offset, mut numerator, mut denominator, mut bar_start) =
+                (0u32, 0f32, 0u32, 0f64);
+            if f(
+                host.host_user_data,
+                &mut offset,
+                &mut numerator,
+                &mut denominator,
+                &mut bar_start,
+            ) == NO_ERR
+            {
+                if numerator > 0.0 && denominator > 0 {
+                    t.numerator = numerator as u32;
+                    t.denominator = denominator;
+                }
+                t.bar_start = bar_start;
+                known = true;
+            }
+        }
+        if let Some(f) = host.transport_state2 {
+            let (mut playing, mut recording, mut changed, mut looping) = (0u8, 0u8, 0u8, 0u8);
+            let (mut sample, mut start, mut end) = (0.0, 0.0, 0.0);
+            if f(
+                host.host_user_data,
+                &mut playing,
+                &mut recording,
+                &mut changed,
+                &mut sample,
+                &mut looping,
+                &mut start,
+                &mut end,
+            ) == NO_ERR
+            {
+                t.playing = playing != 0;
+                t.recording = recording != 0;
+                t.looping = looping != 0;
+                t.loop_start = start;
+                t.loop_end = end;
+                known = true;
+            }
+        } else if let Some(f) = host.transport_state {
+            let (mut playing, mut changed, mut looping) = (0u8, 0u8, 0u8);
+            let (mut sample, mut start, mut end) = (0.0, 0.0, 0.0);
+            if f(
+                host.host_user_data,
+                &mut playing,
+                &mut changed,
+                &mut sample,
+                &mut looping,
+                &mut start,
+                &mut end,
+            ) == NO_ERR
+            {
+                t.playing = playing != 0;
+                t.looping = looping != 0;
+                t.loop_start = start;
+                t.loop_end = end;
+                known = true;
+            }
+        }
+        known.then_some(t)
     }
 
     #[repr(C)]
@@ -494,6 +672,13 @@ mod macos {
             encoding: u32,
             is_external_representation: u8,
         ) -> CFStringRef;
+        static kCFTypeArrayCallBacks: c_void;
+        fn CFArrayCreate(
+            alloc: *const c_void,
+            values: *const *const c_void,
+            count: isize,
+            callbacks: *const c_void,
+        ) -> CFTypeRef;
         fn CFDataCreate(alloc: *const c_void, bytes: *const u8, length: isize) -> CFDataRef;
         fn CFDataGetLength(data: CFDataRef) -> isize;
         fn CFDataGetBytePtr(data: CFDataRef) -> *const u8;
@@ -530,10 +715,15 @@ mod macos {
 
     struct AuNotifier {
         unit: usize,
+        /// Host id of each parameter, by position.
+        ids: Box<[u32]>,
     }
 
     impl AuNotifier {
-        fn notify(&self, event_type: u32, id: u32) {
+        fn notify(&self, event_type: u32, index: u32) {
+            let Some(&id) = self.ids.get(index as usize) else {
+                return;
+            };
             if self.unit == 0 {
                 return;
             }
@@ -547,6 +737,7 @@ mod macos {
                     element: 0,
                 },
             };
+            // SAFETY: `event` is a valid AudioUnitEvent for the call's duration.
             unsafe {
                 AUEventListenerNotify(ptr::null_mut(), ptr::null_mut(), &event);
             }
@@ -576,11 +767,16 @@ mod macos {
         bypass: bool,
         preset_number: i32,
         preset_name: String,
-        connection: Option<AudioUnitConnection>,
-        render_callback: Option<AURenderCallbackStruct>,
+        /// What feeds each input element: 0 the main input, 1 the side chain.
+        connection: [Option<AudioUnitConnection>; 2],
+        render_callback: [Option<AURenderCallbackStruct>; 2],
         listeners: Vec<Listener>,
-        render_notifies: Vec<RenderNotify>,
+        /// Fixed-size, so the render thread copies them without allocating.
+        render_notifies: [Option<RenderNotify>; RENDER_NOTIFIES],
+        host: Option<HostCallbackInfo>,
         scratch: [Vec<f32>; 2],
+        /// The side chain's two planes, pulled each block.
+        side: [Vec<f32>; 2],
     }
 
     /// One AUv2 instance. `interface` MUST remain the first field (`#[repr(C)]`).
@@ -590,6 +786,11 @@ mod macos {
         component_instance: AudioUnit,
         desc: AudioComponentDescription,
         effect: bool,
+        /// An effect that takes a side chain: a second input element.
+        sidechain: bool,
+        /// The plugin's presets as `AUPreset`s, alive as long as the unit:
+        /// the factory-presets array points at them.
+        factory_presets: Vec<AUPreset>,
         editor: Option<EditorFactory>,
         shared: Arc<SharedParams>,
         engine: Mutex<Engine<P>>,
@@ -602,17 +803,20 @@ mod macos {
         let processor = P::default();
         let info = processor.info();
         let params = processor.params();
+        let presets = processor.presets();
         if check(params).is_err() {
             return ptr::null_mut();
         }
         let effect = info.kind == Kind::Effect;
+        let sidechain = effect && processor.sidechain();
         let desc = if !desc.is_null() {
+            // SAFETY: the host passes the AudioComponentDescription it matched.
             unsafe { *(desc as *const AudioComponentDescription) }
         } else {
             AudioComponentDescription {
                 component_type: fourcc_u32(au_type(info.kind)),
-                component_sub_type: fourcc_u32(fourcc(info.id)),
-                component_manufacturer: fourcc_u32(MANUFACTURER),
+                component_sub_type: fourcc_u32(subtype(&info)),
+                component_manufacturer: fourcc_u32(manufacturer(&info)),
                 component_flags: 0,
                 component_flags_mask: 0,
             }
@@ -631,8 +835,17 @@ mod macos {
             component_instance: ptr::null_mut(),
             desc,
             effect,
+            sidechain,
+            factory_presets: (0i32..)
+                .zip(presets)
+                .map(|(number, preset)| AUPreset {
+                    preset_number: number,
+                    // SAFETY: CFStringCreateWithBytes takes any UTF-8 bytes.
+                    preset_name: unsafe { cf_str(preset.name) },
+                })
+                .collect(),
             editor,
-            shared: Arc::new(SharedParams::new(info, params)),
+            shared: Arc::new(SharedParams::new(info, params, presets)),
             engine: Mutex::new(Engine {
                 processor,
                 events: Vec::with_capacity(EVENT_CAPACITY),
@@ -644,14 +857,23 @@ mod macos {
                 bypass: false,
                 preset_number: -1,
                 preset_name: String::new(),
-                connection: None,
-                render_callback: None,
+                connection: [None; 2],
+                render_callback: [None; 2],
                 listeners: Vec::new(),
-                render_notifies: Vec::new(),
+                render_notifies: [None; RENDER_NOTIFIES],
+                host: None,
                 scratch: [
                     vec![0.0; DEFAULT_MAX_FRAMES as usize],
                     vec![0.0; DEFAULT_MAX_FRAMES as usize],
                 ],
+                side: if sidechain {
+                    [
+                        vec![0.0; DEFAULT_MAX_FRAMES as usize],
+                        vec![0.0; DEFAULT_MAX_FRAMES as usize],
+                    ]
+                } else {
+                    [Vec::new(), Vec::new()]
+                },
             }),
         });
         Box::into_raw(inst) as *mut c_void
@@ -665,8 +887,10 @@ mod macos {
             return K_AUDIO_PARAM_ERROR;
         };
         inst.component_instance = m_instance;
+        let ids = inst.shared.params.iter().map(|p| p.host_id()).collect();
         inst.shared.set_notifier(Some(Arc::new(AuNotifier {
             unit: m_instance as usize,
+            ids,
         })));
         NO_ERR
     }
@@ -679,6 +903,11 @@ mod macos {
         }
         let inst = Box::from_raw(self_ as *mut Instance<P>);
         inst.shared.set_notifier(None);
+        for preset in &inst.factory_presets {
+            if !preset.preset_name.is_null() {
+                CFRelease(preset.preset_name);
+            }
+        }
         drop(inst);
         NO_ERR
     }
@@ -732,11 +961,20 @@ mod macos {
         };
         let rate = eng.sample_rate;
         let max_frames = eng.max_frames as usize;
-        if eng.processor.activate(rate as f32, max_frames).is_err() {
+        // Initializing again gives a processor that panicked another go.
+        inst.shared.revive();
+        let processor = &mut eng.processor;
+        if !inst.shared.guard(false, || {
+            processor.activate(rate as f32, max_frames).is_ok()
+        }) {
             return K_AUDIO_PARAM_ERROR;
         }
         eng.scratch[0].resize(max_frames, 0.0);
         eng.scratch[1].resize(max_frames, 0.0);
+        if inst.sidechain {
+            eng.side[0].resize(max_frames, 0.0);
+            eng.side[1].resize(max_frames, 0.0);
+        }
         eng.initialized = true;
         inst.shared.stale.store(true, Ordering::Release);
         NO_ERR
@@ -749,7 +987,8 @@ mod macos {
         let Ok(mut eng) = inst.engine.lock() else {
             return K_AUDIO_PARAM_ERROR;
         };
-        eng.processor.reset();
+        let processor = &mut eng.processor;
+        inst.shared.guard((), || processor.reset());
         eng.initialized = false;
         NO_ERR
     }
@@ -763,7 +1002,8 @@ mod macos {
             return K_AUDIO_PARAM_ERROR;
         };
         if let Ok(mut eng) = inst.engine.lock() {
-            eng.processor.reset();
+            let processor = &mut eng.processor;
+            inst.shared.guard((), || processor.reset());
             eng.events.clear();
         }
         NO_ERR
@@ -856,7 +1096,7 @@ mod macos {
         };
         let (size, writable) = match id {
             PROP_CLASS_INFO if scope == SCOPE_GLOBAL => (size_of::<CFDictionaryRef>() as u32, true),
-            PROP_MAKE_CONNECTION if scope == SCOPE_INPUT && inst.effect && element == 0 => {
+            PROP_MAKE_CONNECTION if scope == SCOPE_INPUT && element < inputs(inst) => {
                 (size_of::<AudioUnitConnection>() as u32, true)
             }
             PROP_SAMPLE_RATE if matches!(scope, SCOPE_GLOBAL | SCOPE_INPUT | SCOPE_OUTPUT) => {
@@ -866,13 +1106,25 @@ mod macos {
                 ((inst.shared.params.len() * size_of::<u32>()) as u32, false)
             }
             PROP_PARAMETER_INFO if scope == SCOPE_GLOBAL => {
-                if inst.shared.param(element).is_none() {
+                if inst.shared.index_of(element).is_none() {
                     return K_AU_ERR_INVALID_PARAMETER;
                 }
                 (size_of::<AudioUnitParameterInfo>() as u32, false)
             }
+            PROP_PARAMETER_VALUE_STRINGS if scope == SCOPE_GLOBAL => {
+                if labels_of(inst, element).is_none() {
+                    return K_AU_ERR_INVALID_PROPERTY;
+                }
+                (size_of::<CFTypeRef>() as u32, false)
+            }
+            PROP_FACTORY_PRESETS if scope == SCOPE_GLOBAL && !inst.factory_presets.is_empty() => {
+                (size_of::<CFTypeRef>() as u32, false)
+            }
+            PROP_HOST_CALLBACKS if scope == SCOPE_GLOBAL => {
+                (size_of::<HostCallbackInfo>() as u32, true)
+            }
             PROP_STREAM_FORMAT => {
-                if !valid_bus(inst.effect, scope, element) {
+                if !valid_bus(inputs(inst), scope, element) {
                     return K_AU_ERR_INVALID_ELEMENT;
                 }
                 (size_of::<AudioStreamBasicDescription>() as u32, true)
@@ -888,7 +1140,7 @@ mod macos {
             PROP_MAX_FRAMES_PER_SLICE if scope == SCOPE_GLOBAL => (size_of::<u32>() as u32, true),
             PROP_TAIL_TIME if scope == SCOPE_GLOBAL => (size_of::<f64>() as u32, false),
             PROP_BYPASS_EFFECT if scope == SCOPE_GLOBAL => (size_of::<u32>() as u32, true),
-            PROP_SET_RENDER_CALLBACK if scope == SCOPE_INPUT && inst.effect && element == 0 => {
+            PROP_SET_RENDER_CALLBACK if scope == SCOPE_INPUT && element < inputs(inst) => {
                 (size_of::<AURenderCallbackStruct>() as u32, true)
             }
             PROP_IN_PLACE_PROCESSING if scope == SCOPE_GLOBAL => (size_of::<u32>() as u32, true),
@@ -947,14 +1199,18 @@ mod macos {
                     return K_AUDIO_PARAM_ERROR;
                 }
                 let dst = slice::from_raw_parts_mut(out_data as *mut u32, n);
-                for (i, slot) in dst.iter_mut().enumerate() {
-                    *slot = i as u32;
+                for (slot, param) in dst.iter_mut().zip(inst.shared.params) {
+                    *slot = param.host_id();
                 }
                 *io_size = need;
                 NO_ERR
             }
             PROP_PARAMETER_INFO if scope == SCOPE_GLOBAL => {
-                let Some(param) = inst.shared.param(element) else {
+                let Some(param) = inst
+                    .shared
+                    .index_of(element)
+                    .and_then(|i| inst.shared.param(i))
+                else {
                     return K_AU_ERR_INVALID_PARAMETER;
                 };
                 let dst = &mut *(out_data as *mut AudioUnitParameterInfo);
@@ -965,11 +1221,18 @@ mod macos {
                 dst.unit_name = ptr::null();
                 dst.clump_id = 0;
                 dst.cf_name_string = cf_str(param.name);
-                dst.unit = match param.unit {
-                    Unit::None => UNIT_GENERIC,
-                    Unit::Hz => UNIT_HZ,
-                    Unit::Ms => UNIT_MS,
-                    Unit::Db => UNIT_DB,
+                let list = param.labels.len() > 1 && param.steps as usize + 1 == param.labels.len();
+                dst.unit = if param.steps == 1 && list {
+                    UNIT_BOOLEAN
+                } else if list {
+                    UNIT_INDEXED
+                } else {
+                    match param.unit {
+                        Unit::None => UNIT_GENERIC,
+                        Unit::Hz => UNIT_HZ,
+                        Unit::Ms => UNIT_MS,
+                        Unit::Db => UNIT_DB,
+                    }
                 };
                 dst.min_value = param.min;
                 dst.max_value = param.max;
@@ -978,16 +1241,64 @@ mod macos {
                     | FLAG_IS_WRITABLE
                     | FLAG_HAS_CF_NAME
                     | FLAG_CF_NAME_RELEASE
-                    | if param.unit == Unit::Hz {
-                        FLAG_DISPLAY_LOG
-                    } else {
-                        0
-                    };
+                    | if param.is_log() { FLAG_DISPLAY_LOG } else { 0 }
+                    | if list { FLAG_VALUES_HAVE_STRINGS } else { 0 };
                 *io_size = size_of::<AudioUnitParameterInfo>() as u32;
                 NO_ERR
             }
+            PROP_PARAMETER_VALUE_STRINGS if scope == SCOPE_GLOBAL => {
+                let Some(labels) = labels_of(inst, element) else {
+                    return K_AU_ERR_INVALID_PROPERTY;
+                };
+                let strings: Vec<CFStringRef> = labels.iter().map(|l| cf_str(l)).collect();
+                let array = CFArrayCreate(
+                    ptr::null(),
+                    strings.as_ptr(),
+                    strings.len() as isize,
+                    &kCFTypeArrayCallBacks,
+                );
+                for string in strings {
+                    CFRelease(string);
+                }
+                *(out_data as *mut CFTypeRef) = array;
+                *io_size = size_of::<CFTypeRef>() as u32;
+                NO_ERR
+            }
+            PROP_FACTORY_PRESETS if scope == SCOPE_GLOBAL && !inst.factory_presets.is_empty() => {
+                // An array of pointers to AUPresets that live in the instance;
+                // no callbacks, so the array neither retains nor frees them.
+                let pointers: Vec<*const c_void> = inst
+                    .factory_presets
+                    .iter()
+                    .map(|p| (p as *const AUPreset).cast())
+                    .collect();
+                *(out_data as *mut CFTypeRef) = CFArrayCreate(
+                    ptr::null(),
+                    pointers.as_ptr(),
+                    pointers.len() as isize,
+                    ptr::null(),
+                );
+                *io_size = size_of::<CFTypeRef>() as u32;
+                NO_ERR
+            }
+            PROP_HOST_CALLBACKS if scope == SCOPE_GLOBAL => {
+                let Ok(eng) = inst.engine.lock() else {
+                    return K_AUDIO_PARAM_ERROR;
+                };
+                let Some(host) = eng.host else {
+                    return K_AU_ERR_INVALID_PROPERTY;
+                };
+                let size = (*io_size as usize).min(size_of::<HostCallbackInfo>());
+                ptr::copy_nonoverlapping(
+                    (&host as *const HostCallbackInfo).cast::<u8>(),
+                    out_data.cast::<u8>(),
+                    size,
+                );
+                *io_size = size as u32;
+                NO_ERR
+            }
             PROP_STREAM_FORMAT => {
-                if !valid_bus(inst.effect, scope, element) {
+                if !valid_bus(inputs(inst), scope, element) {
                     return K_AU_ERR_INVALID_ELEMENT;
                 }
                 let Ok(eng) = inst.engine.lock() else {
@@ -1017,7 +1328,7 @@ mod macos {
             PROP_ELEMENT_COUNT => {
                 let count = match scope {
                     SCOPE_GLOBAL | SCOPE_OUTPUT => 1u32,
-                    SCOPE_INPUT => u32::from(inst.effect),
+                    SCOPE_INPUT => inputs(inst),
                     _ => return K_AU_ERR_INVALID_SCOPE,
                 };
                 *(out_data as *mut u32) = count;
@@ -1028,7 +1339,8 @@ mod macos {
                 let Ok(eng) = inst.engine.lock() else {
                     return K_AUDIO_PARAM_ERROR;
                 };
-                let sec = eng.processor.latency() as f64 / eng.sample_rate.max(1.0);
+                let latency = inst.shared.guard(0, || eng.processor.latency());
+                let sec = latency as f64 / eng.sample_rate.max(1.0);
                 *(out_data as *mut f64) = sec;
                 *io_size = size_of::<f64>() as u32;
                 NO_ERR
@@ -1076,7 +1388,15 @@ mod macos {
                 NO_ERR
             }
             PROP_TAIL_TIME if scope == SCOPE_GLOBAL => {
-                *(out_data as *mut f64) = 0.0;
+                let Ok(eng) = inst.engine.lock() else {
+                    return K_AUDIO_PARAM_ERROR;
+                };
+                let tail = inst.shared.guard(0, || eng.processor.tail());
+                *(out_data as *mut f64) = if tail == u32::MAX {
+                    1.0e6
+                } else {
+                    f64::from(tail) / eng.sample_rate.max(1.0)
+                };
                 *io_size = size_of::<f64>() as u32;
                 NO_ERR
             }
@@ -1106,7 +1426,11 @@ mod macos {
                     return K_AU_ERR_INVALID_PROPERTY;
                 };
                 let host = EditorHost::new(Arc::clone(&inst.shared));
-                let boxed: Box<Box<dyn EditorView>> = Box::new(make(host));
+                // The editor is the author's code too: a panic opens none.
+                let Ok(view) = std::panic::catch_unwind(|| make(host)) else {
+                    return K_AU_ERR_INVALID_PROPERTY;
+                };
+                let boxed: Box<Box<dyn EditorView>> = Box::new(view);
                 *(out_data as *mut *mut c_void) = Box::into_raw(boxed) as *mut c_void;
                 *io_size = size_of::<*mut c_void>() as u32;
                 NO_ERR
@@ -1138,15 +1462,16 @@ mod macos {
                     K_AU_ERR_INVALID_PROPERTY_VALUE
                 }
             }
-            PROP_MAKE_CONNECTION if scope == SCOPE_INPUT && inst.effect && element == 0 => {
+            PROP_MAKE_CONNECTION if scope == SCOPE_INPUT && element < inputs(inst) => {
                 let Ok(mut eng) = inst.engine.lock() else {
                     return K_AUDIO_PARAM_ERROR;
                 };
+                let slot = element as usize;
                 if in_data.is_null() {
-                    eng.connection = None;
+                    eng.connection[slot] = None;
                 } else if (in_size as usize) >= size_of::<AudioUnitConnection>() {
                     let conn = *(in_data as *const AudioUnitConnection);
-                    eng.connection = (!conn.source_audio_unit.is_null()).then_some(conn);
+                    eng.connection[slot] = (!conn.source_audio_unit.is_null()).then_some(conn);
                 } else {
                     return K_AUDIO_PARAM_ERROR;
                 }
@@ -1167,7 +1492,7 @@ mod macos {
                 NO_ERR
             }
             PROP_STREAM_FORMAT => {
-                if !valid_bus(inst.effect, scope, element) {
+                if !valid_bus(inputs(inst), scope, element) {
                     return K_AU_ERR_INVALID_ELEMENT;
                 }
                 if in_data.is_null()
@@ -1191,7 +1516,9 @@ mod macos {
                     return K_AU_ERR_INITIALIZED;
                 }
                 eng.sample_rate = fmt.sample_rate;
-                if scope == SCOPE_INPUT {
+                if scope == SCOPE_INPUT && element == 1 {
+                    // The side chain: any width is read as one or two planes.
+                } else if scope == SCOPE_INPUT {
                     eng.in_channels = fmt.channels_per_frame;
                 } else {
                     eng.out_channels = fmt.channels_per_frame;
@@ -1227,15 +1554,16 @@ mod macos {
                 notify_property(inst, PROP_BYPASS_EFFECT, SCOPE_GLOBAL, 0);
                 NO_ERR
             }
-            PROP_SET_RENDER_CALLBACK if scope == SCOPE_INPUT && inst.effect && element == 0 => {
+            PROP_SET_RENDER_CALLBACK if scope == SCOPE_INPUT && element < inputs(inst) => {
                 let Ok(mut eng) = inst.engine.lock() else {
                     return K_AUDIO_PARAM_ERROR;
                 };
+                let slot = element as usize;
                 if in_data.is_null() {
-                    eng.render_callback = None;
+                    eng.render_callback[slot] = None;
                 } else if (in_size as usize) >= size_of::<AURenderCallbackStruct>() {
                     let cb = *(in_data as *const AURenderCallbackStruct);
-                    eng.render_callback = cb.input_proc.map(|_| cb);
+                    eng.render_callback[slot] = cb.input_proc.map(|_| cb);
                 } else {
                     return K_AUDIO_PARAM_ERROR;
                 }
@@ -1251,7 +1579,34 @@ mod macos {
                     eng.preset_number = preset.preset_number;
                     eng.preset_name = cf_to_string(preset.preset_name).unwrap_or_default();
                 }
+                // A factory preset (number 0 and up) sets the parameters.
+                if let Ok(number) = usize::try_from(preset.preset_number) {
+                    if inst.shared.load_preset(number) {
+                        if let Some(n) = inst.shared.notifier() {
+                            n.rescan(&inst.shared);
+                        }
+                    }
+                }
                 notify_property(inst, PROP_PRESENT_PRESET, SCOPE_GLOBAL, 0);
+                NO_ERR
+            }
+            PROP_HOST_CALLBACKS if scope == SCOPE_GLOBAL => {
+                let Ok(mut eng) = inst.engine.lock() else {
+                    return K_AUDIO_PARAM_ERROR;
+                };
+                if in_data.is_null() {
+                    eng.host = None;
+                } else {
+                    // Older hosts pass fewer procs: the rest stay absent.
+                    let mut host: HostCallbackInfo = std::mem::zeroed();
+                    let size = (in_size as usize).min(size_of::<HostCallbackInfo>());
+                    ptr::copy_nonoverlapping(
+                        in_data.cast::<u8>(),
+                        (&mut host as *mut HostCallbackInfo).cast::<u8>(),
+                        size,
+                    );
+                    eng.host = Some(host);
+                }
                 NO_ERR
             }
             _ => K_AU_ERR_INVALID_PROPERTY,
@@ -1272,7 +1627,7 @@ mod macos {
         if scope != SCOPE_GLOBAL {
             return K_AU_ERR_INVALID_SCOPE;
         }
-        match inst.shared.value(id) {
+        match inst.shared.index_of(id).and_then(|i| inst.shared.value(i)) {
             Some(v) => {
                 *out_value = v;
                 NO_ERR
@@ -1295,10 +1650,10 @@ mod macos {
         if scope != SCOPE_GLOBAL {
             return K_AU_ERR_INVALID_SCOPE;
         }
-        if inst.shared.param(id).is_none() {
+        let Some(index) = inst.shared.index_of(id) else {
             return K_AU_ERR_INVALID_PARAMETER;
-        }
-        inst.shared.store(id, value);
+        };
+        inst.shared.store(index, value);
         inst.shared.stale.store(true, Ordering::Release);
         NO_ERR
     }
@@ -1316,8 +1671,18 @@ mod macos {
         }
         for i in 0..count as usize {
             let ev = &*events.add(i);
-            if ev.scope == SCOPE_GLOBAL && inst.shared.param(ev.parameter).is_some() {
-                inst.shared.store(ev.parameter, ev.value);
+            if ev.scope != SCOPE_GLOBAL {
+                continue;
+            }
+            if let Some(index) = inst.shared.index_of(ev.parameter) {
+                // A ramp lands on its end value; the immediate form carries
+                // its value second.
+                let value = if ev.event_type == PARAMETER_EVENT_RAMPED {
+                    ev.end
+                } else {
+                    ev.b
+                };
+                inst.shared.store(index, value);
                 inst.shared.stale.store(true, Ordering::Release);
             }
         }
@@ -1334,23 +1699,13 @@ mod macos {
         let Some(inst) = (self_ as *mut Instance<P>).as_ref() else {
             return K_AUDIO_PARAM_ERROR;
         };
-        let kind = status & 0xF0;
-        let channel = (status & 0x0F) as u8;
-        let pitch = (data1 & 0x7F) as u8;
-        let velocity = (data2 & 0x7F) as f32 / 127.0;
-        let ev = match kind {
-            0x90 if data2 > 0 => Event::NoteOn {
-                frame: offset_sample_frame,
-                pitch,
-                velocity,
-                channel,
-            },
-            0x80 | 0x90 => Event::NoteOff {
-                frame: offset_sample_frame,
-                pitch,
-                channel,
-            },
-            _ => return NO_ERR,
+        let Some(ev) = Event::from_midi(
+            offset_sample_frame,
+            (status & 0xFF) as u8,
+            (data1 & 0x7F) as u8,
+            (data2 & 0x7F) as u8,
+        ) else {
+            return NO_ERR;
         };
         if let Ok(mut eng) = inst.engine.try_lock() {
             if eng.events.len() < EVENT_CAPACITY {
@@ -1371,12 +1726,16 @@ mod macos {
         if proc.is_null() {
             return K_AUDIO_PARAM_ERROR;
         }
-        if let Ok(mut eng) = inst.engine.lock() {
-            eng.render_notifies.push(RenderNotify {
-                proc: transmute::<*mut c_void, AURenderCallback>(proc),
-                user_data,
-            });
-        }
+        let Ok(mut eng) = inst.engine.lock() else {
+            return K_AUDIO_PARAM_ERROR;
+        };
+        let Some(free) = eng.render_notifies.iter_mut().find(|n| n.is_none()) else {
+            return K_AUDIO_PARAM_ERROR;
+        };
+        *free = Some(RenderNotify {
+            proc: transmute::<*mut c_void, AURenderCallback>(proc),
+            user_data,
+        });
         NO_ERR
     }
 
@@ -1389,8 +1748,12 @@ mod macos {
             return K_AUDIO_PARAM_ERROR;
         };
         if let Ok(mut eng) = inst.engine.lock() {
-            eng.render_notifies
-                .retain(|n| !((n.proc as *mut c_void) == proc && n.user_data == user_data));
+            for slot in eng.render_notifies.iter_mut() {
+                if slot.is_some_and(|n| (n.proc as *mut c_void) == proc && n.user_data == user_data)
+                {
+                    *slot = None;
+                }
+            }
         }
         NO_ERR
     }
@@ -1430,82 +1793,125 @@ mod macos {
                 }
             }
         }
-        let (cb, conn) = (eng.render_callback, eng.connection);
-        let notifies: Vec<RenderNotify> = if eng.render_notifies.is_empty() {
-            Vec::new()
+        let (callbacks, connections, notifies) =
+            (eng.render_callback, eng.connection, eng.render_notifies);
+        let side = if inst.sidechain {
+            [eng.side[0].as_mut_ptr(), eng.side[1].as_mut_ptr()]
         } else {
-            eng.render_notifies.clone()
+            [ptr::null_mut(); 2]
         };
         drop(eng);
-        if !notifies.is_empty() {
-            let mut pre_flags = if io_action_flags.is_null() {
-                0
-            } else {
-                *io_action_flags
-            } | (1 << 2);
-            for n in &notifies {
+        let flags_in = if io_action_flags.is_null() {
+            0
+        } else {
+            *io_action_flags
+        };
+        let notify = |flags: u32| {
+            for n in notifies.iter().flatten() {
+                let mut flags = flags;
                 let _ = (n.proc)(
                     n.user_data,
-                    &mut pre_flags,
+                    &mut flags,
                     in_time_stamp,
                     in_output_bus,
                     in_frames,
                     io_data,
                 );
             }
-        }
+        };
+        notify(flags_in | (1 << 2));
         if inst.effect {
-            let mut flags = if io_action_flags.is_null() {
-                0
-            } else {
-                *io_action_flags
+            let status = pull(
+                callbacks[0],
+                connections[0],
+                flags_in,
+                in_time_stamp,
+                0,
+                in_frames,
+                io_data,
+            );
+            if status != NO_ERR {
+                return status;
+            }
+        }
+        // The side chain: pulled into the unit's own buffers; silence when
+        // nothing is connected or the pull fails.
+        let mut side_ok = false;
+        if inst.sidechain && !side[0].is_null() {
+            #[repr(C)]
+            struct TwoBuffers {
+                number_buffers: u32,
+                buffers: [AudioBuffer; 2],
+            }
+            let bytes = (frames * size_of::<f32>()) as u32;
+            let mut list = TwoBuffers {
+                number_buffers: 2,
+                buffers: [
+                    AudioBuffer {
+                        number_channels: 1,
+                        data_byte_size: bytes,
+                        data: side[0].cast(),
+                    },
+                    AudioBuffer {
+                        number_channels: 1,
+                        data_byte_size: bytes,
+                        data: side[1].cast(),
+                    },
+                ],
             };
-            if let Some(cb) = cb {
-                if let Some(func) = cb.input_proc {
-                    let status = func(
-                        cb.input_proc_ref_con,
-                        &mut flags,
-                        in_time_stamp,
-                        0,
-                        in_frames,
-                        io_data,
-                    );
-                    if status != NO_ERR {
-                        return status;
+            if callbacks[1].is_some() || connections[1].is_some() {
+                side_ok = pull(
+                    callbacks[1],
+                    connections[1],
+                    flags_in,
+                    in_time_stamp,
+                    1,
+                    in_frames,
+                    (&mut list as *mut TwoBuffers).cast(),
+                ) == NO_ERR;
+            }
+            // A pull may point the buffers elsewhere; read them where they are.
+            let planes = [list.buffers[0].data, list.buffers[1].data];
+            if side_ok && planes.iter().all(|p| !p.is_null()) {
+                for (c, plane) in planes.iter().enumerate() {
+                    if *plane != side[c].cast() {
+                        ptr::copy_nonoverlapping(plane.cast::<f32>(), side[c], frames);
                     }
                 }
-            } else if let Some(conn) = conn {
-                let status = AudioUnitRender(
-                    conn.source_audio_unit,
-                    &mut flags,
-                    in_time_stamp,
-                    conn.source_output_number,
-                    in_frames,
-                    io_data,
-                );
-                if status != NO_ERR {
-                    return status;
-                }
             } else {
-                return K_AU_ERR_NO_CONNECTION;
+                side_ok = false;
             }
         }
         let Ok(mut eng) = inst.engine.try_lock() else {
             return NO_ERR;
         };
+        let eng = &mut *eng;
 
         if inst.shared.stale.swap(false, Ordering::Acquire) {
-            for id in 0..inst.shared.params.len() as u32 {
-                if let Some(value) = inst.shared.value(id) {
+            for index in 0..inst.shared.params.len() as u32 {
+                if let Some(value) = inst.shared.value(index) {
                     if eng.events.len() < EVENT_CAPACITY {
                         eng.events.push(Event::Param {
                             frame: 0,
-                            id,
+                            id: index,
                             value,
                         });
                     }
                 }
             }
+        }
+        // MIDI arrived through its own calls, parameters just now: in order.
+        sort_by_frame(&mut eng.events);
+        if let Some(now) = eng.host.as_ref().and_then(|h| transport_of(h)) {
+            eng.processor.transport(now);
+        }
+        if inst.sidechain {
+            if !side_ok {
+                eng.side[0][..frames].fill(0.0);
+                eng.side[1][..frames].fill(0.0);
+            }
+            let planes: [&[f32]; 2] = [&eng.side[0][..frames], &eng.side[1][..frames]];
+            eng.processor.side_input(&planes);
         }
 
         let n_bufs = (*io_data).number_buffers as usize;
@@ -1527,7 +1933,9 @@ mod macos {
             (None, None)
         };
 
-        let mut events = std::mem::take(&mut eng.events);
+        let events = &eng.events;
+        let processor = &mut eng.processor;
+        let shared = &inst.shared;
         if !eng.bypass {
             match (p0, p1) {
                 (Some(left), Some(right)) => {
@@ -1535,54 +1943,99 @@ mod macos {
                         left.fill(0.0);
                         right.fill(0.0);
                     }
-                    eng.processor.process(&mut [left, right], &events);
-                    inst.shared.record_peak(0, peak_of(left));
-                    inst.shared.record_peak(1, peak_of(right));
+                    let ran = shared.guard(false, || {
+                        processor.process(&mut [&mut *left, &mut *right], events);
+                        true
+                    });
+                    if !ran {
+                        left.fill(0.0);
+                        right.fill(0.0);
+                    }
+                    shared.record_peak(0, peak_of(left));
+                    shared.record_peak(1, peak_of(right));
                 }
                 (Some(left), None) => {
                     if !inst.effect {
                         left.fill(0.0);
                     }
-                    eng.processor.process(&mut [left], &events);
+                    let ran = shared.guard(false, || {
+                        processor.process(&mut [&mut *left], events);
+                        true
+                    });
+                    if !ran {
+                        left.fill(0.0);
+                    }
                     let p = peak_of(left);
-                    inst.shared.record_peak(0, p);
-                    inst.shared.record_peak(1, p);
+                    shared.record_peak(0, p);
+                    shared.record_peak(1, p);
                 }
-                _ => eng.processor.process(&mut [], &events),
+                _ => {
+                    shared.guard((), || processor.process(&mut [], events));
+                }
             }
         } else if let (Some(left), Some(right)) = (p0, p1) {
-            inst.shared.record_peak(0, peak_of(left));
-            inst.shared.record_peak(1, peak_of(right));
+            shared.record_peak(0, peak_of(left));
+            shared.record_peak(1, peak_of(right));
         }
-        events.clear();
-        eng.events = events;
-        drop(eng);
-        if !notifies.is_empty() {
-            let mut post_flags = if io_action_flags.is_null() {
-                0
-            } else {
-                *io_action_flags
-            } | (1 << 3);
-            for n in &notifies {
-                let _ = (n.proc)(
-                    n.user_data,
-                    &mut post_flags,
-                    in_time_stamp,
-                    in_output_bus,
-                    in_frames,
-                    io_data,
-                );
-            }
-        }
+        eng.events.clear();
+        notify(flags_in | (1 << 3));
         NO_ERR
     }
 
-    fn valid_bus(effect: bool, scope: AudioUnitScope, element: AudioUnitElement) -> bool {
+    /// Pulls input `element` through the host's render callback or the
+    /// unit connected to it.
+    unsafe fn pull(
+        callback: Option<AURenderCallbackStruct>,
+        connection: Option<AudioUnitConnection>,
+        flags: u32,
+        time: *const AudioTimeStamp,
+        element: u32,
+        frames: u32,
+        data: *mut AudioBufferList,
+    ) -> OSStatus {
+        let mut flags = flags;
+        if let Some(func) = callback.and_then(|cb| cb.input_proc.map(|f| (f, cb))) {
+            let (f, cb) = func;
+            f(
+                cb.input_proc_ref_con,
+                &mut flags,
+                time,
+                element,
+                frames,
+                data,
+            )
+        } else if let Some(conn) = connection {
+            AudioUnitRender(
+                conn.source_audio_unit,
+                &mut flags,
+                time,
+                conn.source_output_number,
+                frames,
+                data,
+            )
+        } else {
+            K_AU_ERR_NO_CONNECTION
+        }
+    }
+
+    /// Input elements: none for an instrument, the main input for an
+    /// effect, and a side chain beside it when the effect takes one.
+    fn inputs<P: Processor>(inst: &Instance<P>) -> u32 {
+        u32::from(inst.effect) + u32::from(inst.sidechain)
+    }
+
+    fn valid_bus(inputs: u32, scope: AudioUnitScope, element: AudioUnitElement) -> bool {
         match scope {
             SCOPE_OUTPUT => element == 0,
-            SCOPE_INPUT => effect && element == 0,
+            SCOPE_INPUT => element < inputs,
             _ => false,
         }
+    }
+
+    /// The labels of the list parameter the host calls `id`.
+    fn labels_of<P: Processor>(inst: &Instance<P>, id: u32) -> Option<&'static [&'static str]> {
+        let param = inst.shared.param(inst.shared.index_of(id)?)?;
+        (param.labels.len() > 1).then_some(param.labels)
     }
 
     unsafe fn cf_str(text: &str) -> CFStringRef {
@@ -1836,7 +2289,11 @@ mod macos {
                 drop(Box::from_raw(raw_box as *mut Box<dyn EditorView>));
                 return ptr::null_mut();
             }
-            if let Err(e) = view_box.attach(ParentWindow::NsView(ns_view)) {
+            let attached = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                view_box.attach(ParentWindow::NsView(ns_view))
+            }))
+            .unwrap_or_else(|_| Err("the editor panicked while attaching".into()));
+            if let Err(e) = attached {
                 log::warn!("superb au editor attach failed: {e}");
                 drop(Box::from_raw(raw_box as *mut Box<dyn EditorView>));
                 let release_fn: unsafe extern "C" fn(*mut c_void, *const c_void) =
@@ -1869,7 +2326,10 @@ mod macos {
             let raw = *ivar_slot(self_);
             if !raw.is_null() {
                 let view = &mut *(raw as *mut Box<dyn EditorView>);
-                view.resize(size.width.max(1.0) as u32, size.height.max(1.0) as u32);
+                let (w, h) = (size.width.max(1.0) as u32, size.height.max(1.0) as u32);
+                // A panic must not unwind into AppKit.
+                let _ =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| view.resize(w, h)));
             }
         }
 
@@ -1889,7 +2349,8 @@ mod macos {
                 let raw = *ivar_slot(self_);
                 if !raw.is_null() {
                     let view = &mut *(raw as *mut Box<dyn EditorView>);
-                    view.detach();
+                    let _ =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| view.detach()));
                 }
             }
         }
@@ -2085,9 +2546,10 @@ mod macos {
                 assert_eq!(cocoa_status, K_AU_ERR_INVALID_PROPERTY);
             }
 
-            assert_eq!(set_param(raw, 0, SCOPE_GLOBAL, 0, 880.0, 0), NO_ERR);
+            let id = P::default().params()[0].host_id();
+            assert_eq!(set_param(raw, id, SCOPE_GLOBAL, 0, 880.0, 0), NO_ERR);
             let mut val = 0.0f32;
-            assert_eq!(get_param(raw, 0, SCOPE_GLOBAL, 0, &mut val), NO_ERR);
+            assert_eq!(get_param(raw, id, SCOPE_GLOBAL, 0, &mut val), NO_ERR);
             assert!((val - 880.0).abs() < 1e-4);
 
             let mut dict: CFDictionaryRef = ptr::null();
@@ -2104,7 +2566,7 @@ mod macos {
                 NO_ERR
             );
             assert!(!dict.is_null());
-            assert_eq!(set_param(raw, 0, SCOPE_GLOBAL, 0, 200.0, 0), NO_ERR);
+            assert_eq!(set_param(raw, id, SCOPE_GLOBAL, 0, 200.0, 0), NO_ERR);
             assert_eq!(
                 set_prop(
                     raw,
@@ -2117,7 +2579,7 @@ mod macos {
                 NO_ERR
             );
             CFRelease(dict);
-            assert_eq!(get_param(raw, 0, SCOPE_GLOBAL, 0, &mut val), NO_ERR);
+            assert_eq!(get_param(raw, id, SCOPE_GLOBAL, 0, &mut val), NO_ERR);
             assert!((val - 880.0).abs() < 1e-4);
 
             assert_eq!(init(raw), NO_ERR);
@@ -2180,6 +2642,23 @@ mod tests {
         assert!(a.iter().all(|ch| ch.is_ascii_alphanumeric()));
         assert_eq!(au_type(Kind::Effect), *b"aufx");
         assert_eq!(au_type(Kind::Instrument), *b"aumu");
+    }
+
+    #[test]
+    fn codes_come_from_the_info_or_the_vendor() {
+        let plain = Info::effect("Drive", "com.acme.drive");
+        assert_eq!(manufacturer(&plain), MANUFACTURER);
+        let acme = plain.vendor("Acme Audio");
+        let code = manufacturer(&acme);
+        assert_ne!(code, MANUFACTURER);
+        assert!(
+            code[0].is_ascii_uppercase(),
+            "Apple keeps all-lower-case codes"
+        );
+        assert_eq!(manufacturer(&acme), code, "stable");
+        let set = acme.au(*b"Acme", *b"Drv1");
+        assert_eq!((manufacturer(&set), subtype(&set)), (*b"Acme", *b"Drv1"));
+        assert_eq!(subtype(&plain), fourcc("com.acme.drive"));
     }
 
     #[cfg(target_os = "macos")]

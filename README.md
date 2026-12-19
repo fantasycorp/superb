@@ -188,7 +188,7 @@ theming, DAW & plugin components, and native 60 fps meters and playhead):
 
 - [Overview & Quick Start](docs/react/index.md)
 - [Theming & shadcn Tokens](docs/react/theming.md)
-- [Styling & Tailwind Utilities](docs/react/styling.md)
+- [Styling with Tailwind](docs/react/styling.md)
 - [Components Reference](docs/react/components.md)
 - [Hooks, Gestures & Custom Controls](docs/react/hooks.md)
 - Package README: [packages/react/README.md](packages/react/README.md)

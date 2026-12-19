@@ -61,14 +61,15 @@ transport::stop(&mut session)?;
 ### `seek`
 
 ```rust
-pub fn seek(session: &mut Session, to: TimePosition) -> Result<()>
+pub fn seek(session: &mut Session, to: impl Into<At>) -> Result<()>
 ```
 
-Moves the playhead. Works while stopped or rolling.
+Moves the playhead: to a sample position, a beat, or a bar (`At::bar(9)`).
+Works while stopped or rolling.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
-- `to: TimePosition` — where to put the playhead
+- `to: impl Into<At>` — where to put the playhead
 
 **Returns** `Result<()>` — nothing
 
@@ -76,7 +77,7 @@ Moves the playhead. Works while stopped or rolling.
 
 **Undo** none: not an edit.
 
-**Made of** `EngineHandle::send(Seek)`.
+**Made of** `TempoMap::position` → `EngineHandle::send(Seek)`.
 
 **Example**
 

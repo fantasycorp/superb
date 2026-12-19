@@ -1,7 +1,8 @@
 //! Building blocks for writing an instrument once and playing it anywhere:
-//! as a track's instrument in a Superb session, or exported as a VST3
-//! plugin with `export_vst3!` (feature `vst3-export`; the `dsp::vst3`
-//! module).
+//! as a track's instrument in a Superb session, or exported as a VST3,
+//! Audio Unit and CLAP plugin with `export_plugin!` (features
+//! `vst3-export`, `au-export`, `clap-export`; `cargo superb bundle` builds
+//! the bundles).
 //!
 //! A plugin author writes one [`Voice`]: what a single note sounds like,
 //! sample by sample. [`Poly`] plays up to `N` of them at once from note
@@ -16,7 +17,7 @@
 //!
 //! An effect is an [`Effect`]: a block of audio changed in place.
 //! [`Fx`] makes one a [`Processor`], so it exports the same way
-//! (`export_vst3!(Fx<MyEffect>)`). Superb's own dynamics, the ones a
+//! (`export_plugin!(Fx<MyEffect>)`). Superb's own dynamics, the ones a
 //! track's inserts run, are here as effects: [`Compressor`], [`Limiter`],
 //! [`Gate`], [`DeEsser`] and [`Leveler`].
 //!
@@ -56,25 +57,55 @@
 #[allow(unsafe_code)]
 pub mod au;
 mod blocks;
-#[cfg(any(feature = "vst3-export", feature = "au-export"))]
+#[cfg(feature = "clap-export")]
+#[allow(unsafe_code)]
+pub mod clap;
+#[cfg(any(
+    feature = "vst3-export",
+    feature = "au-export",
+    feature = "clap-export"
+))]
 #[allow(unsafe_code)]
 pub mod editor;
 mod effect;
+#[cfg(any(
+    feature = "vst3-export",
+    feature = "au-export",
+    feature = "clap-export"
+))]
+#[doc(hidden)]
+pub mod export;
+pub(crate) mod hosted;
 mod node;
 mod param;
+#[cfg(any(
+    feature = "vst3-export",
+    feature = "au-export",
+    feature = "clap-export"
+))]
+mod shared;
 mod subtractive;
 mod voice;
 #[cfg(feature = "vst3-export")]
 #[allow(unsafe_code)]
 pub mod vst3;
+pub mod wire;
 
 #[cfg(feature = "au-export")]
 pub use crate::export_au;
+#[cfg(feature = "clap-export")]
+pub use crate::export_clap;
+#[cfg(any(
+    feature = "vst3-export",
+    feature = "au-export",
+    feature = "clap-export"
+))]
+pub use crate::export_plugin;
 #[cfg(feature = "vst3-export")]
 pub use crate::export_vst3;
-pub use blocks::{Adsr, Lowpass, Saw};
+pub use blocks::{Adsr, Lowpass, Saw, Smooth};
 pub use effect::{Compressor, DeEsser, Effect, Fx, Gate, Leveler, Limiter, MAX_CHANNELS};
 pub use node::{InstrumentControls, InstrumentNode};
-pub use param::{Param, Params, Unit};
+pub use param::{Controllers, Param, Params, Preset, Transport, Unit};
 pub use subtractive::{Subtractive, SubtractiveVoice};
-pub use voice::{Event, Info, Kind, Note, Poly, Processor, Voice};
+pub use voice::{sort_by_frame, Event, Info, Kind, Note, Poly, Processor, Voice};

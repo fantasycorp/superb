@@ -1,14 +1,15 @@
 //! Painting behind a small interface: [`Painter`] is all the renderer
-//! needs (rounded rectangles, strokes, shaped text, images and layers for
-//! clipping and opacity), so a skia backend could replace [`VelloPainter`]
-//! without touching layout or the tree.
+//! needs (rounded rectangles, strokes, shaped text, images, shadows,
+//! gradients, paths, transforms and layers for clipping and opacity), so a
+//! skia backend could replace [`VelloPainter`] without touching layout or
+//! the tree.
 
 use crate::layout::{Laid, Rect4};
 use crate::tree::{Kind, Overflow, Tree};
 use parley::{Layout, PositionedLayoutItem};
 use std::collections::HashMap;
-use vello::kurbo::{Affine, RoundedRect, Stroke};
-use vello::peniko::{Color as VColor, Fill, ImageBrush, ImageData, Mix};
+use vello::kurbo::{Affine, BezPath, Rect, RoundedRect, Stroke};
+use vello::peniko::{Color as VColor, Fill, Gradient as VGradient, ImageBrush, ImageData, Mix};
 use vello::Scene;
 
 /// An RGBA colour.
@@ -116,6 +117,47 @@ pub trait Painter {
     fn push(&mut self, clip: Rect4, radius: f32, opacity: f32);
     /// Ends the last layer.
     fn pop(&mut self);
+    /// A soft shadow the shape of `r`, blurred by `blur`. By default, none.
+    fn shadow(&mut self, _r: Rect4, _radius: f32, _blur: f32, _color: Color) {}
+    /// `r` filled with a linear gradient from `from` to `to` (points),
+    /// `stops` spread evenly. By default, the middle colour.
+    fn gradient(
+        &mut self,
+        r: Rect4,
+        radius: f32,
+        _from: (f32, f32),
+        _to: (f32, f32),
+        stops: &[Color],
+    ) {
+        if let Some(c) = stops.get(stops.len() / 2) {
+            self.rect(r, radius, *c);
+        }
+    }
+    /// A path, in logical pixels, filled and/or outlined.
+    fn path(&mut self, _path: &BezPath, _fill: Option<Color>, _stroke: Option<(f32, Color)>) {}
+    /// Frame `frame` of a filmstrip of `frames` equal frames stacked
+    /// vertically, scaled into `r`.
+    fn image_frame(&mut self, image: &ImageData, r: Rect4, frame: u32, frames: u32) {
+        let frames = frames.max(1);
+        let frame = frame.min(frames - 1);
+        self.push(r, 0.0, 1.0);
+        self.image(
+            image,
+            Rect4 {
+                x: r.x,
+                y: r.y - r.h * frame as f32,
+                w: r.w,
+                h: r.h * frames as f32,
+            },
+        );
+        self.pop();
+    }
+    /// Starts drawing through an affine map (`[a, b, c, d, e, f]`, logical
+    /// pixels) until the matching [`Painter::pop_transform`]. By default,
+    /// ignored.
+    fn push_transform(&mut self, _coefficients: [f64; 6]) {}
+    /// Ends the last [`Painter::push_transform`].
+    fn pop_transform(&mut self) {}
 }
 
 /// The vello backend: records into a [`Scene`] at a scale factor.
@@ -123,6 +165,8 @@ pub struct VelloPainter {
     /// The scene drawn so far.
     pub scene: Scene,
     scale: Affine,
+    /// The scale, then each pushed transform: the last is current.
+    maps: Vec<Affine>,
 }
 
 impl VelloPainter {
@@ -131,7 +175,12 @@ impl VelloPainter {
         VelloPainter {
             scene: Scene::new(),
             scale: Affine::scale(scale),
+            maps: Vec::new(),
         }
+    }
+
+    fn at(&self) -> Affine {
+        self.maps.last().copied().unwrap_or(self.scale)
     }
 }
 
@@ -153,7 +202,7 @@ impl Painter for VelloPainter {
     fn rect(&mut self, r: Rect4, radius: f32, color: Color) {
         self.scene.fill(
             Fill::NonZero,
-            self.scale,
+            self.at(),
             vcolor(color),
             None,
             &rounded(r, radius),
@@ -163,7 +212,7 @@ impl Painter for VelloPainter {
     fn stroke(&mut self, r: Rect4, radius: f32, width: f32, color: Color) {
         self.scene.stroke(
             &Stroke::new(f64::from(width)),
-            self.scale,
+            self.at(),
             vcolor(color),
             None,
             &rounded(r, radius),
@@ -171,7 +220,7 @@ impl Painter for VelloPainter {
     }
 
     fn text(&mut self, layout: &Layout<()>, x: f32, y: f32, color: Color) {
-        let at = self.scale * Affine::translate((f64::from(x), f64::from(y)));
+        let at = self.at() * Affine::translate((f64::from(x), f64::from(y)));
         let mut coords = Vec::new();
         for line in layout.lines() {
             for item in line.items() {
@@ -211,7 +260,7 @@ impl Painter for VelloPainter {
                 f64::from(r.h) / f64::from(image.height),
             );
         self.scene
-            .draw_image(&ImageBrush::new(image.clone()), self.scale * fit);
+            .draw_image(&ImageBrush::new(image.clone()), self.at() * fit);
     }
 
     fn push(&mut self, clip: Rect4, radius: f32, opacity: f32) {
@@ -219,13 +268,78 @@ impl Painter for VelloPainter {
             Fill::NonZero,
             Mix::Normal,
             opacity,
-            self.scale,
+            self.at(),
             &rounded(clip, radius),
         );
     }
 
     fn pop(&mut self) {
         self.scene.pop_layer();
+    }
+
+    fn shadow(&mut self, r: Rect4, radius: f32, blur: f32, color: Color) {
+        let rect = Rect::new(
+            f64::from(r.x),
+            f64::from(r.y),
+            f64::from(r.x + r.w),
+            f64::from(r.y + r.h),
+        );
+        // CSS's blur radius is twice the Gaussian's standard deviation.
+        let deviation = f64::from(blur.max(0.0)) / 2.0;
+        if deviation <= 0.0 {
+            self.rect(r, radius, color);
+        } else {
+            self.scene.draw_blurred_rounded_rect(
+                self.at(),
+                rect,
+                vcolor(color),
+                f64::from(radius),
+                deviation,
+            );
+        }
+    }
+
+    fn gradient(
+        &mut self,
+        r: Rect4,
+        radius: f32,
+        from: (f32, f32),
+        to: (f32, f32),
+        stops: &[Color],
+    ) {
+        let colours: Vec<VColor> = stops.iter().map(|c| vcolor(*c)).collect();
+        let brush = VGradient::new_linear(
+            (f64::from(from.0), f64::from(from.1)),
+            (f64::from(to.0), f64::from(to.1)),
+        )
+        .with_stops(colours.as_slice());
+        self.scene
+            .fill(Fill::NonZero, self.at(), &brush, None, &rounded(r, radius));
+    }
+
+    fn path(&mut self, path: &BezPath, fill: Option<Color>, stroke: Option<(f32, Color)>) {
+        if let Some(c) = fill {
+            self.scene
+                .fill(Fill::NonZero, self.at(), vcolor(c), None, path);
+        }
+        if let Some((width, c)) = stroke {
+            self.scene.stroke(
+                &Stroke::new(f64::from(width)),
+                self.at(),
+                vcolor(c),
+                None,
+                path,
+            );
+        }
+    }
+
+    fn push_transform(&mut self, c: [f64; 6]) {
+        let next = self.at() * Affine::new(c);
+        self.maps.push(next);
+    }
+
+    fn pop_transform(&mut self) {
+        self.maps.pop();
     }
 }
 
@@ -366,8 +480,33 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
     if faded {
         painter.push(EVERYWHERE, 0.0, opacity);
     }
+    let transformed = match &s.transform {
+        Some(t) => {
+            painter.push_transform(t.coefficients((r.x + r.w / 2.0, r.y + r.h / 2.0)));
+            true
+        }
+        None => false,
+    };
+    if let Some(sh) = &s.box_shadow {
+        if let Some(c) = Color::parse(&sh.color).filter(|c| c.a > 0) {
+            let at = Rect4 {
+                x: r.x + sh.x - sh.spread,
+                y: r.y + sh.y - sh.spread,
+                w: (r.w + 2.0 * sh.spread).max(0.0),
+                h: (r.h + 2.0 * sh.spread).max(0.0),
+            };
+            painter.shadow(at, (radius + sh.spread).max(0.0), sh.blur, c);
+        }
+    }
     if let Some(bg) = s.background_color.as_deref().and_then(Color::parse) {
         painter.rect(r, radius, bg);
+    }
+    if let Some(g) = &s.background_gradient {
+        let stops: Vec<Color> = g.stops.iter().filter_map(|c| Color::parse(c)).collect();
+        if !stops.is_empty() {
+            let (from, to) = gradient_line(r, g.angle);
+            painter.gradient(r, radius, from, to, &stops);
+        }
     }
     match n.kind {
         Kind::Text => {
@@ -397,7 +536,12 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
                 if clipped {
                     painter.push(r, radius, 1.0);
                 }
-                painter.image(img, r);
+                match n.props.frames {
+                    Some(frames) if frames > 1 => {
+                        painter.image_frame(img, r, n.props.frame.unwrap_or(0), frames)
+                    }
+                    _ => painter.image(img, r),
+                }
                 if clipped {
                     painter.pop();
                 }
@@ -441,6 +585,24 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
                     0.0,
                     c,
                 );
+            }
+        }
+        Kind::Path => {
+            if let Some(path) = n
+                .props
+                .d
+                .as_deref()
+                .and_then(|d| fitted_path(d, n.props.view_box, r))
+            {
+                let (shape, scale) = path;
+                let fill = n.props.fill.as_deref().and_then(Color::parse);
+                let stroke = n
+                    .props
+                    .stroke
+                    .as_deref()
+                    .and_then(Color::parse)
+                    .map(|c| (n.props.stroke_width.unwrap_or(1.0) * scale, c));
+                painter.path(&shape, fill, stroke);
             }
         }
         Kind::View | Kind::Scroll => {
@@ -561,9 +723,42 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
         };
         painter.stroke(ring, radius + 2.0, 2.0, FOCUS);
     }
+    if transformed {
+        painter.pop_transform();
+    }
     if faded {
         painter.pop();
     }
+}
+
+/// The ends of a CSS linear gradient at `angle` degrees across `r`: the
+/// line through the centre long enough that its perpendiculars through
+/// the ends touch the far corners.
+pub fn gradient_line(r: Rect4, angle: f32) -> ((f32, f32), (f32, f32)) {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let half = (r.w * sin.abs() + r.h * cos.abs()) / 2.0;
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    // 0 degrees points up (towards -y), 90 to the right.
+    let (dx, dy) = (sin * half, -cos * half);
+    ((cx - dx, cy - dy), (cx + dx, cy + dy))
+}
+
+/// SVG path data fitted into `r` from its view box (default 0 0 24 24),
+/// scaled evenly and centred as SVG does by default; with the scale, for
+/// stroke widths. None when the data does not parse.
+pub fn fitted_path(d: &str, view_box: Option<[f32; 4]>, r: Rect4) -> Option<(BezPath, f32)> {
+    let mut path = BezPath::from_svg(d).ok()?;
+    let [vx, vy, vw, vh] = view_box.unwrap_or([0.0, 0.0, 24.0, 24.0]);
+    if vw <= 0.0 || vh <= 0.0 {
+        return None;
+    }
+    let scale = (r.w / vw).min(r.h / vh);
+    let x = r.x + (r.w - vw * scale) / 2.0 - vx * scale;
+    let y = r.y + (r.h - vh * scale) / 2.0 - vy * scale;
+    path.apply_affine(
+        Affine::translate((f64::from(x), f64::from(y))) * Affine::scale(f64::from(scale)),
+    );
+    Some((path, scale))
 }
 
 #[cfg(test)]
@@ -668,5 +863,165 @@ mod tests {
             .rects
             .iter()
             .any(|(_, c)| *c == Color::parse("#778899").unwrap()));
+    }
+}
+
+#[cfg(test)]
+mod effects {
+    use super::*;
+
+    #[derive(Default)]
+    struct Spy {
+        calls: Vec<String>,
+    }
+
+    impl Painter for Spy {
+        fn rect(&mut self, _r: Rect4, _radius: f32, _color: Color) {
+            self.calls.push("rect".into());
+        }
+        fn stroke(&mut self, _r: Rect4, _radius: f32, _width: f32, _color: Color) {}
+        fn text(&mut self, _layout: &Layout<()>, _x: f32, _y: f32, _color: Color) {}
+        fn image(&mut self, _image: &ImageData, _r: Rect4) {}
+        fn push(&mut self, _clip: Rect4, _radius: f32, _opacity: f32) {}
+        fn pop(&mut self) {}
+        fn shadow(&mut self, r: Rect4, radius: f32, blur: f32, _color: Color) {
+            if r.w == 100.0 && r.h == 40.0 {
+                self.calls.push(format!("shadow {} {} {blur}", r.x, r.y));
+            } else {
+                self.calls.push(format!(
+                    "shadow {} {} {} {} r{radius} {blur}",
+                    r.x, r.y, r.w, r.h
+                ));
+            }
+        }
+        fn gradient(
+            &mut self,
+            _r: Rect4,
+            _radius: f32,
+            from: (f32, f32),
+            to: (f32, f32),
+            stops: &[Color],
+        ) {
+            self.calls.push(format!(
+                "gradient ({:.0}, {:.0}) ({:.0}, {:.0}) {}",
+                from.0,
+                from.1,
+                to.0,
+                to.1,
+                stops.len()
+            ));
+        }
+        fn path(&mut self, path: &BezPath, fill: Option<Color>, stroke: Option<(f32, Color)>) {
+            let b = vello::kurbo::Shape::bounding_box(path);
+            self.calls.push(format!(
+                "path {} {} {} {} {} {:?}",
+                b.x0,
+                b.y0,
+                b.x1,
+                b.y1,
+                fill.is_some(),
+                stroke.map(|s| s.0)
+            ));
+        }
+        fn push_transform(&mut self, c: [f64; 6]) {
+            self.calls
+                .push(format!("transform {:.0} {:.0}", c[4], c[5]));
+        }
+        fn pop_transform(&mut self) {
+            self.calls.push("untransform".into());
+        }
+    }
+
+    #[test]
+    fn shadows_gradients_paths_and_transforms_reach_the_painter_in_order() {
+        let mut tree = Tree::default();
+        tree.apply_json(
+            r##"[
+              {"op":"create","id":1,"kind":"view","style":{"width":100,"height":40,
+                "boxShadow":{"x":0,"y":4,"blur":6,"color":"#0000001a"},
+                "backgroundColor":"#ffffff",
+                "backgroundGradient":{"angle":90,"stops":["#ff0000","#0000ff"]},
+                "transform":{"rotate":180}}},
+              {"op":"append","parent":0,"child":1},
+              {"op":"create","id":2,"kind":"path","style":{"width":48,"height":24},
+                "props":{"d":"M0 0 L24 24","viewBox":[0,0,24,24],"stroke":"#000","strokeWidth":2}},
+              {"op":"append","parent":0,"child":2}
+            ]"##,
+        )
+        .unwrap();
+        let mut text = crate::layout::Text::default();
+        let laid = crate::layout::layout(&tree, &mut text, 200.0, 200.0, 1.0);
+        let mut spy = Spy::default();
+        paint(&tree, &laid, &mut spy);
+        // Rotating 180 degrees about (50, 20) maps the origin to (100, 40).
+        assert_eq!(
+            spy.calls,
+            [
+                "transform 100 40",
+                "shadow 0 4 6",
+                "rect",
+                "gradient (0, 20) (100, 20) 2",
+                "untransform",
+                // Fitted evenly (24 high) and centred in the 48-wide box.
+                "path 12 40 36 64 false Some(2.0)",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_spread_grows_the_shadow_like_a_ring() {
+        let mut tree = Tree::default();
+        tree.apply_json(
+            r##"[
+              {"op":"create","id":1,"kind":"view","style":{"width":50,"height":20,"borderRadius":4,
+                "boxShadow":{"x":0,"y":0,"blur":0,"spread":2,"color":"#1f45c4"}}},
+              {"op":"append","parent":0,"child":1}
+            ]"##,
+        )
+        .unwrap();
+        let mut text = crate::layout::Text::default();
+        let laid = crate::layout::layout(&tree, &mut text, 200.0, 200.0, 1.0);
+        let mut spy = Spy::default();
+        paint(&tree, &laid, &mut spy);
+        assert_eq!(spy.calls, ["shadow -2 -2 54 24 r6 0"]);
+    }
+
+    #[test]
+    fn gradient_lines_follow_css_angles() {
+        let r = Rect4 {
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 50.0,
+        };
+        let close =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        let (from, to) = gradient_line(r, 0.0);
+        assert!(
+            close(from, (50.0, 50.0)) && close(to, (50.0, 0.0)),
+            "to top"
+        );
+        let (from, to) = gradient_line(r, 180.0);
+        assert!(
+            close(from, (50.0, 0.0)) && close(to, (50.0, 50.0)),
+            "to bottom"
+        );
+        let (from, to) = gradient_line(r, 270.0);
+        assert!(
+            close(from, (100.0, 25.0)) && close(to, (0.0, 25.0)),
+            "to left"
+        );
+    }
+
+    #[test]
+    fn bad_path_data_draws_nothing() {
+        let r = Rect4 {
+            x: 0.0,
+            y: 0.0,
+            w: 10.0,
+            h: 10.0,
+        };
+        assert!(fitted_path("M 0 0 Q", None, r).is_none());
+        assert!(fitted_path("M0 0 L1 1", Some([0.0, 0.0, 0.0, 1.0]), r).is_none());
     }
 }

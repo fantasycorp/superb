@@ -31,8 +31,9 @@ use crate::session::{MixerHandles, Session};
 pub type PluginLoader = Box<dyn FnMut(&PluginRef) -> Result<Box<dyn PluginInstance>> + Send>;
 
 /// The loader a session starts with: CLAP bundles from their path (feature
-/// `clap`) and VST3 bundles by class id (feature `vst3`). A format whose
-/// feature is off is refused.
+/// `clap`), VST3 bundles by class id (feature `vst3`) and processors
+/// registered with [`plugin::processor`](crate::plugin::processor) by id. A
+/// format whose feature is off is refused.
 pub fn default_loader() -> PluginLoader {
     Box::new(|plugin: &PluginRef| match plugin.format {
         #[cfg(feature = "clap")]
@@ -50,6 +51,7 @@ pub fn default_loader() -> PluginLoader {
         }
         #[cfg(not(feature = "vst3"))]
         PluginFormat::Vst3 => Err(crate::primitives::plugins::vst3::unsupported()),
+        PluginFormat::Processor => crate::dsp::hosted::load(&plugin.id),
     })
 }
 

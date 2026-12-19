@@ -1,48 +1,149 @@
-import { describe, expect, it } from "bun:test";
-import { connect, Control, createRoot, setSnapshot, usePlugin, usePluginParam, View } from "../src";
-import type { Snapshot } from "../generated/Snapshot";
+// A plugin's editor: the plugin the host sends, read with hooks, and the
+// typed commands its controls send back.
 
-const pluginSnapshot: Snapshot = {
+import { beforeEach, describe, expect, it } from "bun:test";
+import type { ReactElement } from "react";
+import { createRoot, dispatch, Knob, ParamControl, PluginError, Presets, setPlugin, useParam, usePlugin, View, type NativeEvent, type Op } from "../src";
+import type { PluginCommand } from "../generated/PluginCommand";
+import type { PluginSnapshot } from "../generated/PluginSnapshot";
+
+const plugin = (): PluginSnapshot => ({
   revision: 1,
-  transport: { playing: false, recording: false, looping: false, click: false, tempo: 120, meter: [4, 4], beats: 0, position: "1.1.1" },
-  tracks: [{ id: 0, name: "Drive UI", kind: "audio", index: 0, colour: null, mute: false, solo: false, arm: false, volumeDb: 0, pan: 0 }],
-  clips: [],
-  devices: [{
-    track: 0,
-    devices: [{
-      insert: null,
-      plugin: true,
-      name: "Drive UI",
-      on: true,
-      detail: "Superb · 0.1.0",
-      controls: [
-        { param: { kind: "plugin", insert: 0, param: 0 }, label: "Drive", min: 0, max: 36, value: 12, unit: "dB", log: false, display: "12.0 dB" },
-        { param: { kind: "plugin", insert: 0, param: 1 }, label: "Tone", min: 400, max: 18000, value: 6000, unit: "Hz", log: true, display: "6000 Hz" },
-      ],
-    }],
-  }],
-};
+  name: "Drive UI",
+  vendor: "Acme",
+  version: "1.0.0",
+  kind: "effect",
+  params: [
+    { index: 0, key: "drive", name: "Drive", min: 0, max: 36, default: 12, value: 12, normalized: 1 / 3, unit: "dB", steps: 0, labels: [], display: "12.0 dB" },
+    { index: 1, key: "tone", name: "Tone", min: 400, max: 18000, default: 6000, value: 6000, normalized: 0.7, unit: "Hz", steps: 0, labels: [], display: "6000 Hz" },
+    { index: 2, key: "mode", name: "Mode", min: 0, max: 1, default: 0, value: 0, normalized: 0, unit: "", steps: 1, labels: ["Soft", "Hard"], display: "Soft" },
+  ],
+  presets: ["Warm", "Bright"],
+  preset: null,
+  panicked: false,
+});
 
-describe("usePlugin and usePluginParam", () => {
-  it("reads track 0 plugin state and looks up parameters by name or index", () => {
-    connect();
-    setSnapshot(pluginSnapshot);
-    let seenName = "";
-    let seenDrive = "";
-    let seenTone = "";
-    function Editor() {
-      const plugin = usePlugin();
-      const drive = usePluginParam("Drive");
-      const tone = usePluginParam(1);
-      seenName = plugin?.name ?? "";
-      seenDrive = drive?.display ?? "";
-      seenTone = tone?.label ?? "";
-      return <View>{drive ? <Control control={drive} /> : null}</View>;
+const g = globalThis as Record<string, unknown>;
+let sent: PluginCommand[] = [];
+type Node = { id: number; kind: string; text?: string; props?: Record<string, unknown>; children: number[]; parent?: number };
+let nodes = new Map<number, Node>();
+
+function apply(ops: Op[]) {
+  for (const o of ops) {
+    if (o.op === "create") nodes.set(o.id, { id: o.id, kind: o.kind, text: o.text, props: o.props, children: [] });
+    else if (o.op === "text") nodes.get(o.id)!.text = o.text;
+    else if (o.op === "append" || o.op === "insert") {
+      nodes.get(o.parent)?.children.push(o.child);
+      nodes.get(o.child)!.parent = o.parent;
+    } else if (o.op === "remove") {
+      const p = nodes.get(o.parent);
+      if (p) p.children = p.children.filter((c) => c !== o.child);
     }
-    const root = createRoot();
-    root.render(<Editor />);
-    expect(seenName).toBe("Drive UI");
-    expect(seenDrive).toBe("12.0 dB");
-    expect(seenTone).toBe("Tone");
+  }
+}
+
+const texts = () => [...nodes.values()].filter((n) => n.kind === "text").map((n) => n.text);
+const path = (id: number) => {
+  const out = [];
+  for (let n: Node | undefined = nodes.get(id); n; n = n.parent !== undefined ? nodes.get(n.parent) : undefined) out.push({ id: n.id, x: 0, y: 0, w: 46, h: 46 });
+  return out;
+};
+const ev = (type: NativeEvent["type"], id: number, y: number, more: Partial<NativeEvent> = {}): NativeEvent => ({
+  type,
+  path: path(id),
+  x: 5,
+  y,
+  button: 0,
+  repeat: false,
+  mods: { shift: false, ctrl: false, alt: false, meta: false },
+  ...more,
+});
+
+let root: ReturnType<typeof createRoot> | null = null;
+function render(el: ReactElement) {
+  root?.unmount();
+  nodes = new Map([[0, { id: 0, kind: "view", children: [] }]]);
+  root = createRoot(apply);
+  root.render(el);
+}
+
+beforeEach(() => {
+  sent = [];
+  g.__superbSend = (json: string) => sent.push(JSON.parse(json));
+  setPlugin(plugin());
+});
+
+describe("a plugin editor", () => {
+  it("reads the plugin the host sends, through its entry point too", () => {
+    let name = "";
+    let drive = "";
+    function Editor() {
+      name = usePlugin().name;
+      drive = useParam("drive").display;
+      return <View />;
+    }
+    render(<Editor />);
+    expect(name).toBe("Drive UI");
+    expect(drive).toBe("12.0 dB");
+    (g.__superbPlugin as (json: string) => void)(JSON.stringify({ ...plugin(), name: "Renamed" }));
+    render(<Editor />);
+    expect(name).toBe("Renamed");
+  });
+
+  it("finds a parameter by key, name, index or generated entry", () => {
+    const seen: string[] = [];
+    function Editor() {
+      seen.push(useParam("drive").name, useParam("Tone").name, useParam(2).name, useParam({ index: 1 }).key);
+      return <View />;
+    }
+    render(<Editor />);
+    expect(seen).toEqual(["Drive", "Tone", "Mode", "tone"]);
+  });
+
+  it("a knob shows the plugin's own text and sends one gesture per drag", () => {
+    render(<Knob param={{ index: 0 }} />);
+    expect(texts()).toContain("Drive");
+    expect(texts()).toContain("12.0 dB");
+    const knob = [...nodes.values()].find((n) => n.props?.focusable)!;
+    dispatch([ev("pointerdown", knob.id, 100), ev("pointermove", knob.id, 85), ev("pointerup", knob.id, 85)]);
+    expect(sent.map((c) => c.type)).toEqual(["begin", "setNormalized", "end"]);
+    const set = sent[1] as Extract<PluginCommand, { type: "setNormalized" }>;
+    expect(set.index).toBe(0);
+    expect(set.normalized).toBeCloseTo(1 / 3 + 15 / 150);
+  });
+
+  it("a switch flips in one gesture, and presets load by index", () => {
+    render(
+      <View>
+        <ParamControl param="mode" />
+        <Presets />
+      </View>,
+    );
+    expect(texts()).toContain("Soft");
+    expect(texts()).toContain("Presets");
+    const press = (label: string) => {
+      const text = [...nodes.values()].find((n) => n.kind === "text" && n.text === label)!;
+      const button = nodes.get(text.parent!)!;
+      dispatch([ev("pointerdown", button.id, 5), ev("pointerup", button.id, 5, { hits: [button.id] })]);
+    };
+    press("Soft");
+    expect(sent).toEqual([
+      { type: "begin", index: 2 },
+      { type: "set", index: 2, value: 1 },
+      { type: "end", index: 2 },
+    ]);
+    sent = [];
+    press("›");
+    expect(sent).toEqual([{ type: "preset", index: 0 }]);
+  });
+});
+
+describe("a plugin that panicked", () => {
+  it("shows a notice only once the processor has failed", () => {
+    render(<PluginError />);
+    expect(texts()).toEqual([]);
+    setPlugin({ ...plugin(), panicked: true });
+    render(<PluginError />);
+    expect(texts().join(" ")).toContain("Drive UI stopped");
   });
 });

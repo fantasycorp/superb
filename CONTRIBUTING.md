@@ -23,6 +23,26 @@ cargo doc --no-deps --open                   # API docs
 Tests that need a real audio or MIDI device are marked `#[ignore]` and run
 with `cargo test --features hardware -- --ignored` on a machine that has one.
 
+### Disk space
+
+Everything builds into one folder per checkout, `target/`: the crate, the
+`crates/` members and the example plugins too (`examples/plugins/.cargo/
+config.toml` points them there, though each is a crate of its own).
+Development builds keep line numbers only, and dependencies no debug info
+(`.cargo/config.toml`), so backtraces still say where.
+
+It still grows. Each feature set the checks use (default, `hardware`,
+the exporters, `window`) is a build of its own, and each git worktree has
+its own `target/`. Take it back with:
+
+```sh
+cargo clean                         # this checkout's target/
+rm -rf target/debug/incremental     # just the edit-compile caches
+```
+
+When a worktree is done with, remove it (`git worktree remove`), its
+`target/` with it.
+
 ## Before you open a pull request
 
 Run these; all of them must come back clean.
@@ -168,15 +188,27 @@ enforces this with a contract rather than a convention:
 
 ## Unsafe code
 
-The crate is `#![deny(unsafe_code)]`. Exactly four modules opt out
-because they cannot avoid it: the wait-free queue and the counting
-allocator in `primitives::realtime`, the CLAP foreign-function
-interface in `primitives::plugins::clap`, and the VST3 one in
-`primitives::plugins::vst3` (only with the `vst3` feature; without it the
-module is a safe stub). All four use
-`deny(unsafe_op_in_unsafe_fn)`, and every unsafe block carries a `SAFETY:`
-comment stating the invariant it relies on. Keep it that way; a pull
-request that adds unsafe elsewhere needs a very good reason.
+The crate is `#![deny(unsafe_code)]`. These modules opt out because
+they cannot avoid it, and nothing else does:
+
+- `primitives::realtime::{alloc, spsc}`: the counting allocator and the
+  wait-free queue.
+- `primitives::plugins::{clap, vst3}`: hosting CLAP and VST3 plugins
+  (`vst3` only with its feature; without it the module is a safe stub).
+- `dsp::{vst3, au, clap}`: exporting a processor as a VST3, Audio Unit or
+  CLAP plugin, each behind its export feature; `dsp::editor`: the
+  plugin window handle a host passes, which only crosses threads.
+
+The hosting and realtime modules use `deny(unsafe_op_in_unsafe_fn)`. The
+three exporters are made of C callbacks whose bodies are all foreign
+calls on host-owned pointers, so they allow unsafe operations inside
+unsafe functions and state their contract once, at the top of the module.
+Every unsafe block or function carries a `SAFETY:` comment stating the
+invariant it relies on, and every exported callback runs the processor
+inside a panic guard, so a panic never unwinds into the host. The
+`superb-native-ui` crate's unsafe is confined to its Hermes shim and
+platform window code. A pull request that adds unsafe elsewhere needs a
+very good reason.
 
 ## Documentation
 

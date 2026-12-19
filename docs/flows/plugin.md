@@ -63,11 +63,17 @@ fn main() -> Result<()> {
 | `value(session, insert, id) -> f64` | read from the plugin, now | |
 | `changes(session, insert) -> Vec<PluginChange>` | what the plugin changed itself since last asked: `Touched`, `Value`, `Released` | drag, per value |
 | `missing(session) -> Vec<(InsertId, SuperbError)>` | the plugin inserts that could not be loaded, and why | |
+| `processor::<P>() -> PluginRef` | a processor you wrote with `superb::dsp` (`Fx<MyEffect>`, `Poly<MyVoice, N>`) as a plugin, no bundle: put it on a track with `insert::add(.., r.into())` or `track::instrument` | |
 | `insert::remove`, `move_to`, `bypass` | as for any insert | one, one, state |
 
 Every signature, argument, error and undo step: [plugin reference](plugin.ref.md).
 
 ## Notes
+
+* A processor from `plugin::processor` is stored by its `Info::id`. A
+  saved session that uses it opens with it in a program that called
+  `plugin::processor` for that type first; anywhere else its insert is
+  silent and listed by `missing`, like a plugin not on disk.
 
 * A plugin is loaded once, when its insert is added or at the first
   rebuild after `session::open`. Every later rebuild of the mixer hands

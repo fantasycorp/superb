@@ -30,6 +30,9 @@ pub enum Kind {
     /// render, at `Props::px_per_beat` × (playhead − `Props::beat0`)
     /// from the node's left edge.
     Playhead,
+    /// A vector shape from SVG path data (`Props::d`), fitted into the
+    /// node's box from `Props::view_box`.
+    Path,
 }
 
 /// A length: points, a percentage of the parent (`"50%"`) or `"auto"`.
@@ -267,6 +270,73 @@ pub struct Style {
     pub line_height: Option<f32>,
     pub letter_spacing: Option<f32>,
     pub text_align: Option<TextAlign>,
+    /// One drop shadow under the box.
+    pub box_shadow: Option<Shadow>,
+    /// A linear gradient over the background colour.
+    pub background_gradient: Option<Gradient>,
+    /// Rotate, scale and move the box and its children about its centre.
+    /// Drawing only: layout and hit testing use the untransformed box.
+    pub transform: Option<Transform>,
+}
+
+/// A drop shadow: offset and blur in logical pixels, and a CSS colour.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shadow {
+    /// Rightward offset.
+    pub x: f32,
+    /// Downward offset.
+    pub y: f32,
+    /// Blur radius.
+    pub blur: f32,
+    /// How far the shadow grows past the box on every side before the
+    /// blur (CSS's spread; Tailwind's `ring-*` is a spread with no blur).
+    pub spread: f32,
+    /// The shadow's colour.
+    pub color: String,
+}
+
+/// A linear gradient: `angle` in degrees as in CSS (0 runs bottom to top,
+/// 90 left to right), CSS colours spread evenly along it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gradient {
+    /// The direction, degrees.
+    pub angle: f32,
+    /// The colours, first to last.
+    pub stops: Vec<String>,
+}
+
+/// A 2D transform about the box's centre: scaled, then rotated (degrees,
+/// clockwise), then moved (logical pixels).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Transform {
+    /// Clockwise rotation, degrees.
+    pub rotate: f32,
+    /// Horizontal scale; 1 when absent.
+    pub scale_x: Option<f32>,
+    /// Vertical scale; 1 when absent.
+    pub scale_y: Option<f32>,
+    /// Rightward move.
+    pub translate_x: f32,
+    /// Downward move.
+    pub translate_y: f32,
+}
+
+impl Transform {
+    /// The affine map (kurbo's `[a, b, c, d, e, f]`) about `centre`.
+    pub fn coefficients(&self, centre: (f32, f32)) -> [f64; 6] {
+        let (cx, cy) = (f64::from(centre.0), f64::from(centre.1));
+        let sx = f64::from(self.scale_x.unwrap_or(1.0));
+        let sy = f64::from(self.scale_y.unwrap_or(1.0));
+        let (sin, cos) = f64::from(self.rotate).to_radians().sin_cos();
+        // T(centre + translate) * R * S * T(-centre)
+        let (a, b, c, d) = (cos * sx, sin * sx, -sin * sy, cos * sy);
+        let e = cx + f64::from(self.translate_x) - (a * cx + c * cy);
+        let f = cy + f64::from(self.translate_y) - (b * cx + d * cy);
+        [a, b, c, d, e, f]
+    }
 }
 
 /// A node's properties other than style.
@@ -293,6 +363,27 @@ pub struct Props {
     /// A playhead node's pixels a beat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub px_per_beat: Option<f32>,
+    /// An image's filmstrip frame count: equal frames stacked vertically.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frames: Option<u32>,
+    /// The filmstrip frame an image shows, from 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u32>,
+    /// A path's SVG path data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub d: Option<String>,
+    /// The box a path's coordinates are in: x, y, width, height.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_box: Option<[f32; 4]>,
+    /// A path's fill colour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    /// A path's outline colour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<String>,
+    /// A path's outline width, in view-box units.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<f32>,
 }
 
 /// One change to the tree.
@@ -305,15 +396,15 @@ pub enum Op {
         id: u32,
         /// What it is.
         kind: Kind,
-        /// Its style.
+        /// Its style (boxed: a style is large and most ops are small).
         #[serde(default)]
-        style: Style,
+        style: Box<Style>,
         /// A text node's text.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
         /// Its other properties.
         #[serde(default)]
-        props: Props,
+        props: Box<Props>,
     },
     /// New text for a text node.
     Text {
@@ -327,14 +418,14 @@ pub enum Op {
         /// The node.
         id: u32,
         /// The style.
-        style: Style,
+        style: Box<Style>,
     },
     /// New properties.
     Props {
         /// The node.
         id: u32,
         /// The properties.
-        props: Props,
+        props: Box<Props>,
     },
     /// `child` becomes `parent`'s last child.
     Append {
@@ -359,6 +450,9 @@ pub enum Op {
         /// The child.
         child: u32,
     },
+    /// Every node goes but the root: a new JavaScript bundle (a reload)
+    /// draws from scratch.
+    Reset,
 }
 
 /// One node.
@@ -464,8 +558,8 @@ impl Tree {
                     id,
                     Node {
                         kind,
-                        style,
-                        props,
+                        style: *style,
+                        props: *props,
                         text: text.unwrap_or_default(),
                         children: Vec::new(),
                         parent: 0,
@@ -473,8 +567,8 @@ impl Tree {
                 );
             }
             Op::Text { id, text } => self.get(id)?.text = text,
-            Op::Style { id, style } => self.get(id)?.style = style,
-            Op::Props { id, props } => self.get(id)?.props = props,
+            Op::Style { id, style } => self.get(id)?.style = *style,
+            Op::Props { id, props } => self.get(id)?.props = *props,
             Op::Append { parent, child } => {
                 self.get(child)?;
                 self.detach(child);
@@ -497,6 +591,7 @@ impl Tree {
                 self.get(parent)?.children.retain(|k| *k != child);
                 self.drop_subtree(child);
             }
+            Op::Reset => *self = Tree::default(),
         }
         Ok(())
     }

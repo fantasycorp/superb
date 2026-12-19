@@ -10,7 +10,7 @@ Every function of the `marker` flow: what it takes, what it returns, what it ref
 ### `add`
 
 ```rust
-pub fn add(session: &mut Session, name: &str, at: TimePosition) -> Result<MarkerId>
+pub fn add(session: &mut Session, name: &str, at: impl Into<At>) -> Result<MarkerId>
 ```
 
 Drops a named marker at `at`. One undo step.
@@ -18,7 +18,7 @@ Drops a named marker at `at`. One undo step.
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `name: &str` — the new name
-- `at: TimePosition` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
+- `at: impl Into<At>` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
 
 **Returns** `Result<MarkerId>` — the new marker's id
 
@@ -37,7 +37,7 @@ let verse = marker::add(&mut session, "verse", TimePosition::from_seconds(8.0, r
 ### `move_to`
 
 ```rust
-pub fn move_to(session: &mut Session, marker: MarkerId, at: TimePosition) -> Result<()>
+pub fn move_to(session: &mut Session, marker: MarkerId, at: impl Into<At>) -> Result<()>
 ```
 
 Moves a marker to `at`. Moves within `Session::COALESCE_WINDOW` are one undo
@@ -46,7 +46,7 @@ step, so a drag undoes in one.
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `marker: MarkerId` — the marker's id, from `marker::add` or `session.memory.markers()`
-- `at: TimePosition` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
+- `at: impl Into<At>` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
 
 **Returns** `Result<()>` — nothing
 

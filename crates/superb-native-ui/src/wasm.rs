@@ -11,6 +11,7 @@ use crate::paint::{Color, Painter};
 use crate::screen::{HighRate, Mods, Screen, UiEvent};
 use crate::tree::TextAlign;
 use parley::Layout;
+use vello::kurbo::{BezPath, PathEl};
 use vello::peniko::ImageData;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::Clamped;
@@ -231,6 +232,116 @@ impl Painter for Canvas2dPainter<'_> {
             self.alpha_stack.pop();
         }
     }
+
+    fn shadow(&mut self, r: Rect4, radius: f32, blur: f32, color: Color) {
+        if r.w <= 0.0 || r.h <= 0.0 || color.a == 0 {
+            return;
+        }
+        // Canvas draws a shadow only under a shape: draw the shape far off
+        // to the left and offset its shadow back under the box. Shadow
+        // offsets ignore the transform, so they are in device pixels.
+        let away = 1.0e4;
+        let device = self.ctx.get_transform().map(|m| m.a()).unwrap_or(1.0);
+        self.ctx.save();
+        self.ctx.set_shadow_color(&css_color(color));
+        self.ctx.set_shadow_blur(f64::from(blur) * device);
+        self.ctx.set_shadow_offset_x(away * device);
+        trace_rounded_rect(
+            self.ctx,
+            Rect4 {
+                x: r.x - away as f32,
+                ..r
+            },
+            radius,
+        );
+        self.ctx.set_fill_style_str("#000");
+        self.ctx.fill();
+        self.ctx.restore();
+    }
+
+    fn gradient(
+        &mut self,
+        r: Rect4,
+        radius: f32,
+        from: (f32, f32),
+        to: (f32, f32),
+        stops: &[Color],
+    ) {
+        if r.w <= 0.0 || r.h <= 0.0 || stops.is_empty() {
+            return;
+        }
+        let g = self.ctx.create_linear_gradient(
+            f64::from(from.0),
+            f64::from(from.1),
+            f64::from(to.0),
+            f64::from(to.1),
+        );
+        let last = (stops.len() - 1).max(1) as f32;
+        for (i, c) in stops.iter().enumerate() {
+            let _ = g.add_color_stop(i as f32 / last, &css_color(*c));
+        }
+        trace_rounded_rect(self.ctx, r, radius);
+        self.ctx.set_fill_style_canvas_gradient(&g);
+        self.ctx.fill();
+    }
+
+    fn path(&mut self, path: &BezPath, fill: Option<Color>, stroke: Option<(f32, Color)>) {
+        self.ctx.begin_path();
+        for el in path.elements() {
+            match *el {
+                PathEl::MoveTo(p) => self.ctx.move_to(p.x, p.y),
+                PathEl::LineTo(p) => self.ctx.line_to(p.x, p.y),
+                PathEl::QuadTo(a, p) => self.ctx.quadratic_curve_to(a.x, a.y, p.x, p.y),
+                PathEl::CurveTo(a, b, p) => self.ctx.bezier_curve_to(a.x, a.y, b.x, b.y, p.x, p.y),
+                PathEl::ClosePath => self.ctx.close_path(),
+            }
+        }
+        if let Some(c) = fill {
+            self.ctx.set_fill_style_str(&css_color(c));
+            self.ctx.fill();
+        }
+        if let Some((width, c)) = stroke {
+            self.ctx.set_stroke_style_str(&css_color(c));
+            self.ctx.set_line_width(f64::from(width));
+            self.ctx.stroke();
+        }
+    }
+
+    fn image_frame(&mut self, image: &ImageData, r: Rect4, frame: u32, frames: u32) {
+        // put_image_data draws unscaled: the frame lands at its own size.
+        let frames = frames.max(1);
+        let height = image.height / frames;
+        if image.width == 0 || height == 0 {
+            return;
+        }
+        let top = height * frame.min(frames - 1);
+        if let Ok(data) = web_sys::ImageData::new_with_u8_clamped_array_and_sh(
+            Clamped(image.data.data()),
+            image.width,
+            image.height,
+        ) {
+            let _ = self
+                .ctx
+                .put_image_data_with_dirty_x_and_dirty_y_and_dirty_width_and_dirty_height(
+                    &data,
+                    f64::from(r.x),
+                    f64::from(r.y) - f64::from(top),
+                    0.0,
+                    f64::from(top),
+                    f64::from(image.width),
+                    f64::from(height),
+                );
+        }
+    }
+
+    fn push_transform(&mut self, [a, b, c, d, e, f]: [f64; 6]) {
+        self.ctx.save();
+        let _ = self.ctx.transform(a, b, c, d, e, f);
+    }
+
+    fn pop_transform(&mut self) {
+        self.ctx.restore();
+    }
 }
 
 fn events_json(events: &[UiEvent]) -> String {
@@ -270,11 +381,13 @@ impl BrowserScreen {
             .map_err(|e| JsValue::from_str(&e))
     }
 
-    /// Sets the logical viewport size and device pixel ratio (`window.devicePixelRatio`).
-    pub fn resize(&mut self, width: f32, height: f32, dpr: f64) {
+    /// Sets the logical viewport size and device pixel ratio
+    /// (`window.devicePixelRatio`). Returns the events for the content as
+    /// JSON: a `resize` when the size changed.
+    pub fn resize(&mut self, width: f32, height: f32, dpr: f64) -> String {
         let dpr = dpr.max(1.0);
         self.size = (width, height, dpr);
-        self.screen.resize(width, height, dpr);
+        events_json(&self.screen.resize(width, height, dpr))
     }
 
     /// Feeds a high-rate frame (meters + playhead) without touching React.

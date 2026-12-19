@@ -239,6 +239,73 @@ impl Adsr {
     }
 }
 
+/// Glides a value to its target instead of jumping, so a parameter moved
+/// by a host or a knob does not click ("zipper noise"). Feed it the
+/// parameter every sample and use what it returns.
+///
+/// It glides linearly over `ms` milliseconds; a new target starts a new
+/// glide from where it is. The first call jumps straight to the target.
+///
+/// ```
+/// use superb::dsp::Smooth;
+///
+/// let mut gain = Smooth::default();
+/// assert_eq!(gain.next(1.0, 10.0, 48_000.0), 1.0);  // the first value is exact
+/// let halfway = (0..240).map(|_| gain.next(0.0, 10.0, 48_000.0)).last().unwrap();
+/// assert!((halfway - 0.5).abs() < 0.01);             // 5 ms into a 10 ms glide
+/// let end = (0..240).map(|_| gain.next(0.0, 10.0, 48_000.0)).last().unwrap();
+/// assert_eq!(end, 0.0);
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct Smooth {
+    value: f32,
+    target: f32,
+    step: f32,
+    left: u32,
+    started: bool,
+}
+
+impl Smooth {
+    /// The next value on the way to `target`, gliding over `ms` at `rate`.
+    pub fn next(&mut self, target: f32, ms: f32, rate: f32) -> f32 {
+        if !self.started || ms <= 0.0 {
+            self.started = true;
+            self.value = target;
+            self.target = target;
+            self.left = 0;
+            return target;
+        }
+        if target != self.target {
+            let frames = (ms * 0.001 * rate).max(1.0) as u32;
+            self.target = target;
+            self.step = (target - self.value) / frames as f32;
+            self.left = frames;
+        }
+        if self.left > 0 {
+            self.left -= 1;
+            self.value = if self.left == 0 {
+                self.target
+            } else {
+                self.value + self.step
+            };
+        }
+        self.value
+    }
+
+    /// Where it is now.
+    pub fn value(&self) -> f32 {
+        self.value
+    }
+
+    /// Jumps to `value` with no glide.
+    pub fn reset(&mut self, value: f32) {
+        self.value = value;
+        self.target = value;
+        self.left = 0;
+        self.started = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

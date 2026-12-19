@@ -24,12 +24,14 @@ window = [
     "dep:objc2-foundation",
 ]
 # The Hermes JS engine, linked from a build of facebook/hermes (HERMES_SRC and
-# HERMES_BUILD override the source and build trees; see build.rs and scripts/hermes.sh).
+# HERMES_BUILD override the source and build trees; see build.rs and `cargo superb setup`).
 hermes = ["dep:cc"]
 # Embedding a @superb/react editor in a VST3 plugin (IPlugView).
 vst3 = ["window", "hermes", "dep:superb", "superb/vst3-export"]
 # Embedding a @superb/react editor in a macOS Audio Unit v2 plugin.
 au = ["window", "hermes", "dep:superb", "superb/au-export"]
+# Embedding a @superb/react editor in a CLAP plugin.
+clap = ["window", "hermes", "dep:superb", "superb/clap-export"]
 # Browser target: wasm-bindgen + HTML Canvas 2D painter (wasm32-unknown-unknown).
 wasm = ["dep:wasm-bindgen", "dep:web-sys"]
 
@@ -45,7 +47,7 @@ pollster = { version = "0.4", optional = true }
 keyboard-types = { version = "0.8", optional = true }
 superb = { path = "../..", default-features = false, optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
-web-sys = { version = "0.3", optional = true, features = ["CanvasRenderingContext2d", "TextMetrics", "ImageData"] }
+web-sys = { version = "0.3", optional = true, features = ["CanvasRenderingContext2d", "CanvasGradient", "DomMatrix", "TextMetrics", "ImageData"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = "0.4"

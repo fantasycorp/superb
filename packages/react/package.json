@@ -1,30 +1,66 @@
 {
   "name": "@superb/react",
-  "version": "0.0.0",
-  "private": true,
-  "description": "React for Superb: components and a reconciler that draw a Superb session through the native renderer (spike).",
+  "version": "0.1.0",
+  "description": "React for Superb: DAW screens and audio plugin editors, styled with Tailwind classes and drawn natively by Superb's renderer.",
   "license": "Apache-2.0 OR MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fantasycorp/superb.git",
+    "directory": "packages/react"
+  },
+  "keywords": [
+    "audio",
+    "plugin",
+    "vst3",
+    "clap",
+    "audio-unit",
+    "daw",
+    "react",
+    "tailwind"
+  ],
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./install": "./src/install.ts",
+    "./browser": "./src/browser.ts",
+    "./tailwind": "./src/tailwind.ts",
+    "./build": "./src/build.ts",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "superb-editor": "./bin/superb-editor.ts"
+  },
+  "files": [
+    "src",
+    "generated",
+    "bin",
+    "README.md"
+  ],
+  "sideEffects": [
+    "./src/install.ts",
+    "./src/editor.tsx",
+    "./src/timers.ts"
+  ],
   "scripts": {
     "types:check": "tsc --noEmit",
-    "bundle:hermes": "bun build demo/hermes.tsx --outfile ${OUT:-/tmp/superb-native-ui/app.js} --target browser --format iife --production --keep-names",
+    "bundle:hermes": "bun bin/superb-editor.ts build demo/hermes.tsx --out ${OUT:-/tmp/superb-native-ui/app.js}",
     "test": "bun test",
-    "build:browser": "mkdir -p /tmp/superb-browser/pkg && cargo build --manifest-path ../../crates/superb-native-ui/Cargo.toml --target wasm32-unknown-unknown --features wasm --release && wasm-bindgen --target web --out-dir /tmp/superb-browser/pkg ../../target/wasm32-unknown-unknown/release/superb_native_ui.wasm && bun build demo/browser.tsx --outfile /tmp/superb-browser/app.js --target browser --format esm --production --external ./pkg/superb_native_ui.js && cp demo/index.html /tmp/superb-browser/index.html"
+    "build:browser": "mkdir -p /tmp/superb-browser/pkg && cargo build --manifest-path ../../crates/superb-native-ui/Cargo.toml --target wasm32-unknown-unknown --features wasm --release && wasm-bindgen --target web --out-dir /tmp/superb-browser/pkg ../../target/wasm32-unknown-unknown/release/superb_native_ui.wasm && bun bin/superb-editor.ts build demo/browser.tsx --out /tmp/superb-browser/app.js --format esm --external ./pkg/superb_native_ui.js && cp demo/index.html /tmp/superb-browser/index.html"
+  },
+  "peerDependencies": {
+    "react": "^19.3.0"
   },
   "dependencies": {
-    "react": "^19.3.0",
-    "react-reconciler": "^0.34.0"
+    "react-reconciler": "^0.34.0",
+    "tailwindcss": "^4"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",
     "@types/react-reconciler": "^0.34.1",
     "typescript": "^5.9.0",
-    "@types/bun": "latest"
-  },
-  "exports": {
-    ".": "./src/index.ts",
-    "./browser": "./src/browser.ts"
+    "@types/bun": "latest",
+    "react": "^19.3.0"
   }
 }

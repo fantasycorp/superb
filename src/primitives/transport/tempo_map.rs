@@ -104,6 +104,60 @@ impl fmt::Display for Bbt {
     }
 }
 
+/// A place on the timeline, said however is easiest: a sample position,
+/// a beat (quarter notes from the start), or bars, beats and ticks. The
+/// flows that place things take any of them (`impl Into<At>`) and
+/// convert it through the session's tempo map ([`TempoMap::position`]).
+///
+/// ```
+/// use superb::primitives::transport::{At, TempoMap};
+/// use superb::primitives::{BeatPosition, SampleRate, TimePosition};
+///
+/// let map = TempoMap::new(SampleRate::HZ_48K, 120.0);
+/// // At 120 bpm in 4/4, bar 3 starts 8 beats, 4 seconds, in.
+/// assert_eq!(map.position(At::bar(3)).unwrap(), TimePosition::from_samples(192_000));
+/// assert_eq!(map.position(BeatPosition::new(8.0).into()).unwrap(), TimePosition::from_samples(192_000));
+/// assert_eq!(map.position(TimePosition::from_samples(5).into()).unwrap(), TimePosition::from_samples(5));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum At {
+    /// A sample position.
+    Time(TimePosition),
+    /// A beat: quarter notes from the start of the session.
+    Beat(BeatPosition),
+    /// Bars, beats and ticks, 1-based, as a DAW shows them.
+    Bbt(Bbt),
+}
+
+impl At {
+    /// The start of bar `bar` (1 is the first).
+    pub const fn bar(bar: u32) -> At {
+        At::Bbt(Bbt {
+            bar,
+            beat: 1,
+            tick: 0,
+        })
+    }
+}
+
+impl From<TimePosition> for At {
+    fn from(time: TimePosition) -> Self {
+        At::Time(time)
+    }
+}
+
+impl From<BeatPosition> for At {
+    fn from(beat: BeatPosition) -> Self {
+        At::Beat(beat)
+    }
+}
+
+impl From<Bbt> for At {
+    fn from(bbt: Bbt) -> Self {
+        At::Bbt(bbt)
+    }
+}
+
 /// Converts between audio time and musical time.
 ///
 /// Tempo is piecewise constant, with optional linear ramps between points
@@ -419,6 +473,16 @@ impl TempoMap {
             beat: beat_idx + 1,
             tick,
         }
+    }
+
+    /// Where `at` is, in samples. Fails for bar or beat 0 (they are
+    /// 1-based).
+    pub fn position(&self, at: At) -> Result<TimePosition> {
+        Ok(match at {
+            At::Time(time) => time,
+            At::Beat(beat) => self.beat_to_samples(beat),
+            At::Bbt(bbt) => self.beat_to_samples(self.bbt_to_beat(bbt)?),
+        })
     }
 
     /// Converts bars/beats/ticks to a beat position.

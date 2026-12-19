@@ -47,6 +47,7 @@ use crate::primitives::session::commands::{
     self, AddClip, AddNote, ArchiveClip, ChangeNote, MoveClip, RemoveNote, SplitClip, TrimClip,
 };
 use crate::primitives::session::{Clip, ClipSource, MidiNote};
+use crate::primitives::transport::At;
 use crate::primitives::{
     BeatPosition, ClipId, Result, SuperbError, TimeDuration, TimePosition, TrackId,
 };
@@ -68,8 +69,9 @@ pub fn add(
     session: &mut Session,
     track: TrackId,
     content: impl Into<ClipSource>,
-    at: TimePosition,
+    at: impl Into<At>,
 ) -> Result<ClipId> {
+    let at = session.memory.tempo_map().position(at.into())?;
     let source = content.into();
     let (name, length) = match &source {
         ClipSource::Audio { key, offset } => {
@@ -125,8 +127,9 @@ pub fn move_to(
     session: &mut Session,
     clip: ClipId,
     track: TrackId,
-    at: TimePosition,
+    at: impl Into<At>,
 ) -> Result<()> {
+    let at = session.memory.tempo_map().position(at.into())?;
     crate::session::structural(session, MoveClip::new(clip, at).to_track(track))
 }
 
@@ -137,7 +140,8 @@ pub fn move_to(
 ///
 /// Made of: `Memory::allocate_clip_id` → `SplitClip` through
 /// `session::structural`.
-pub fn split(session: &mut Session, clip: ClipId, at: TimePosition) -> Result<ClipId> {
+pub fn split(session: &mut Session, clip: ClipId, at: impl Into<At>) -> Result<ClipId> {
+    let at = session.memory.tempo_map().position(at.into())?;
     let right = session.memory.allocate_clip_id();
     crate::session::structural(session, SplitClip::new(clip, at, right))?;
     Ok(right)
@@ -153,9 +157,11 @@ pub fn split(session: &mut Session, clip: ClipId, at: TimePosition) -> Result<Cl
 pub fn trim(
     session: &mut Session,
     clip: ClipId,
-    start: TimePosition,
-    end: TimePosition,
+    start: impl Into<At>,
+    end: impl Into<At>,
 ) -> Result<()> {
+    let map = session.memory.tempo_map();
+    let (start, end) = (map.position(start.into())?, map.position(end.into())?);
     crate::session::structural(session, TrimClip::new(clip, start, end))
 }
 
@@ -359,6 +365,34 @@ mod tests {
     use crate::primitives::session::{Memory, MidiNote, TrackKind};
     use crate::primitives::{SampleRate, TimeDuration};
     use crate::{session, track, transport};
+
+    #[test]
+    fn clips_go_by_bar_and_beat_through_the_tempo_map() {
+        let mut session =
+            session::create(session::scratch("clip-bars"), SampleRate::HZ_48K, 64).unwrap();
+        session::tempo(&mut session, 90.0).unwrap();
+        let bass = track::add(&mut session, "bass", TrackKind::Midi).unwrap();
+        let notes = || notes("C2 E2", 0.5).unwrap();
+        let bar = add(&mut session, bass, notes(), At::bar(3)).unwrap();
+        let beat = add(
+            &mut session,
+            bass,
+            notes(),
+            crate::primitives::BeatPosition::new(16.0),
+        )
+        .unwrap();
+        // At 90 bpm a beat is 32 000 samples; bar 3 in 4/4 is beat 8.
+        let start = |session: &Session, id| session.memory.clip(id).unwrap().start();
+        assert_eq!(start(&session, bar), TimePosition::from_samples(256_000));
+        assert_eq!(start(&session, beat), TimePosition::from_samples(512_000));
+        move_to(&mut session, beat, bass, At::bar(9)).unwrap();
+        assert_eq!(start(&session, beat), TimePosition::from_samples(1_024_000));
+        assert!(
+            add(&mut session, bass, notes(), At::bar(0)).is_err(),
+            "bars are 1-based"
+        );
+        let _ = std::fs::remove_dir_all(&session.folder);
+    }
 
     const R: SampleRate = SampleRate::HZ_48K;
 

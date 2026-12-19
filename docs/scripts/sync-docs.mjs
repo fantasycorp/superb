@@ -20,7 +20,7 @@ const EXAMPLES = ['flows', 'primitives'].flatMap((tier) =>
     .map((f) => ({ tier, name: f.slice(0, -3), file: `examples/${tier}/${f}` })),
 );
 const PRIMITIVES = ['buffers', 'realtime', 'transport', 'midi', 'graph', 'dynamics', 'mixer', 'automation', 'analysis', 'undo', 'session', 'plugins', 'io'];
-const REACT = ['theming', 'styling', 'components', 'hooks'];
+const REACT = ['theming', 'styling', 'components', 'hooks', 'plugins'];
 
 /** [source relative to the repository root, page path under /docs, title override] */
 const PAGES = [

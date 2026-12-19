@@ -1,13 +1,12 @@
 // React Native-style primitives over the host elements (view, text, image,
 // scroll), plus controls for a session: Fader and Knob drags become one
 // bridge gesture each (begin, perform..., end), so a drag is one undo step.
-// Every primitive accepts Tailwind className (resolved against useTheme())
+// Every primitive accepts Tailwind className (compiled by Tailwind, see build.ts and sheet.ts)
 // and style (which overrides className).
 
 import { createElement, useRef, useState, type ReactNode } from "react";
-import { flatten, type EventProps, type StyleProp, type UiEvent } from "./host";
-import { cn, tw } from "./tailwind";
-import { useTheme } from "./theme";
+import { flatten, type EventProps, type Style, type StyleProp, type UiEvent } from "./host";
+import { cn, tw, useTailwindTheme } from "./tailwind";
 import type { Command } from "../generated/Command";
 import type { Gesture } from "../generated/Gesture";
 import type { Param as ParamId } from "../generated/Param";
@@ -31,7 +30,7 @@ export type ViewProps = EventProps & {
 
 /** A box: flexbox layout, background, border, corners, opacity. */
 export function View({ className, style, ...p }: ViewProps) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   return createElement("view", { ...p, style: className ? [tw(className, theme), style] : style });
 }
 
@@ -50,16 +49,61 @@ export function Text({
   style,
   ...p
 }: EventProps & { className?: string; style?: StyleProp; children?: ReactNode; pointerEvents?: "auto" | "none" }) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const base = theme.fontSans ? { fontFamily: theme.fontSans } : undefined;
-  return createElement("text", { ...p, style: [base, className ? tw(className, theme) : undefined, style], children: join(children) });
+  const flat = flatten([base, className ? tw(className, theme) : undefined, style]);
+  const { textTransform, ...drawn } = flat;
+  return createElement("text", { ...p, style: drawn, children: transformText(join(children), textTransform) });
+}
+
+/** Text as `text-transform` draws it. */
+function transformText(text: string, how: Style["textTransform"]): string {
+  if (how === "uppercase") return text.toUpperCase();
+  if (how === "lowercase") return text.toLowerCase();
+  if (how === "capitalize") return text.replace(/(^|\s)(\p{L})/gu, (_, gap: string, ch: string) => gap + ch.toUpperCase());
+  return text;
 }
 
 /** A PNG picture. Without a width and height in its style it takes the
  * file's size (or keeps its aspect ratio when one is given). */
-export function Image({ className, style, ...p }: EventProps & { source: string | { uri: string }; className?: string; style?: StyleProp }) {
-  const theme = useTheme();
+export type ImageProps = EventProps & {
+  source: string | { uri: string };
+  /** A filmstrip: the image holds this many equal frames stacked top to
+   * bottom, and shows one of them (a rendered knob, a lamp). */
+  frames?: number;
+  /** The frame shown, from 0. */
+  frame?: number;
+  className?: string;
+  style?: StyleProp;
+};
+
+/** An image scaled into its box, or one frame of a filmstrip. */
+export function Image({ className, style, ...p }: ImageProps) {
+  const theme = useTailwindTheme();
   return createElement("image", { ...p, style: className ? [tw(className, theme), style] : style });
+}
+
+export type PathProps = EventProps & {
+  /** SVG path data, such as "M4 12 L20 12". */
+  d: string;
+  /** The coordinate box `d` is drawn in, [x, y, w, h], scaled to fit the
+   * node's box. Default [0, 0, 24, 24], the usual icon grid. */
+  viewBox?: [number, number, number, number];
+  /** The fill colour; none by default. */
+  fill?: string;
+  /** The outline colour; none by default. */
+  stroke?: string;
+  /** The outline width, in viewBox units. Default 1. */
+  strokeWidth?: number;
+  className?: string;
+  style?: StyleProp;
+};
+
+/** A vector shape from SVG path data: an icon, an arc, a waveform you
+ * computed. Give it a size (`size-6`, `w-32 h-8`). */
+export function Path({ className, style, viewBox = [0, 0, 24, 24], ...p }: PathProps) {
+  const theme = useTailwindTheme();
+  return createElement("path", { ...p, viewBox, style: className ? [tw(className, theme), style] : style });
 }
 
 export type ScrollViewProps = ViewProps & {
@@ -82,7 +126,7 @@ export function ScrollView({
   style,
   ...p
 }: ScrollViewProps) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const inner =
     contentContainerStyle || contentContainerClassName
       ? createElement(
@@ -130,7 +174,7 @@ export function Pressable({
   children,
   ...p
 }: PressableProps) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const [pressed, setPressed] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -142,7 +186,7 @@ export function Pressable({
     {
       ...p,
       focusable: p.focusable ?? !disabled,
-      style: [className ? tw(className, theme, state) : undefined, s],
+      style: [className ? tw(className, theme, { ...state, disabled }) : undefined, s],
       onPointerDown: (e: UiEvent) => {
         if (disabled || e.button !== 0) return;
         setPressed(true);
@@ -215,7 +259,7 @@ export function TextInput({
   className,
   style,
 }: TextInputProps) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const [inner, setInner] = useState(defaultValue);
   const [focused, setFocused] = useState(false);
   const text = value ?? inner;
@@ -312,7 +356,7 @@ export function Fader({
   onChange,
   onEnd,
 }: FaderProps) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const dragging = useRef(false);
   const at = (e: UiEvent) => {
     const t = vertical ? 1 - e.locationY / Math.max(1, e.target.h) : e.locationX / Math.max(1, e.target.w);
@@ -397,7 +441,7 @@ export function Knob({
   onChange,
   onEnd,
 }: KnobProps) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const accent = color ?? theme.primary;
   const start = useRef<{ y: number; value: number } | null>(null);
   const frac = clamp((value - min) / (max - min || 1), 0, 1);

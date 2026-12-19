@@ -101,7 +101,8 @@ pub fn instrument_plugin_params(session: &mut Session, track: TrackId) -> Result
 ```
 
 The parameters of a track's plugin instrument, in the plugin's order: each
-one's id, name, range (plain units) and default. Set one with
+one's id, name, range (plain units) and default, without the ones the plugin
+marks hidden (MIDI controller mappings, say). Set one with
 `instrument_param` by its id. Loads the plugin if the session has not yet;
 refused for a track whose instrument is not a plugin.
 
@@ -111,7 +112,7 @@ refused for a track whose instrument is not a plugin.
 
 **Returns** `Result<Vec<ParamInfo>>`
 
-**Made of** `Session::plugin_loader` when needed → `LoadedPlugin::params`.
+**Made of** `Session::plugin_loader` when needed → `LoadedPlugin::params` without the hidden ones.
 
 ### `instrument_params`
 

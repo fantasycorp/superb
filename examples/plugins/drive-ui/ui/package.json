@@ -1,0 +1,18 @@
+{
+  "name": "drive-ui-editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "superb-editor build editor.tsx",
+    "dev": "superb-editor dev editor.tsx",
+    "types:check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@superb/react": "workspace:*",
+    "react": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "typescript": "^5.9.0"
+  }
+}

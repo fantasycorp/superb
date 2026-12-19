@@ -5,3 +5,5 @@
 *.superb.json
 /.claude/
 examples/plugins/*/target/
+node_modules/
+examples/plugins/*/ui/dist/

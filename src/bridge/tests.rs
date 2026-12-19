@@ -220,6 +220,8 @@ fn the_typescript_types_match_packages_react_generated() {
         .with_large_int("number");
     Event::export_all(&cfg).unwrap();
     Command::export_all(&cfg).unwrap();
+    crate::dsp::wire::PluginSnapshot::export_all(&cfg).unwrap();
+    crate::dsp::wire::PluginCommand::export_all(&cfg).unwrap();
     let read = |dir: &Path| -> Vec<(String, String)> {
         let mut files: Vec<_> = std::fs::read_dir(dir)
             .map(|d| d.flatten().collect::<Vec<_>>())

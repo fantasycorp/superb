@@ -1,5 +1,6 @@
-// @superb/react: React components drawn by Superb's native renderer, over
-// the session state superb::bridge sends.
+// @superb/react: React components drawn by Superb's native renderer: a
+// DAW's screens over the session state superb::bridge sends, and a
+// plugin's editor over the plugin it is the editor of.
 
 export {
   createRoot,
@@ -15,13 +16,30 @@ export {
   type Style,
   type StyleProp,
   type UiEvent,
+  type Shadow,
+  type Gradient,
+  type Transform,
 } from "./host";
-export { ThemeProvider, themes, useTheme, type Theme } from "./theme";
-export { cn, cva, tw, withAlpha, type ClassValue, type InteractionState } from "./tailwind";
+export { ThemeProvider, themeVars, themes, useTheme, type Theme } from "./theme";
+export {
+  cn,
+  cva,
+  setViewport,
+  tw,
+  useTailwindTheme,
+  useTw,
+  viewportSize,
+  withAlpha,
+  type ClassValue,
+  type InteractionState,
+} from "./tailwind";
+export { installSheet, type Sheet } from "./sheet";
 export {
   Fader,
   Image,
-  Knob,
+  Path,
+  type ImageProps,
+  type PathProps,
   Pan,
   Param,
   Pressable,
@@ -32,7 +50,6 @@ export {
   Volume,
   sendCommand,
   type FaderProps,
-  type KnobProps,
   type PressState,
   type PressableProps,
   type ScrollViewProps,
@@ -86,7 +103,23 @@ export {
   useTempoDrag,
   type ButtonVariant,
 } from "./daw";
-export { Control, DeviceChain, DevicePanel, fromKnob, toKnob, usePlugin, usePluginParam } from "./plugin";
+export { Control, DeviceChain, DevicePanel, fromKnob, toKnob } from "./plugin";
+export {
+  Knob,
+  ParamControl,
+  ParamControls,
+  Presets,
+  PluginError,
+  sendPluginCommand,
+  setPlugin,
+  useParam,
+  usePlugin,
+  usePresets,
+  type BoundParam,
+  type KnobProps,
+  type ParamKnobProps,
+  type ParamRef,
+} from "./editor";
 export { decodeFrame, type Frame } from "./frame";
 export { installTimers } from "./timers";
 export { mountBrowser, type BrowserHandle, type BrowserHighRate, type MountBrowserOptions, type WasmScreen } from "./browser";
@@ -99,3 +132,6 @@ export type { ClipState } from "../generated/ClipState";
 export type { TransportState } from "../generated/TransportState";
 export type { ControlState } from "../generated/ControlState";
 export type { DeviceState } from "../generated/DeviceState";
+export type { PluginSnapshot } from "../generated/PluginSnapshot";
+export type { PluginParamState } from "../generated/PluginParamState";
+export type { PluginCommand } from "../generated/PluginCommand";

@@ -1,10 +1,11 @@
 //! A [`Processor`] as a VST3 plugin, behind the `vst3-export` feature.
 //!
-//! [`export_vst3!`](crate::export_vst3) is all a plugin crate writes: it
-//! defines the module's entry points (`GetPluginFactory` and the platform's
-//! `bundleEntry` / `ModuleEntry` / `InitDll` pairs) around [`factory`].
-//! The crate is a `cdylib`; `cargo run --example bundle --features vst3`
-//! in this repository lays the library out as a `.vst3` bundle.
+//! [`export_plugin!`](crate::export_plugin) (or [`export_vst3!`](crate::export_vst3)
+//! for VST3 alone) is all a plugin crate writes: it defines the module's
+//! entry points (`GetPluginFactory` and the platform's `bundleEntry` /
+//! `ModuleEntry` / `InitDll` pairs) around [`factory`]. The crate is a
+//! `cdylib`; `cargo superb bundle` lays the library out as a `.vst3`
+//! bundle.
 //!
 //! The plugin is one class, a *single-component* VST3 plugin: the same
 //! object is the processor (`IComponent`, `IAudioProcessor`) and the
@@ -13,11 +14,20 @@
 //! (an [`Fx`](super::Fx), whose [`Info::kind`](super::Info::kind) is
 //! [`Kind::Effect`]) has a stereo input and a stereo output bus, and
 //! processes the input in place. Note on and off
-//! become [`Event::NoteOn`] / [`Event::NoteOff`] and parameter changes
-//! [`Event::Param`], each at its frame. Parameters are the processor's
-//! [`Param`]s: their ids are the VST3 parameter ids, and VST3's normalised
+//! become [`Event::NoteOn`] / [`Event::NoteOff`], polyphonic pressure
+//! [`Event::Pressure`], and parameter changes [`Event::Param`], each at its
+//! frame. An instrument also answers `IMidiMapping`: every MIDI controller,
+//! channel pressure and pitch bend on every channel is a hidden parameter
+//! the host drives, and arrives as [`Event::Controller`],
+//! [`Event::Pressure`] or [`Event::PitchBend`]. Parameters are the
+//! processor's [`Param`]s: their VST3 ids are [`Param::host_id`] (stable
+//! when parameters move), stepped ones are lists, and VST3's normalised
 //! 0..1 maps to plain units with [`Param::from_normalized`] (Hz on a log
-//! scale). State is every parameter's plain value.
+//! scale). State is every parameter's plain value, by id. The host's tempo,
+//! position and play state reach [`Processor::transport`] before each
+//! block. An effect that takes a side chain gets a second, auxiliary
+//! stereo input bus. A panic in the processor or the editor is caught: the
+//! instance goes silent instead of taking the host down.
 //!
 //! The class id is derived from [`Info::id`](super::Info::id) by
 //! [`class_id`], so it is stable as long as the id is. A processor's
@@ -42,10 +52,10 @@ use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{uid, Class, ComPtr, ComRef, ComWrapper};
 
-use super::editor::{display_param, peak_of, EditNotifier, SharedParams};
 pub use super::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
 use super::param::check;
-use super::{Event, Info, Kind, Param, Processor};
+use super::shared::{peak_of, EditNotifier, SharedParams};
+use super::{sort_by_frame, Event, Info, Kind, Param, Processor, Transport};
 
 /// Most events (notes and parameter points) one block takes; the rest are
 /// dropped rather than allocated for.
@@ -94,24 +104,52 @@ fn copy_wstr(dst: &mut [TChar], text: &str) {
     }
 }
 
+/// The first id of the hidden parameters an instrument's MIDI controllers
+/// arrive through: `MIDI_IDS + channel * 256 + controller`, where the
+/// controller is 0..=127, 128 for channel pressure, 129 for pitch bend.
+const MIDI_IDS: u32 = 0x4000_0000;
+/// Controllers per channel: 128 CCs, pressure, pitch bend.
+const MIDI_PER_CHANNEL: u32 = 130;
+
+fn midi_id(channel: u32, controller: u32) -> u32 {
+    MIDI_IDS + channel * 256 + controller
+}
+
+/// What a hidden MIDI parameter's normalised value means, as an event.
+fn midi_event(id: u32, frame: u32, normalized: f64) -> Option<Event> {
+    let offset = id.checked_sub(MIDI_IDS)?;
+    let (channel, controller) = (offset / 256, offset % 256);
+    if channel > 15 || controller >= MIDI_PER_CHANNEL {
+        return None;
+    }
+    let channel = channel as u8;
+    let value = normalized.clamp(0.0, 1.0) as f32;
+    Some(match controller {
+        128 => Event::Pressure {
+            frame,
+            channel,
+            pitch: None,
+            value,
+        },
+        129 => Event::PitchBend {
+            frame,
+            channel,
+            value: value * 2.0 - 1.0,
+        },
+        number => Event::Controller {
+            frame,
+            channel,
+            number: number as u8,
+            value,
+        },
+    })
+}
+
 fn sub_categories(kind: Kind) -> &'static str {
     match kind {
         Kind::Instrument => "Instrument|Synth",
         Kind::Effect => "Fx",
     }
-}
-
-/// A value as a host shows it: the number, then the unit.
-fn display(param: &Param, plain: f32) -> String {
-    display_param(param, plain)
-}
-
-fn parse(text: &str) -> Option<f32> {
-    let text = text.trim();
-    let end = text
-        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')))
-        .unwrap_or(text.len());
-    text[..end].parse().ok()
 }
 
 struct Engine<P> {
@@ -122,22 +160,43 @@ struct Engine<P> {
     active: bool,
 }
 
-struct Vst3Notifier(ComPtr<IComponentHandler>);
+/// Reports an editor's gestures to the host, by host id.
+struct Vst3Notifier {
+    handler: ComPtr<IComponentHandler>,
+    /// Host id of each parameter, by position.
+    ids: Box<[u32]>,
+}
 
 impl EditNotifier for Vst3Notifier {
-    fn begin_edit(&self, id: u32) {
-        unsafe {
-            self.0.beginEdit(id);
+    fn begin_edit(&self, index: u32) {
+        if let Some(&id) = self.ids.get(index as usize) {
+            // SAFETY: the handler is a live host object (we hold a reference).
+            unsafe {
+                self.handler.beginEdit(id);
+            }
         }
     }
-    fn perform_edit(&self, id: u32, _plain: f32, normalized: f64) {
-        unsafe {
-            self.0.performEdit(id, normalized);
+    fn perform_edit(&self, index: u32, _plain: f32, normalized: f64) {
+        if let Some(&id) = self.ids.get(index as usize) {
+            // SAFETY: as above.
+            unsafe {
+                self.handler.performEdit(id, normalized);
+            }
         }
     }
-    fn end_edit(&self, id: u32) {
+    fn end_edit(&self, index: u32) {
+        if let Some(&id) = self.ids.get(index as usize) {
+            // SAFETY: as above.
+            unsafe {
+                self.handler.endEdit(id);
+            }
+        }
+    }
+    fn rescan(&self, _shared: &SharedParams) {
+        // SAFETY: as above.
         unsafe {
-            self.0.endEdit(id);
+            self.handler
+                .restartComponent(RestartFlags_::kParamValuesChanged as int32);
         }
     }
 }
@@ -232,13 +291,19 @@ impl IPlugViewTrait for PlugView {
             view.detach();
             self.attached.store(false, Ordering::Release);
         }
-        match view.attach(handle) {
-            Ok(()) => {
+        let attached =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| view.attach(handle)));
+        match attached {
+            Ok(Ok(())) => {
                 self.attached.store(true, Ordering::Release);
                 kResultOk
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 log::warn!("superb vst3 editor attach failed: {e}");
+                kResultFalse
+            }
+            Err(_) => {
+                log::error!("superb vst3 editor panicked while attaching");
                 kResultFalse
             }
         }
@@ -292,8 +357,12 @@ impl IPlugViewTrait for PlugView {
         };
         let w = (rect.right - rect.left).max(1) as u32;
         let h = (rect.bottom - rect.top).max(1) as u32;
-        view.resize(w, h);
-        kResultOk
+        let resized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| view.resize(w, h)));
+        if resized.is_ok() {
+            kResultOk
+        } else {
+            kResultFalse
+        }
     }
 
     unsafe fn onFocus(&self, _state: TBool) -> tresult {
@@ -344,6 +413,8 @@ struct Plugin<P: Processor> {
     shared: Arc<SharedParams>,
     /// An effect: an audio input bus, no event bus.
     effect: bool,
+    /// An effect with a side-chain: a second, auxiliary audio input bus.
+    sidechain: bool,
     editor: Option<EditorFactory>,
 }
 
@@ -352,7 +423,9 @@ impl<P: Processor + Default + 'static> Plugin<P> {
         let processor = P::default();
         let info = processor.info();
         let params = processor.params();
+        let presets = processor.presets();
         let effect = info.kind == Kind::Effect;
+        let sidechain = effect && processor.sidechain();
         check(params).ok()?;
         Some(Self {
             engine: Mutex::new(Engine {
@@ -362,22 +435,40 @@ impl<P: Processor + Default + 'static> Plugin<P> {
                 max_frames: MAX_FRAMES,
                 active: false,
             }),
-            shared: Arc::new(SharedParams::new(info, params)),
+            shared: Arc::new(SharedParams::new(info, params, presets)),
             effect,
+            sidechain,
             editor,
         })
     }
 
+    /// The position of the parameter the host calls `id`.
+    fn index(&self, id: ParamID) -> Option<u32> {
+        self.shared.index_of(id)
+    }
+
+    /// The parameter the host calls `id`.
     fn param(&self, id: ParamID) -> Option<&'static Param> {
-        self.shared.param(id)
+        self.index(id).and_then(|i| self.shared.param(i))
     }
 
     fn value(&self, id: ParamID) -> Option<f32> {
-        self.shared.value(id)
+        self.index(id).and_then(|i| self.shared.value(i))
     }
 
     fn store(&self, id: ParamID, plain: f32) {
-        self.shared.store(id, plain);
+        if let Some(i) = self.index(id) {
+            self.shared.store(i, plain);
+        }
+    }
+
+    /// Hidden MIDI-controller parameters: an instrument's only.
+    fn midi_params(&self) -> u32 {
+        if self.effect {
+            0
+        } else {
+            16 * MIDI_PER_CHANNEL
+        }
     }
 
     fn state(&self) -> Vec<u8> {
@@ -437,14 +528,76 @@ impl<P: Processor + Default + 'static> Class for Plugin<P> {
         IAudioProcessor,
         IProcessContextRequirements,
         IEditController,
+        IMidiMapping,
     );
 }
 
 impl<P: Processor + Default + 'static> IProcessContextRequirementsTrait for Plugin<P> {
     unsafe fn getProcessContextRequirements(&self) -> uint32 {
-        // Nothing from the host's ProcessContext: no tempo, no position.
-        0
+        use IProcessContextRequirements_::Flags_::*;
+        (kNeedTempo
+            | kNeedTimeSignature
+            | kNeedTransportState
+            | kNeedProjectTimeMusic
+            | kNeedBarPositionMusic
+            | kNeedCycleMusic) as uint32
     }
+}
+
+impl<P: Processor + Default + 'static> IMidiMappingTrait for Plugin<P> {
+    unsafe fn getMidiControllerAssignment(
+        &self,
+        bus: int32,
+        channel: int16,
+        controller: CtrlNumber,
+        id: *mut ParamID,
+    ) -> tresult {
+        if self.effect || bus != 0 || id.is_null() {
+            return kResultFalse;
+        }
+        let (Ok(channel), Ok(controller)) = (u32::try_from(channel), u32::try_from(controller))
+        else {
+            return kResultFalse;
+        };
+        if channel > 15 || controller >= MIDI_PER_CHANNEL {
+            return kResultFalse;
+        }
+        *id = midi_id(channel, controller);
+        kResultOk
+    }
+}
+
+/// The host's transport, from a block's `ProcessContext`.
+// The flags are `u32` on macOS and Linux, `i32` on Windows.
+#[allow(clippy::unnecessary_cast)]
+unsafe fn transport_of(context: *const ProcessContext) -> Option<Transport> {
+    use ProcessContext_::StatesAndFlags_::*;
+    let c = context.as_ref()?;
+    let has = |flag: u32| c.state & flag != 0;
+    let mut t = Transport {
+        playing: has(kPlaying as u32),
+        recording: has(kRecording as u32),
+        looping: has(kCycleActive as u32),
+        ..Transport::default()
+    };
+    if has(kTempoValid as u32) && c.tempo > 0.0 {
+        t.tempo = c.tempo;
+    }
+    if has(kProjectTimeMusicValid as u32) {
+        t.beat = c.projectTimeMusic;
+    }
+    if has(kBarPositionValid as u32) {
+        t.bar_start = c.barPositionMusic;
+    }
+    if has(kTimeSigValid as u32) && c.timeSigNumerator > 0 && c.timeSigDenominator > 0 {
+        t.numerator = c.timeSigNumerator as u32;
+        t.denominator = c.timeSigDenominator as u32;
+    }
+    if has(kCycleValid as u32) {
+        t.loop_start = c.cycleStartMusic;
+        t.loop_end = c.cycleEndMusic;
+    }
+    Some(t)
 }
 
 impl<P: Processor + Default + 'static> IPluginBaseTrait for Plugin<P> {
@@ -474,6 +627,9 @@ impl<P: Processor + Default + 'static> IComponentTrait for Plugin<P> {
         let output = dir == BusDirections_::kOutput as BusDirection;
         let audio_in = audio && !output && self.effect;
         let events_in = events && !output && !self.effect;
+        if audio_in && self.sidechain {
+            return 2;
+        }
         int32::from((audio && output) || audio_in || events_in)
     }
 
@@ -484,18 +640,28 @@ impl<P: Processor + Default + 'static> IComponentTrait for Plugin<P> {
         index: int32,
         bus: *mut BusInfo,
     ) -> tresult {
-        if index != 0 || bus.is_null() || self.getBusCount(media, dir) == 0 {
+        if index < 0 || index >= self.getBusCount(media, dir) || bus.is_null() {
             return kInvalidArgument;
         }
         let bus = &mut *bus;
         bus.mediaType = media;
         bus.direction = dir;
-        bus.busType = BusTypes_::kMain as BusType;
-        bus.flags = BusInfo_::BusFlags_::kDefaultActive as uint32;
+        bus.busType = if index == 0 {
+            BusTypes_::kMain
+        } else {
+            BusTypes_::kAux
+        } as BusType;
+        bus.flags = if index == 0 {
+            BusInfo_::BusFlags_::kDefaultActive as uint32
+        } else {
+            0
+        };
         if media == MediaTypes_::kAudio as MediaType {
             bus.channelCount = 2;
             let name = if dir == BusDirections_::kOutput as BusDirection {
                 "Output"
+            } else if index == 1 {
+                "Side Chain"
             } else {
                 "Input"
             };
@@ -521,17 +687,21 @@ impl<P: Processor + Default + 'static> IComponentTrait for Plugin<P> {
         };
         let engine = &mut *engine;
         if state != 0 {
-            if engine
-                .processor
-                .activate(engine.rate as f32, engine.max_frames)
-                .is_err()
-            {
+            // A reactivation gives a processor that panicked another go.
+            self.shared.revive();
+            let (rate, max_frames) = (engine.rate as f32, engine.max_frames);
+            let processor = &mut engine.processor;
+            let ok = self
+                .shared
+                .guard(false, || processor.activate(rate, max_frames).is_ok());
+            if !ok {
                 return kResultFalse;
             }
             self.shared.stale.store(true, Ordering::Release);
             engine.active = true;
         } else {
-            engine.processor.reset();
+            let processor = &mut engine.processor;
+            self.shared.guard((), || processor.reset());
             engine.active = false;
         }
         kResultOk
@@ -558,7 +728,12 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
         num_outs: int32,
     ) -> tresult {
         let ins = if self.effect {
-            num_ins == 1 && !inputs.is_null() && *inputs == SpeakerArr::kStereo
+            let wanted = if self.sidechain { 2 } else { 1 };
+            num_ins == wanted
+                && !inputs.is_null()
+                && slice::from_raw_parts(inputs, wanted as usize)
+                    .iter()
+                    .all(|&a| a == SpeakerArr::kStereo)
         } else {
             num_ins == 0
         };
@@ -576,7 +751,12 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
         arr: *mut SpeakerArrangement,
     ) -> tresult {
         let input = dir == BusDirections_::kInput as BusDirection;
-        if (input && !self.effect) || index != 0 || arr.is_null() {
+        let buses = if input {
+            self.getBusCount(MediaTypes_::kAudio as MediaType, dir)
+        } else {
+            1
+        };
+        if index < 0 || index >= buses || arr.is_null() {
             return kInvalidArgument;
         }
         *arr = SpeakerArr::kStereo;
@@ -592,9 +772,9 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
     }
 
     unsafe fn getLatencySamples(&self) -> uint32 {
-        self.engine
-            .lock()
-            .map_or(0, |engine| engine.processor.latency())
+        self.engine.lock().map_or(0, |engine| {
+            self.shared.guard(0, || engine.processor.latency())
+        })
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
@@ -627,14 +807,14 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
             return kResultOk;
         };
         let engine = &mut *engine;
-        if !engine.active {
+        if !engine.active || self.shared.panicked.load(Ordering::Relaxed) {
             silence(data);
             return kResultOk;
         }
         if self.shared.stale.swap(false, Ordering::Acquire) {
-            for id in 0..self.shared.params.len() as u32 {
-                if let Some(value) = self.value(id) {
-                    engine.processor.set_param(id, value);
+            for index in 0..self.shared.params.len() as u32 {
+                if let Some(value) = self.shared.value(index) {
+                    engine.processor.set_param(index, value);
                 }
             }
         }
@@ -647,36 +827,9 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
                 if list.getEvent(i, &mut event) != kResultOk || engine.events.len() == room {
                     continue;
                 }
-                let frame = event.sampleOffset.max(0) as u32;
-                let note = if event.r#type == EventTypes_::kNoteOnEvent as u16 {
-                    let on = event.__field0.noteOn;
-                    let pitch = on.pitch.clamp(0, 127) as u8;
-                    let channel = on.channel.clamp(0, 15) as u8;
-                    if on.velocity > 0.0 {
-                        Event::NoteOn {
-                            frame,
-                            pitch,
-                            velocity: on.velocity.min(1.0),
-                            channel,
-                        }
-                    } else {
-                        Event::NoteOff {
-                            frame,
-                            pitch,
-                            channel,
-                        }
-                    }
-                } else if event.r#type == EventTypes_::kNoteOffEvent as u16 {
-                    let off = event.__field0.noteOff;
-                    Event::NoteOff {
-                        frame,
-                        pitch: off.pitch.clamp(0, 127) as u8,
-                        channel: off.channel.clamp(0, 15) as u8,
-                    }
-                } else {
-                    continue;
-                };
-                engine.events.push(note);
+                if let Some(e) = event_of(&event) {
+                    engine.events.push(e);
+                }
             }
         }
         if let Some(changes) = ComRef::from_raw(data.inputParameterChanges) {
@@ -685,27 +838,38 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
                     continue;
                 };
                 let id = queue.getParameterId();
-                let Some(param) = self.param(id) else {
-                    continue;
-                };
+                let index = self.index(id);
                 for j in 0..queue.getPointCount() {
                     let (mut offset, mut normalized) = (0, 0.0);
                     if queue.getPoint(j, &mut offset, &mut normalized) != kResultOk {
                         continue;
                     }
-                    let value = param.from_normalized(normalized as f32);
-                    self.store(id, value);
+                    let frame = offset.max(0) as u32;
+                    let event = match index.and_then(|i| Some((i, self.shared.param(i)?))) {
+                        Some((index, param)) => {
+                            let value = param.from_normalized(normalized as f32);
+                            self.shared.store(index, value);
+                            Event::Param {
+                                frame,
+                                id: index,
+                                value,
+                            }
+                        }
+                        None => match midi_event(id, frame, normalized) {
+                            Some(e) if !self.effect => e,
+                            _ => continue,
+                        },
+                    };
                     if engine.events.len() < room {
-                        engine.events.push(Event::Param {
-                            frame: offset.max(0) as u32,
-                            id,
-                            value,
-                        });
+                        engine.events.push(event);
                     }
                 }
             }
         }
         sort_by_frame(&mut engine.events);
+        if let Some(now) = transport_of(data.processContext) {
+            engine.processor.transport(now);
+        }
 
         let frames = data.numSamples.max(0) as usize;
         let mut output = if data.numOutputs > 0 && !data.outputs.is_null() {
@@ -738,38 +902,118 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
                 }
             }
         }
-        match output {
+        if self.sidechain {
+            let side = side_planes(data, frames);
+            let planes: [&[f32]; 2] = [side[0].unwrap_or(&[]), side[1].unwrap_or(&[])];
+            let n = usize::from(side[0].is_some()) + usize::from(side[1].is_some());
+            engine.processor.side_input(&planes[..n]);
+        }
+        let processor = &mut engine.processor;
+        let events = &engine.events;
+        let ran = match output {
             Some([Some(left), Some(right)]) => {
-                engine.processor.process(&mut [left, right], &engine.events);
+                let ran = self.shared.guard(false, || {
+                    processor.process(&mut [&mut *left, &mut *right], events);
+                    true
+                });
                 self.shared.record_peak(0, peak_of(left));
                 self.shared.record_peak(1, peak_of(right));
+                ran
             }
             Some([Some(left), None]) => {
-                engine.processor.process(&mut [left], &engine.events);
+                let ran = self.shared.guard(false, || {
+                    processor.process(&mut [&mut *left], events);
+                    true
+                });
                 let p = peak_of(left);
                 self.shared.record_peak(0, p);
                 self.shared.record_peak(1, p);
+                ran
             }
-            _ => engine.processor.process(&mut [], &engine.events),
+            _ => self.shared.guard(false, || {
+                processor.process(&mut [], events);
+                true
+            }),
+        };
+        if !ran {
+            silence(data);
         }
         kResultOk
     }
 
     unsafe fn getTailSamples(&self) -> uint32 {
-        0
+        self.engine.lock().map_or(0, |engine| {
+            let tail = self.shared.guard(0, || engine.processor.tail());
+            if tail == u32::MAX {
+                kInfiniteTail
+            } else {
+                tail
+            }
+        })
     }
 }
 
-/// Insertion sort, stable and allocation-free: a block's events are few
-/// and nearly in order already (notes, then each parameter's points).
-fn sort_by_frame(events: &mut [Event]) {
-    for i in 1..events.len() {
-        let mut j = i;
-        while j > 0 && events[j - 1].frame() > events[j].frame() {
-            events.swap(j - 1, j);
-            j -= 1;
+/// A host event as a processor's event, or `None` for one it does not take.
+// The event types are `u32` on macOS and Linux, `i32` on Windows.
+#[allow(clippy::unnecessary_cast)]
+unsafe fn event_of(event: &vst3::Steinberg::Vst::Event) -> Option<Event> {
+    let frame = event.sampleOffset.max(0) as u32;
+    let kind = u32::from(event.r#type);
+    Some(if kind == EventTypes_::kNoteOnEvent as u32 {
+        let on = event.__field0.noteOn;
+        let pitch = on.pitch.clamp(0, 127) as u8;
+        let channel = on.channel.clamp(0, 15) as u8;
+        if on.velocity > 0.0 {
+            Event::NoteOn {
+                frame,
+                pitch,
+                velocity: on.velocity.min(1.0),
+                channel,
+            }
+        } else {
+            Event::NoteOff {
+                frame,
+                pitch,
+                channel,
+            }
         }
+    } else if kind == EventTypes_::kNoteOffEvent as u32 {
+        let off = event.__field0.noteOff;
+        Event::NoteOff {
+            frame,
+            pitch: off.pitch.clamp(0, 127) as u8,
+            channel: off.channel.clamp(0, 15) as u8,
+        }
+    } else if kind == EventTypes_::kPolyPressureEvent as u32 {
+        let p = event.__field0.polyPressure;
+        Event::Pressure {
+            frame,
+            channel: p.channel.clamp(0, 15) as u8,
+            pitch: Some(p.pitch.clamp(0, 127) as u8),
+            value: p.pressure.clamp(0.0, 1.0),
+        }
+    } else {
+        return None;
+    })
+}
+
+/// The side-chain bus's two planes (the left for both when it is mono),
+/// when the host connected one.
+unsafe fn side_planes(data: &ProcessData, frames: usize) -> [Option<&[f32]>; 2] {
+    if data.numInputs < 2 || data.inputs.is_null() {
+        return [None, None];
     }
+    let bus = &*data.inputs.add(1);
+    let buffers = bus.__field0.channelBuffers32;
+    let channels = bus.numChannels.max(0) as usize;
+    if buffers.is_null() || channels == 0 {
+        return [None, None];
+    }
+    let plane = |c: usize| {
+        let p = *buffers.add(c.min(channels - 1));
+        (!p.is_null()).then(|| slice::from_raw_parts(p as *const f32, frames))
+    };
+    [plane(0), plane(1)]
 }
 
 /// Copies input channel `c` (the last one for a mono input) into `plane`,
@@ -829,28 +1073,49 @@ impl<P: Processor + Default + 'static> IEditControllerTrait for Plugin<P> {
     }
 
     unsafe fn getParameterCount(&self) -> int32 {
-        self.shared.params.len() as int32
+        (self.shared.params.len() as u32 + self.midi_params()) as int32
     }
 
     unsafe fn getParameterInfo(&self, index: int32, info: *mut ParameterInfo) -> tresult {
-        let (Some(param), false) = (
-            self.shared.params.get(index.max(0) as usize),
-            info.is_null(),
-        ) else {
+        use ParameterInfo_::ParameterFlags_::*;
+        let (Ok(index), Some(info)) = (u32::try_from(index), info.as_mut()) else {
             return kInvalidArgument;
         };
-        if index < 0 {
+        let count = self.shared.params.len() as u32;
+        if let Some(param) = self.shared.param(index) {
+            info.id = param.host_id();
+            copy_wstr(&mut info.title, param.name);
+            copy_wstr(&mut info.shortTitle, param.name);
+            copy_wstr(&mut info.units, param.unit.label());
+            info.stepCount = param.steps as int32;
+            info.defaultNormalizedValue = f64::from(param.to_normalized(param.default));
+            info.unitId = 0;
+            info.flags = kCanAutomate as int32
+                | if param.labels.len() > 1 {
+                    kIsList as int32
+                } else {
+                    0
+                };
+            return kResultOk;
+        }
+        let midi = index - count;
+        if midi >= self.midi_params() {
             return kInvalidArgument;
         }
-        let info = &mut *info;
-        info.id = index as ParamID;
-        copy_wstr(&mut info.title, param.name);
-        copy_wstr(&mut info.shortTitle, param.name);
-        copy_wstr(&mut info.units, param.unit.label());
+        let (channel, controller) = (midi / MIDI_PER_CHANNEL, midi % MIDI_PER_CHANNEL);
+        info.id = midi_id(channel, controller);
+        let title = match controller {
+            128 => format!("Pressure {}", channel + 1),
+            129 => format!("Pitch Bend {}", channel + 1),
+            cc => format!("CC {cc} ({})", channel + 1),
+        };
+        copy_wstr(&mut info.title, &title);
+        copy_wstr(&mut info.shortTitle, &title);
+        copy_wstr(&mut info.units, "");
         info.stepCount = 0;
-        info.defaultNormalizedValue = f64::from(param.to_normalized(param.default));
+        info.defaultNormalizedValue = if controller == 129 { 0.5 } else { 0.0 };
         info.unitId = 0;
-        info.flags = ParameterInfo_::ParameterFlags_::kCanAutomate as int32;
+        info.flags = kIsHidden as int32;
         kResultOk
     }
 
@@ -865,7 +1130,7 @@ impl<P: Processor + Default + 'static> IEditControllerTrait for Plugin<P> {
         };
         copy_wstr(
             &mut *string,
-            &display(param, param.from_normalized(value as f32)),
+            &param.display(param.from_normalized(value as f32)),
         );
         kResultOk
     }
@@ -885,7 +1150,7 @@ impl<P: Processor + Default + 'static> IEditControllerTrait for Plugin<P> {
             len += 1;
         }
         let text = String::from_utf16_lossy(slice::from_raw_parts(string, len));
-        match parse(&text) {
+        match param.parse(&text) {
             Some(plain) => {
                 *value = f64::from(param.to_normalized(plain));
                 kResultOk
@@ -917,7 +1182,12 @@ impl<P: Processor + Default + 'static> IEditControllerTrait for Plugin<P> {
 
     unsafe fn setParamNormalized(&self, id: ParamID, value: ParamValue) -> tresult {
         let Some(param) = self.param(id) else {
-            return kInvalidArgument;
+            // A hidden MIDI controller: its value only matters in a block.
+            return if midi_event(id, 0, value).is_some() {
+                kResultOk
+            } else {
+                kInvalidArgument
+            };
         };
         self.store(id, param.from_normalized(value.clamp(0.0, 1.0) as f32));
         self.shared.stale.store(true, Ordering::Release);
@@ -925,8 +1195,13 @@ impl<P: Processor + Default + 'static> IEditControllerTrait for Plugin<P> {
     }
 
     unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
-        let notifier = ComRef::from_raw(handler)
-            .map(|h| Arc::new(Vst3Notifier(h.to_com_ptr())) as Arc<dyn EditNotifier>);
+        let ids = self.shared.params.iter().map(Param::host_id).collect();
+        let notifier = ComRef::from_raw(handler).map(|h| {
+            Arc::new(Vst3Notifier {
+                handler: h.to_com_ptr(),
+                ids,
+            }) as Arc<dyn EditNotifier>
+        });
         self.shared.set_notifier(notifier);
         kResultOk
     }
@@ -942,7 +1217,14 @@ impl<P: Processor + Default + 'static> IEditControllerTrait for Plugin<P> {
             }
         }
         let host = EditorHost::new(Arc::clone(&self.shared));
-        let view = make_editor(host);
+        // The editor is the author's code too: a panic opens no editor.
+        let Ok(view) = std::panic::catch_unwind(|| make_editor(host)) else {
+            log::error!(
+                "superb: {} editor panicked while opening",
+                self.shared.info.name
+            );
+            return ptr::null_mut();
+        };
         match ComWrapper::new(PlugView::new(view)).to_com_ptr::<IPlugView>() {
             Some(ptr) => ptr.into_raw(),
             None => ptr::null_mut(),
@@ -1090,7 +1372,9 @@ fn factory_inner<P: Processor + Default + 'static>(editor: Option<EditorFactory>
 
 /// Makes this crate a VST3 plugin of the [`Processor`](crate::dsp::Processor)
 /// `$plugin` (usually [`Poly`](crate::dsp::Poly)`<YourVoice, N>`): it
-/// defines the entry points a host looks for. The crate must be a `cdylib`
+/// defines the entry points a host looks for. Most crates use
+/// [`export_plugin!`](crate::export_plugin), which calls this and the other
+/// formats' exports the crate's features enable. The crate must be a `cdylib`
 /// (`[lib] crate-type = ["cdylib"]`) and use it once, at its root.
 ///
 /// ```ignore
@@ -1180,12 +1464,148 @@ mod tests {
     #[test]
     fn values_show_with_units_and_parse_back() {
         let hz = Param::hz("Cutoff", 1_200.0);
-        assert_eq!(display(&hz, 1_200.0), "1200 Hz");
-        assert_eq!(display(&hz, 25.5), "25.5 Hz");
-        assert_eq!(display(&Param::new("Res", 0.0, 1.0, 0.3), 0.3), "0.30");
-        assert_eq!(parse(" 1200 Hz"), Some(1_200.0));
-        assert_eq!(parse("-3.5dB"), Some(-3.5));
-        assert_eq!(parse("loud"), None);
+        assert_eq!(hz.display(1_200.0), "1200 Hz");
+        assert_eq!(hz.display(25.5), "25.5 Hz");
+        assert_eq!(Param::new("Res", 0.0, 1.0, 0.3).display(0.3), "0.30");
+        assert_eq!(hz.parse(" 1200 Hz"), Some(1_200.0));
+        assert_eq!(Param::db("g", 0.0).parse("-3.5dB"), Some(-3.5));
+        assert_eq!(hz.parse("loud"), None);
+    }
+
+    /// The host id of the Subtractive's first parameter (its cutoff).
+    fn cutoff() -> ParamID {
+        crate::dsp::Subtractive::new().params()[0].host_id()
+    }
+
+    #[test]
+    fn parameters_are_known_by_stable_ids_and_midi_controllers_are_hidden() {
+        let plugin = Plugin::<crate::dsp::Subtractive>::new(None).unwrap();
+        let user = plugin.shared.params.len() as i32;
+        assert_eq!(unsafe { plugin.getParameterCount() }, user + 16 * 130);
+        let mut info: ParameterInfo = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { plugin.getParameterInfo(0, &mut info) }, kResultOk);
+        assert_eq!(info.id, cutoff());
+        assert_eq!(
+            unsafe { plugin.getParameterInfo(user, &mut info) },
+            kResultOk
+        );
+        assert_eq!(info.id, midi_id(0, 0));
+        assert_ne!(
+            info.flags & ParameterInfo_::ParameterFlags_::kIsHidden as int32,
+            0
+        );
+        let mut id = 0;
+        let bend = ControllerNumbers_::kPitchBend as CtrlNumber;
+        assert_eq!(
+            unsafe { plugin.getMidiControllerAssignment(0, 3, bend, &mut id) },
+            kResultOk
+        );
+        assert_eq!(
+            midi_event(id, 7, 1.0),
+            Some(Event::PitchBend {
+                frame: 7,
+                channel: 3,
+                value: 1.0
+            })
+        );
+        assert_eq!(
+            midi_event(midi_id(0, 64), 0, 1.0),
+            Some(Event::Controller {
+                frame: 0,
+                channel: 0,
+                number: 64,
+                value: 1.0
+            })
+        );
+        // An effect has neither.
+        let fx = Plugin::<crate::dsp::Fx<crate::dsp::Limiter>>::new(None).unwrap();
+        assert_eq!(
+            unsafe { fx.getParameterCount() },
+            fx.shared.params.len() as i32
+        );
+        assert_eq!(
+            unsafe { fx.getMidiControllerAssignment(0, 0, 1, &mut id) },
+            kResultFalse
+        );
+    }
+
+    #[derive(Default)]
+    struct Ducker;
+    impl crate::dsp::Effect for Ducker {
+        const SIDECHAIN: bool = true;
+        fn process(&mut self, _: &mut [&mut [f32]], _: &crate::dsp::Params) {}
+    }
+
+    #[test]
+    fn a_sidechain_effect_has_an_aux_input_bus() {
+        let audio = MediaTypes_::kAudio as MediaType;
+        let input = BusDirections_::kInput as BusDirection;
+        let plugin = Plugin::<crate::dsp::Fx<Ducker>>::new(None).unwrap();
+        assert_eq!(unsafe { plugin.getBusCount(audio, input) }, 2);
+        let mut bus: BusInfo = unsafe { std::mem::zeroed() };
+        assert_eq!(
+            unsafe { plugin.getBusInfo(audio, input, 1, &mut bus) },
+            kResultOk
+        );
+        assert_eq!(bus.busType, BusTypes_::kAux as BusType);
+        let plain = Plugin::<crate::dsp::Fx<crate::dsp::Limiter>>::new(None).unwrap();
+        assert_eq!(unsafe { plain.getBusCount(audio, input) }, 1);
+    }
+
+    #[derive(Default)]
+    struct Buggy;
+    impl crate::dsp::Effect for Buggy {
+        fn process(&mut self, planes: &mut [&mut [f32]], _: &crate::dsp::Params) {
+            let n = planes[0].len();
+            planes[0][n] = 1.0; // one past the end: a panic
+        }
+    }
+
+    #[test]
+    fn a_panicking_processor_goes_silent_instead_of_aborting_the_host() {
+        let plugin = Plugin::<crate::dsp::Fx<Buggy>>::new(None).unwrap();
+        unsafe {
+            let mut setup = ProcessSetup {
+                processMode: 0,
+                symbolicSampleSize: 0,
+                maxSamplesPerBlock: 64,
+                sampleRate: 48_000.0,
+            };
+            assert_eq!(plugin.setupProcessing(&mut setup), kResultOk);
+            assert_eq!(plugin.setActive(1), kResultOk);
+        }
+        let (mut l, mut r) = (vec![0.5f32; 64], vec![0.5f32; 64]);
+        let mut channels = [l.as_mut_ptr(), r.as_mut_ptr()];
+        let (mut il, mut ir) = (vec![0.5f32; 64], vec![0.5f32; 64]);
+        let mut in_channels = [il.as_mut_ptr(), ir.as_mut_ptr()];
+        let mut out_bus: AudioBusBuffers = unsafe { std::mem::zeroed() };
+        out_bus.numChannels = 2;
+        out_bus.__field0.channelBuffers32 = channels.as_mut_ptr();
+        let mut in_bus: AudioBusBuffers = unsafe { std::mem::zeroed() };
+        in_bus.numChannels = 2;
+        in_bus.__field0.channelBuffers32 = in_channels.as_mut_ptr();
+        let mut data: ProcessData = unsafe { std::mem::zeroed() };
+        data.numSamples = 64;
+        data.numInputs = 1;
+        data.numOutputs = 1;
+        data.inputs = &mut in_bus;
+        data.outputs = &mut out_bus;
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let status = unsafe { plugin.process(&mut data) };
+        std::panic::set_hook(hook);
+        assert_eq!(status, kResultOk);
+        assert!(
+            l.iter().chain(&r).all(|&s| s == 0.0),
+            "silence, not garbage"
+        );
+        assert!(plugin.shared.panicked.load(Ordering::Relaxed));
+        // Reactivating gives it another go.
+        unsafe {
+            plugin.setActive(0);
+            plugin.setActive(1);
+        }
+        assert!(!plugin.shared.panicked.load(Ordering::Relaxed));
     }
 
     #[test]
@@ -1211,11 +1631,11 @@ mod tests {
     #[test]
     fn state_round_trips_and_bad_bytes_are_refused() {
         let plugin = Plugin::<crate::dsp::Subtractive>::new(None).unwrap();
-        plugin.store(0, 440.0);
+        plugin.store(cutoff(), 440.0);
         let bytes = plugin.state();
         let other = Plugin::<crate::dsp::Subtractive>::new(None).unwrap();
         assert!(other.load(&bytes));
-        assert_eq!(other.value(0), Some(440.0));
+        assert_eq!(other.value(cutoff()), Some(440.0));
         assert!(!other.load(b"nope"));
         assert!(!other.load(&bytes[..10]));
     }
@@ -1369,20 +1789,23 @@ mod tests {
         host.perform_edit(0, 880.0);
         host.end_edit(0);
         assert!(host.revision() > r0);
-        assert_eq!(plugin.value(0), Some(880.0));
+        assert_eq!(plugin.value(cutoff()), Some(880.0));
         let log = handler_wrap.log.lock().unwrap();
         assert_eq!(log.len(), 3);
         assert_eq!(log[0].0, "begin");
         assert_eq!(log[1].0, "perform");
-        assert_eq!(log[1].1, 0);
+        assert_eq!(log[1].1, cutoff(), "the host hears the stable id");
         assert_eq!(log[2].0, "end");
         drop(log);
 
         // Host -> UI: setParamNormalized updates value and bumps revision.
         let r1 = host.revision();
-        assert_eq!(unsafe { plugin.setParamNormalized(0, 0.5) }, kResultOk);
+        assert_eq!(
+            unsafe { plugin.setParamNormalized(cutoff(), 0.5) },
+            kResultOk
+        );
         assert!(host.revision() > r1);
-        assert!((host.value(0).unwrap() - plugin.value(0).unwrap()).abs() < 1e-6);
+        assert!((host.value(0).unwrap() - plugin.value(cutoff()).unwrap()).abs() < 1e-6);
 
         // Peak meter recording and atomic reset.
         plugin.shared.record_peak(0, 0.75);

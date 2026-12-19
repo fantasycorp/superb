@@ -48,11 +48,13 @@ createRoot().render(<App />);
 
 ## Theming & Tailwind `className`
 
-Every primitive and component accepts Tailwind `className` utilities (including
-`hover:`, `active:`, `focus:`, opacity modifiers like `bg-primary/20`, and
-arbitrary values like `w-[120px]`) resolved against shadcn/ui semantic tokens
-plus audio tokens (`meterLow`, `meterMid`, `meterHigh`, `playhead`,
-`tracks`):
+Every primitive and component accepts Tailwind `className`. Tailwind v4
+itself compiles the classes at build time (`superb-editor`, or
+`@superb/react/build`), so its scale, palette, arbitrary values, opacity
+modifiers, `hover:`/`focus:`/`sm:`/`dark:` variants and your own `@theme`
+work as documented; shadcn/ui token names (`bg-primary`,
+`text-muted-foreground`) and the audio tokens (`bg-meter-low`,
+`bg-playhead`, `bg-track-1`) follow the active theme:
 
 ```tsx
 <ThemeProvider theme={{ ...themes.hardware, primary: "#e05a2b" }}>
@@ -74,7 +76,7 @@ bun run bundle:hermes   # builds /tmp/superb-native-ui/app.js
 
 - [Overview & Quick Start](../../docs/react/index.md)
 - [Theming & shadcn Tokens](../../docs/react/theming.md)
-- [Styling & Tailwind Utilities](../../docs/react/styling.md)
+- [Styling with Tailwind](../../docs/react/styling.md)
 - [Components Reference](../../docs/react/components.md)
 - [Hooks, Gestures & Custom Controls](../../docs/react/hooks.md)
 

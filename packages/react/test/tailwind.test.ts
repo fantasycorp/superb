@@ -13,6 +13,7 @@ import {
   cva,
   dispatch,
   setSnapshot,
+  setViewport,
   themes,
   tw,
   withAlpha,
@@ -77,8 +78,8 @@ describe("tw utility resolver", () => {
     expect(s.borderRightWidth).toBe(1);
     expect(s.fontSize).toBe(13);
     expect(s.fontFamily).toBe(themes.hardware.fontMono);
-    expect(s.fontWeight).toBe("600");
-    expect(s.letterSpacing).toBe(1);
+    expect(s.fontWeight).toBe(600);
+    expect(s.letterSpacing).toBeCloseTo(13 * 0.05); // tracking-wider is 0.05em
     expect(s.opacity).toBe(0.5);
   });
 
@@ -165,6 +166,101 @@ describe("ThemeProvider and className on components", () => {
 
     const customBtn = tree.nodes.get(tree.findText("Custom")!.parent!)!;
     expect(customBtn.style.borderRadius).toBe(9999);
+    tree.unmount();
+  });
+});
+
+// Tailwind v4's own values: its palette is oklch (red-500 is #fb2c36), its
+// shadows have a spread.
+describe("shadows, gradients, transforms and the palette", () => {
+  test("shadow sizes take an optional colour and opacity; rings are spreads", () => {
+    expect(tw("shadow-lg", themes.dark).boxShadow).toEqual({ x: 0, y: 10, blur: 15, spread: -3, color: "#0000001a" });
+    expect(tw("shadow-md shadow-red-500", themes.dark).boxShadow?.color).toBe("#fb2c36");
+    expect(tw("shadow-lg/20", themes.dark).boxShadow?.color).toBe("#00000033");
+    expect(tw("shadow-lg shadow-none", themes.dark).boxShadow).toBeUndefined();
+    expect(tw("ring-2 ring-ring", themes.hardware).boxShadow).toEqual({ x: 0, y: 0, blur: 0, spread: 2, color: themes.hardware.ring });
+  });
+
+  test("gradients gather from, via and to in any order", () => {
+    expect(tw("to-blue-500 bg-linear-to-r from-sky-400", themes.dark).backgroundGradient).toEqual({
+      angle: 90,
+      stops: ["#00bcff", "#2b7fff"],
+    });
+    expect(tw("bg-linear-to-b from-primary via-white to-black/50", themes.dark).backgroundGradient?.stops).toEqual([
+      themes.dark.primary,
+      "#ffffff",
+      "#00000080",
+    ]);
+  });
+
+  test("rotate, scale and translate combine", () => {
+    expect(tw("rotate-45 scale-90 translate-x-2 -translate-y-1", themes.dark).transform).toEqual({
+      rotate: 45,
+      scaleX: 0.9,
+      scaleY: 0.9,
+      translateX: 8,
+      translateY: -4,
+    });
+    expect(tw("-rotate-[135deg] scale-x-[1.5]", themes.dark).transform).toEqual({ rotate: -135, scaleX: 1.5, scaleY: 1 });
+  });
+
+  test("every family has every shade, and aspect ratios parse", () => {
+    expect(tw("bg-rose-950 text-teal-50", themes.dark)).toMatchObject({ backgroundColor: "#4d0218", color: "#f0fdfa" });
+    expect(tw("aspect-square", themes.dark).aspectRatio).toBe(1);
+    expect(tw("aspect-[4/3]", themes.dark).aspectRatio).toBeCloseTo(4 / 3);
+  });
+
+  test("a class that does nothing here is reported once, web-only ones are not", () => {
+    const seen: string[] = [];
+    const warn = console.warn;
+    console.warn = (m: string) => seen.push(m);
+    try {
+      tw("grid-cols-3 p-2 transition-colors cursor-pointer", themes.dark);
+      tw("grid-cols-3 group-hover:p-4 not-a-class", themes.hardware);
+    } finally {
+      console.warn = warn;
+    }
+    expect(seen.length).toBe(3);
+    expect(seen[0]).toContain('"grid-cols-3"');
+    expect(seen[1]).toContain('"group-hover:p-4"');
+    expect(seen[2]).toContain('"not-a-class"');
+  });
+});
+
+describe("variants Tailwind makes", () => {
+  test("breakpoints follow the window size the renderer reports", () => {
+    const cls = "p-2 sm:p-4 lg:p-8 max-md:flex-col";
+    dispatch([{ type: "resize", path: [], x: 500, y: 300, repeat: false, mods: { shift: false, ctrl: false, alt: false, meta: false } }]);
+    expect(tw(cls, themes.dark)).toMatchObject({ padding: 8, flexDirection: "column" });
+    setViewport(800, 300);
+    expect(tw(cls, themes.dark)).toMatchObject({ padding: 16 });
+    expect(tw(cls, themes.dark).flexDirection).toBeUndefined();
+    setViewport(1200, 300);
+    expect(tw(cls, themes.dark).padding).toBe(32);
+    setViewport(0, 0);
+  });
+
+  test("dark: follows the theme's scheme", () => {
+    expect(tw("bg-white dark:bg-black", themes.dark).backgroundColor).toBe("#000000");
+    expect(tw("bg-white dark:bg-black", themes.hardware).backgroundColor).toBe("#ffffff");
+  });
+
+  test("disabled:, focus-visible: and arbitrary values", () => {
+    expect(tw("opacity-100 disabled:opacity-50", themes.dark, { disabled: true }).opacity).toBe(0.5);
+    expect(tw("focus-visible:ring-2", themes.dark, { focused: true }).boxShadow?.spread).toBe(2);
+    expect(tw("w-[calc(100px+2rem)] bg-[oklch(70%_0.1_200)]", themes.dark)).toMatchObject({ width: 132 });
+    expect(tw("bg-[oklch(70%_0.1_200)]", themes.dark).backgroundColor).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  test("theme tokens follow the theme at runtime", () => {
+    const mine = { ...themes.dark, primary: "#123456", radius: 10 };
+    expect(tw("bg-primary rounded-md", mine)).toMatchObject({ backgroundColor: "#123456", borderRadius: 12 });
+    expect(tw("bg-primary rounded-md", themes.dark)).toMatchObject({ backgroundColor: themes.dark.primary, borderRadius: themes.dark.radius + 2 });
+  });
+
+  test("uppercase transforms the text itself", () => {
+    const tree = mount(h(Text, { className: "uppercase" }, "gain"));
+    expect(tree.findText("GAIN")).toBeDefined();
     tree.unmount();
   });
 });

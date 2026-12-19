@@ -1,0 +1,5 @@
+# The example plugins are crates of their own (each is what `cargo superb
+# new` makes), but they share the repository's build folder: Superb and its
+# dependencies are built once, not once per example.
+[build]
+target-dir = "../../target"

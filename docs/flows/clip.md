@@ -7,6 +7,7 @@ Clips: audio or MIDI on a track. Add, move, split, trim, fade, mute, archive; no
 ```rust
 use superb::primitives::buffers::PlanarBuffer;
 use superb::primitives::session::{MidiNote, TrackKind};
+use superb::primitives::transport::At;
 use superb::primitives::{Result, SampleRate, TimeDuration, TimePosition};
 use superb::{clip, session, track};
 
@@ -39,7 +40,7 @@ fn main() -> Result<()> {
     // MIDI: notes in beats from the clip start; the clip ends with its last note.
     let c = MidiNote { beat: 0.0, length: 1.0, note: 60, velocity: 100, channel: 0 };
     let e = MidiNote { beat: 1.0, length: 1.0, note: 64, velocity: 100, channel: 0 };
-    let chord = clip::add(&mut session, keys, vec![c, e], TimePosition::ZERO)?;
+    let chord = clip::add(&mut session, keys, vec![c, e], At::bar(2))?;   // or a TimePosition, a BeatPosition, a Bbt
     clip::add_note(&mut session, chord, MidiNote { beat: 2.0, note: 67, ..c })?;
     clip::change_note(&mut session, chord, e, MidiNote { beat: 1.5, ..e })?;   // nudge it later
     clip::remove_note(&mut session, chord, c)?;
@@ -53,7 +54,7 @@ fn main() -> Result<()> {
 
 | verb | does | undo |
 |---|---|---|
-| `add(session, track, content, at) -> ClipId` | `content`: an audio key (`&str`, `String`, path) or `Vec<MidiNote>` | one |
+| `add(session, track, content, at) -> ClipId` | `content`: an audio key (`&str`, `String`, path) or `Vec<MidiNote>`; `at` (here and below): a `TimePosition`, a `BeatPosition`, a `Bbt` or `At::bar(n)`, through the tempo map | one |
 | `move_to(session, clip, track, at)` | to a position, on its own track or another | drag |
 | `split(session, clip, at) -> ClipId` | the left keeps the id, the right comes back | one |
 | `trim(session, clip, start, end)` | move the edges; what is underneath stays put | drag |

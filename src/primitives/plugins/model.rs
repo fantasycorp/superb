@@ -16,14 +16,20 @@ pub enum PluginFormat {
     /// VST3 (`.vst3` bundles), hosted with the `vst3` feature; see
     /// [`crate::primitives::plugins::vst3`].
     Vst3,
+    /// A processor written with [`crate::dsp`] inside this program and
+    /// registered with `plugin::processor`: no bundle, known by its
+    /// `Info::id`.
+    Processor,
 }
 
 impl PluginFormat {
-    /// File extension of a bundle of this format (without the dot).
+    /// File extension of a bundle of this format (without the dot); empty
+    /// for [`PluginFormat::Processor`], which has no bundle.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Clap => "clap",
             Self::Vst3 => "vst3",
+            Self::Processor => "",
         }
     }
 }

@@ -199,11 +199,21 @@ impl Screen {
         r
     }
 
-    /// The window's size in logical pixels and its scale factor.
-    pub fn resize(&mut self, width: f32, height: f32, scale: f64) {
-        if self.size != (width, height, scale) {
-            self.size = (width, height, scale);
-            self.invalidate();
+    /// The window's size in logical pixels and its scale factor. When the
+    /// size changed, a `resize` event (no path; `x` and `y` are the new
+    /// width and height) for the content, which picks breakpoint styles
+    /// (`sm:`, `md:`) by it.
+    pub fn resize(&mut self, width: f32, height: f32, scale: f64) -> Vec<UiEvent> {
+        if self.size == (width, height, scale) {
+            return Vec::new();
+        }
+        let grew = (self.size.0, self.size.1) != (width, height);
+        self.size = (width, height, scale);
+        self.invalidate();
+        if grew {
+            vec![UiEvent::new("resize", Vec::new(), (width, height))]
+        } else {
+            Vec::new()
         }
     }
 
@@ -671,6 +681,24 @@ fn decode(_path: &str) -> Result<ImageData, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_size_is_told_to_the_content_once() {
+        let mut s = Screen::default();
+        let told = s.resize(400.0, 300.0, 2.0);
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            (told[0].kind, told[0].x, told[0].y),
+            ("resize", 400.0, 300.0)
+        );
+        assert!(told[0].path.is_empty());
+        assert!(s.resize(400.0, 300.0, 2.0).is_empty(), "the same size");
+        assert!(
+            s.resize(400.0, 300.0, 1.0).is_empty(),
+            "only the scale changed"
+        );
+        assert_eq!(s.resize(640.0, 300.0, 1.0).len(), 1);
+    }
 
     /// A row with a button (focusable, with a label), a fader track with a
     /// thumb inside, an overlay that lets the pointer through, a text input

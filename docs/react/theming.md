@@ -98,17 +98,27 @@ Every core token maps directly to its Tailwind `bg-*`, `text-*`, and
 
 ### How `radius` scales Tailwind `rounded-*`
 
-Just like shadcn/ui, `rounded-*` utilities derive from `theme.radius`:
+Superb's Tailwind preset derives the `rounded-*` scale from
+`theme.radius`, at runtime:
 
 | class | resolved value |
 |---|---|
 | `rounded-none` | `0` |
+| `rounded-xs` | `max(0, radius - 3)` |
 | `rounded-sm` | `max(0, radius - 2)` |
 | `rounded` | `radius` |
 | `rounded-md` | `radius + 2` |
 | `rounded-lg` | `radius + 4` |
 | `rounded-xl` | `radius + 8` |
+| `rounded-2xl` | `radius + 12` |
+| `rounded-3xl` | `radius + 20` |
 | `rounded-full` | `9999` |
+
+### `scheme`
+
+`dark:` classes apply when `scheme` is `"dark"` (`themes.dark`), not when
+it is `"light"` (`themes.hardware`). A theme without one counts as dark
+when its `background` is.
 
 ## Audio / DAW extension tokens
 
@@ -122,6 +132,7 @@ Just like shadcn/ui, `rounded-*` utilities derive from `theme.radius`:
 | `tracks` | — | 6-color array | 6-color array | Default palette for tracks without a custom colour |
 | `fontSans` | `font-sans` | system default | `Helvetica Neue` | Default UI font family |
 | `fontMono` | `font-mono` | system default | `Berkeley Mono` | Monospace readouts (clock, BPM, dB, labels) |
+| `tracks[0]` … `tracks[7]` | `track-1` … `track-8` | | | The track palette as classes (`bg-track-1`) |
 
 You can also override meter bands per component via `<Meter track={id} colors={["#22c55e", "#eab308", "#ef4444"]} />`.
 

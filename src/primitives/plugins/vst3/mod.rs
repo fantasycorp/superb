@@ -484,9 +484,12 @@ mod tests {
             "{}",
             out.channel(0)[10]
         );
-        plugin.set_param(0, 0.0).unwrap();
-        plugin.process(&ctx(&none, 64), &input, &mut out);
-        plugin.process(&ctx(&none, 64), &input, &mut out);
+        let drive = plugin.params()[0].id.raw();
+        plugin.set_param(drive, 0.0).unwrap();
+        // The drive glides to a new setting over 20 ms (no click): wait it out.
+        for _ in 0..20 {
+            plugin.process(&ctx(&none, 64), &input, &mut out);
+        }
         assert!(
             (out.channel(1)[10] - 0.25f32.tanh()).abs() < 1e-4,
             "no drive"
@@ -516,7 +519,13 @@ mod tests {
                 outputs: 2
             }
         );
-        let names: Vec<&str> = plugin.params().iter().map(|p| p.name.as_str()).collect();
+        // Its own parameters; the rest are hidden MIDI controller mappings.
+        let names: Vec<&str> = plugin
+            .params()
+            .iter()
+            .filter(|p| !p.hidden)
+            .map(|p| p.name.as_str())
+            .collect();
         assert_eq!(names, ["Cutoff", "Release"]);
         let cutoff = &plugin.params()[0];
         assert_eq!((cutoff.min, cutoff.max), (20.0, 20_000.0), "plain Hz");
@@ -539,22 +548,24 @@ mod tests {
         );
         assert_eq!(out.channel(0), out.channel(1));
 
+        // Parameters by their stable ids, not their places.
+        let (cutoff, release) = (plugin.params()[0].id.raw(), plugin.params()[1].id.raw());
         // No release time: the note-off silences it at once.
-        plugin.set_param(1, 0.0).unwrap();
+        plugin.set_param(release, 0.0).unwrap();
         plugin.process(&ctx(&none, 64), &input, &mut out);
-        assert_eq!(plugin.param_value(1).unwrap(), 0.0);
+        assert_eq!(plugin.param_value(release).unwrap(), 0.0);
         plugin.process(&ctx(&note(false, 0), 64), &input, &mut out);
         plugin.process(&ctx(&none, 64), &input, &mut out);
         assert!(out.channel(0).iter().all(|&s| s == 0.0), "released");
 
         // State is the parameters, in plain units.
-        plugin.set_param(0, 440.0).unwrap();
+        plugin.set_param(cutoff, 440.0).unwrap();
         plugin.process(&ctx(&none, 64), &input, &mut out);
         let state = plugin.save_state().unwrap();
         let mut other = load_class(&bundle, &sub.id).unwrap();
         other.load_state(&state).unwrap();
-        assert!((other.param_value(0).unwrap() - 440.0).abs() < 0.01);
-        assert_eq!(other.param_value(1).unwrap(), 0.0);
+        assert!((other.param_value(cutoff).unwrap() - 440.0).abs() < 0.01);
+        assert_eq!(other.param_value(release).unwrap(), 0.0);
         assert_eq!(
             other.save_state().unwrap(),
             state,

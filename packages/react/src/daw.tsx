@@ -11,8 +11,8 @@ import { Fader, Knob, Pressable, ScrollView, Text, View, sendCommand } from "./c
 import { ClipDrag, LANES, clips as clipViews, grid, hit, rows, size, type Lanes, type Rect } from "./geometry";
 import type { StyleProp, UiEvent } from "./host";
 import { useSelection, useSnapshot, useTrack, useTracks, useTransport, type Track } from "./session";
-import { cn, cva, tw, withAlpha } from "./tailwind";
-import { themes, useTheme } from "./theme";
+import { cn, cva, tw, useTailwindTheme, withAlpha } from "./tailwind";
+import { themes } from "./theme";
 
 /** The default palette for tracks without a colour of their own. */
 export const PALETTE = themes.dark.tracks;
@@ -114,17 +114,19 @@ export function useClipDrag(lanes: Lanes = LANES) {
  * (-60 to +6 dB, falling at 24 dB a second). Vertical when taller than wide.
  * Band colours come from the active theme unless overridden by `colors`. */
 export function Meter({
-  track,
+  track = 0,
   colors,
   className,
   style,
 }: {
-  track: number;
+  /** The track to show. Leave it out in a plugin editor: the meter shows
+   * the plugin's output. */
+  track?: number;
   colors?: [string, string, string];
   className?: string;
   style?: StyleProp;
 }) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   return createElement("meter", {
     track,
     meterColors: colors ?? [theme.meterLow, theme.meterMid, theme.meterHigh],
@@ -139,7 +141,7 @@ export function Meter({
 /** The playhead as a line, drawn by Rust from the high-rate frame:
  * `pxPerBeat` × (playhead − `beat0`) from the left of its box. */
 export function Playhead({ beat0 = 0, pxPerBeat, className, style }: { beat0?: number; pxPerBeat: number; className?: string; style?: StyleProp }) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   return createElement("playhead", {
     beat0,
     pxPerBeat,
@@ -166,7 +168,7 @@ export function Toggle({
   className?: string;
   style?: StyleProp;
 }) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const lit = colour ?? theme.primary;
   return (
     <Pressable
@@ -220,7 +222,7 @@ export function Button({
   className?: string;
   style?: StyleProp;
 }) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const resolved: ButtonVariant = variant ?? (on ? "default" : "secondary");
   const fg =
     on || resolved === "default"
@@ -242,22 +244,22 @@ export function Button({
 }
 
 export const Mute = ({ track, className }: { track: Track; className?: string }) => {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   return <Toggle label="M" on={track.mute} colour={theme.meterMid} onPress={() => track.setMute(!track.mute)} className={className} />;
 };
 export const Solo = ({ track, className }: { track: Track; className?: string }) => {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   return <Toggle label="S" on={track.solo} colour={theme.ring} onPress={() => track.setSolo(!track.solo)} className={className} />;
 };
 export const Arm = ({ track, className }: { track: Track; className?: string }) => {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   return <Toggle label="●" on={track.arm} colour={theme.destructive} onPress={() => track.setArm(!track.arm)} className={className} />;
 };
 
 /** Play / Pause. */
 export function Play({ className }: { className?: string }) {
   const t = useTransport();
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   return (
     <Button
       label={t.playing ? "Pause" : "Play"}
@@ -276,14 +278,14 @@ export const Stop = ({ className }: { className?: string }) => <Button label="St
 /** Record. */
 export function Record({ className }: { className?: string }) {
   const t = useTransport();
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   return <Button label="Rec" on={t.recording} colour={theme.destructive} onPress={t.record} className={className} />;
 }
 
 /** Loop on and off. */
 export function Loop({ className }: { className?: string }) {
   const t = useTransport();
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   return <Button label="Loop" on={t.looping} colour={theme.ring} onPress={() => t.setLoop(!t.looping)} className={className} />;
 }
 
@@ -356,7 +358,7 @@ export function TrackHeader({
   style?: StyleProp;
 }) {
   const t = useTrack(id);
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const { track, select } = useSelection();
   if (!t) return null;
   const selected = track === id;
@@ -409,7 +411,7 @@ export function MixerStrip({
   style?: StyleProp;
 }) {
   const t = useTrack(id);
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const { track, select } = useSelection();
   const none = { begin() {}, set() {}, end() {} };
   const volume = useDrag(t?.volumeDb ?? 0, t?.setVolume ?? none);
@@ -482,7 +484,7 @@ export function Clip({
   ghost?: boolean;
   className?: string;
 }) {
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   return (
     <View
       pointerEvents="none"
@@ -540,7 +542,7 @@ export function Ruler({ lanes = LANES, className }: { lanes?: Lanes; className?:
  * undo step. Pressing a header, lane or clip selects its track. */
 export function Arrangement({ lanes = LANES, className, style }: { lanes?: Lanes; className?: string; style?: StyleProp }) {
   const snap = useSnapshot();
-  const theme = useTheme();
+  const theme = useTailwindTheme();
   const { clip: selectedClip } = useSelection();
   const { preview, handlers } = useClipDrag(lanes);
   if (!snap) return null;

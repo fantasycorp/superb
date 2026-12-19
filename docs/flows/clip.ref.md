@@ -10,7 +10,7 @@ Every function of the `clip` flow: what it takes, what it returns, what it refus
 ### `add`
 
 ```rust
-pub fn add( session: &mut Session, track: TrackId, content: impl Into<ClipSource>, at: TimePosition, ) -> Result<ClipId>
+pub fn add( session: &mut Session, track: TrackId, content: impl Into<ClipSource>, at: impl Into<At>, ) -> Result<ClipId>
 ```
 
 Places a clip on `track` starting at `at`. `content` is the name audio was
@@ -24,7 +24,7 @@ not in memory, when there are no notes, or when the track is a bus.
 - `session: &mut Session` — the open session, borrowed mutably
 - `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
 - `content: impl Into<ClipSource>` — audio: the `AudioKey` the audio is held under in `session.audio` (or a `&str`, `String` or `PathBuf` naming it), from `session::import_audio` or a recording; MIDI: a `Vec<MidiNote>` with beats from the clip start
-- `at: TimePosition` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
+- `at: impl Into<At>` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
 
 **Returns** `Result<ClipId>` — the new clip's id
 
@@ -45,7 +45,7 @@ let m = clip::add(&mut session, keys, vec![MidiNote { beat: 0.0, length: 1.0, no
 ### `move_to`
 
 ```rust
-pub fn move_to( session: &mut Session, clip: ClipId, track: TrackId, at: TimePosition, ) -> Result<()>
+pub fn move_to( session: &mut Session, clip: ClipId, track: TrackId, at: impl Into<At>, ) -> Result<()>
 ```
 
 Moves a clip to `track`, starting at `at`. Pass the clip's own track to move
@@ -57,7 +57,7 @@ clips.
 - `session: &mut Session` — the open session, borrowed mutably
 - `clip: ClipId` — the clip's id, from `clip::add` or `track.clips()`
 - `track: TrackId` — the track to put it on; its own to move in time only
-- `at: TimePosition` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
+- `at: impl Into<At>` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
 
 **Returns** `Result<()>` — nothing
 
@@ -77,7 +77,7 @@ clip::move_to(&mut session, c, gtr, TimePosition::from_seconds(8.0, rate))?;   /
 ### `split`
 
 ```rust
-pub fn split(session: &mut Session, clip: ClipId, at: TimePosition) -> Result<ClipId>
+pub fn split(session: &mut Session, clip: ClipId, at: impl Into<At>) -> Result<ClipId>
 ```
 
 Cuts a clip in two at `at`, which must fall inside it. The left part keeps
@@ -88,7 +88,7 @@ halves keep the name. One undo step.
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `clip: ClipId` — the clip's id, from `clip::add` or `track.clips()`
-- `at: TimePosition` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
+- `at: impl Into<At>` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
 
 **Returns** `Result<ClipId>` — the id of the right half; the left keeps the clip's id
 
@@ -107,7 +107,7 @@ let right = clip::split(&mut session, c, transport::playhead(&session))?;
 ### `trim`
 
 ```rust
-pub fn trim( session: &mut Session, clip: ClipId, start: TimePosition, end: TimePosition, ) -> Result<()>
+pub fn trim( session: &mut Session, clip: ClipId, start: impl Into<At>, end: impl Into<At>, ) -> Result<()>
 ```
 
 Moves the clip's edges to `start` and `end` on the timeline. What is
@@ -119,8 +119,8 @@ notes keep their place. Edge moves of the same clip within
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `clip: ClipId` — the clip's id, from `clip::add` or `track.clips()`
-- `start: TimePosition` — the new start on the timeline; the audio underneath stays put
-- `end: TimePosition` — the new end on the timeline
+- `start: impl Into<At>` — the new start on the timeline; the audio underneath stays put
+- `end: impl Into<At>` — the new end on the timeline
 
 **Returns** `Result<()>` — nothing
 

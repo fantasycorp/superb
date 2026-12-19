@@ -1,7 +1,7 @@
 //! Effects in the kit: write an [`Effect`] once, a block of audio in and
 //! out, and [`Fx`] makes it a [`Processor`] a host drives, so the same
-//! code runs in Superb and, through `export_vst3!(Fx<YourEffect>)` (feature
-//! `vst3-export`), as a VST3 effect in any DAW.
+//! code runs in Superb and, through `export_plugin!(Fx<YourEffect>)`, as a
+//! VST3, Audio Unit and CLAP effect in any DAW.
 //!
 //! Superb's built-in dynamics are here too: [`Compressor`], [`Limiter`],
 //! [`Gate`], [`DeEsser`] and [`Leveler`] run the very nodes a track's
@@ -47,7 +47,7 @@
 
 use std::sync::Arc;
 
-use crate::dsp::param::{check, Param, Params, Unit};
+use crate::dsp::param::{check, Param, Params, Preset, Transport, Unit};
 use crate::dsp::voice::{Event, Info, Kind, Processor};
 use crate::primitives::buffers::PlanarBuffer;
 use crate::primitives::graph::dynamics as dynamics_nodes;
@@ -61,6 +61,14 @@ pub trait Effect: Default + Send + 'static {
     /// The parameters, read back in this order with `p.values()`. None by
     /// default.
     const PARAMS: &'static [Param] = &[];
+
+    /// Presets the plugin ships with. None by default.
+    const PRESETS: &'static [Preset] = &[];
+
+    /// Takes a stereo side-chain input (a compressor keyed by a kick drum):
+    /// hosts then offer one, and [`process_sidechain`](Effect::process_sidechain)
+    /// receives it. Off by default.
+    const SIDECHAIN: bool = false;
 
     /// Name, stable id, vendor, kind [`Kind::Effect`]. By default named
     /// after the type ([`Info::of`]).
@@ -79,10 +87,25 @@ pub trait Effect: Default + Send + 'static {
         0
     }
 
+    /// How many frames it keeps sounding after its input goes silent (a
+    /// delay's or reverb's tail); `u32::MAX` for forever.
+    fn tail(&self) -> u32 {
+        0
+    }
+
     /// Changes `planes` in place: one plane a channel, every one the same
     /// length, the parameters at their values for this stretch of frames.
     /// Never allocates, locks or blocks.
     fn process(&mut self, planes: &mut [&mut [f32]], p: &Params);
+
+    /// [`process`](Effect::process) with the side-chain input for the same
+    /// frames (silence when the host connects none). Only called when
+    /// [`SIDECHAIN`](Effect::SIDECHAIN) is true; by default it ignores
+    /// `side`.
+    fn process_sidechain(&mut self, planes: &mut [&mut [f32]], side: &[&[f32]], p: &Params) {
+        let _ = side;
+        self.process(planes, p);
+    }
 }
 
 /// Most channels [`Fx`] hands an effect at once.
@@ -93,6 +116,9 @@ pub const MAX_CHANNELS: usize = 8;
 pub struct Fx<E: Effect> {
     effect: E,
     params: Params,
+    /// The side-chain input of the next block, when the effect takes one.
+    side: [Vec<f32>; 2],
+    side_frames: usize,
 }
 
 impl<E: Effect> Default for Fx<E> {
@@ -108,6 +134,25 @@ impl<E: Effect> Fx<E> {
         Self {
             effect: E::default(),
             params: Params::new(E::PARAMS, 48_000.0),
+            side: [Vec::new(), Vec::new()],
+            side_frames: 0,
+        }
+    }
+
+    /// Copies the side-chain input into buffers made in `activate`, so it
+    /// never allocates; frames past those buffers are dropped.
+    fn copy_side(&mut self, planes: &[&[f32]]) {
+        if !E::SIDECHAIN || self.side[0].is_empty() {
+            return;
+        }
+        let frames = planes.first().map_or(0, |p| p.len());
+        self.side_frames = frames.min(self.side[0].len());
+        for (c, buffer) in self.side.iter_mut().enumerate() {
+            let n = self.side_frames;
+            match planes.get(c).or(planes.first()) {
+                Some(src) => buffer[..n].copy_from_slice(&src[..n.min(src.len())]),
+                None => buffer[..n].fill(0.0),
+            }
         }
     }
 
@@ -122,8 +167,24 @@ impl<E: Effect> Fx<E> {
     }
 
     fn apply(&mut self, event: &Event) {
-        if let Event::Param { id, value, .. } = *event {
-            self.set_param(id, value);
+        match *event {
+            Event::Param { id, value, .. } => {
+                self.set_param(id, value);
+            }
+            Event::Controller {
+                channel,
+                number,
+                value,
+                ..
+            } => self.params.midi.set_cc(channel, number, value),
+            Event::PitchBend { channel, value, .. } => self.params.midi.set_bend(channel, value),
+            Event::Pressure {
+                channel,
+                pitch: None,
+                value,
+                ..
+            } => self.params.midi.set_pressure(channel, value),
+            _ => {}
         }
     }
 
@@ -139,7 +200,16 @@ impl<E: Effect> Fx<E> {
                 n += 1;
             }
         }
-        self.effect.process(&mut parts[..n], &self.params);
+        if E::SIDECHAIN {
+            let end = to.min(self.side[0].len());
+            let start = from.min(end);
+            let [l, r] = &self.side;
+            let side: [&[f32]; 2] = [&l[start..end], &r[start..end]];
+            self.effect
+                .process_sidechain(&mut parts[..n], &side, &self.params);
+        } else {
+            self.effect.process(&mut parts[..n], &self.params);
+        }
     }
 }
 
@@ -160,6 +230,10 @@ impl<E: Effect> Processor for Fx<E> {
             });
         }
         self.params.rate = rate;
+        if E::SIDECHAIN {
+            self.side = [vec![0.0; max_frames], vec![0.0; max_frames]];
+            self.side_frames = 0;
+        }
         self.effect.activate(rate, max_frames);
         self.effect.reset();
         Ok(())
@@ -184,8 +258,36 @@ impl<E: Effect> Processor for Fx<E> {
         self.effect.latency()
     }
 
+    fn tail(&self) -> u32 {
+        self.effect.tail()
+    }
+
+    fn transport(&mut self, now: Transport) {
+        self.params.transport = now;
+    }
+
+    fn presets(&self) -> &'static [Preset] {
+        E::PRESETS
+    }
+
+    fn sidechain(&self) -> bool {
+        E::SIDECHAIN
+    }
+
+    fn side_input(&mut self, planes: &[&[f32]]) {
+        self.copy_side(planes);
+    }
+
     fn process(&mut self, outputs: &mut [&mut [f32]], events: &[Event]) {
         let frames = outputs.first().map_or(0, |o| o.len());
+        if E::SIDECHAIN {
+            // No side-chain input handed over for these frames: silence.
+            let n = frames.min(self.side[0].len());
+            let from = self.side_frames.min(n);
+            for buffer in self.side.iter_mut() {
+                buffer[from..n].fill(0.0);
+            }
+        }
         let mut at = 0;
         let mut next = 0;
         while at < frames {
@@ -206,6 +308,7 @@ impl<E: Effect> Processor for Fx<E> {
         for event in events.get(next..).unwrap_or(&[]) {
             self.apply(event);
         }
+        self.side_frames = 0;
     }
 }
 
@@ -531,5 +634,37 @@ mod tests {
         let mut lim = Fx::<Limiter>::new();
         lim.activate(48_000.0, 64).unwrap();
         assert!(lim.latency() > 0, "the lookahead is latency");
+    }
+
+    /// Output is the side chain.
+    #[derive(Default)]
+    struct Key;
+    impl Effect for Key {
+        const SIDECHAIN: bool = true;
+        fn process(&mut self, _: &mut [&mut [f32]], _: &Params) {}
+        fn process_sidechain(&mut self, planes: &mut [&mut [f32]], side: &[&[f32]], _: &Params) {
+            for (plane, side) in planes.iter_mut().zip(side) {
+                plane.copy_from_slice(side);
+            }
+        }
+    }
+
+    #[test]
+    fn a_sidechain_reaches_the_effect_and_is_silence_when_absent() {
+        let mut fx = Fx::<Key>::new();
+        fx.activate(48_000.0, 8).unwrap();
+        assert!(fx.sidechain());
+        let (mut l, mut r) = (vec![0.0; 4], vec![0.0; 4]);
+        fx.side_input(&[&[1.0, 2.0, 3.0, 4.0], &[5.0; 4]]);
+        crate::primitives::realtime::assert_no_alloc(|| {
+            fx.process(&mut [&mut l[..], &mut r[..]], &[Event::param(2, 0, 0.0)]);
+        });
+        assert_eq!(
+            (l.clone(), r.clone()),
+            (vec![1.0, 2.0, 3.0, 4.0], vec![5.0; 4])
+        );
+        fx.process(&mut [&mut l[..], &mut r[..]], &[]);
+        assert_eq!(l, vec![0.0; 4], "no side chain handed over: silence");
+        assert!(!Fx::<Gain>::new().sidechain());
     }
 }

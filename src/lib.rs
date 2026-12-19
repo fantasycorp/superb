@@ -22,7 +22,8 @@
 //! (audio input and output through cpal), `midi-io` (hardware MIDI input
 //! through midir), `hardware` (both), `files` (audio file decoding,
 //! resampling and bounce helpers), `vst3` (VST3 effect hosting),
-//! `vst3-export` (a `dsp` processor as a VST3 plugin, `export_vst3!`),
+//! `vst3-export`, `au-export` and `clap-export` (a `dsp` processor as a
+//! VST3, Audio Unit or CLAP plugin, all through `export_plugin!`),
 //! `geometry` (pixel maths for Rust renderers, `state::geometry`) and
 //! `bridge` (state, events and commands for a React screen,
 //! `superb::bridge`; off by default and costs nothing when off). The SDK

@@ -40,6 +40,7 @@ const ORDER = [
   'react/styling',
   'react/components',
   'react/hooks',
+  'react/plugins',
   'architecture',
   'terminology',
   'primitives',

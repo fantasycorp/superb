@@ -29,14 +29,16 @@
 
 use crate::primitives::session::commands::{self, AddMarker, MoveMarker, RemoveMarker};
 use crate::primitives::session::Marker;
-use crate::primitives::{MarkerId, Result, TimePosition};
+use crate::primitives::transport::At;
+use crate::primitives::{MarkerId, Result};
 use crate::session::Session;
 
 /// Drops a named marker at `at`. One undo step.
 ///
 /// Made of: `Memory::allocate_marker_id` → `Marker::with_id` → `AddMarker`
 /// through `session::edit`.
-pub fn add(session: &mut Session, name: &str, at: TimePosition) -> Result<MarkerId> {
+pub fn add(session: &mut Session, name: &str, at: impl Into<At>) -> Result<MarkerId> {
+    let at = session.memory.tempo_map().position(at.into())?;
     let id = session.memory.allocate_marker_id();
     crate::session::edit(session, AddMarker::new(Marker::with_id(id, name, at)))?;
     Ok(id)
@@ -46,7 +48,8 @@ pub fn add(session: &mut Session, name: &str, at: TimePosition) -> Result<Marker
 /// one undo step, so a drag undoes in one.
 ///
 /// Made of: `MoveMarker` through `session::edit`.
-pub fn move_to(session: &mut Session, marker: MarkerId, at: TimePosition) -> Result<()> {
+pub fn move_to(session: &mut Session, marker: MarkerId, at: impl Into<At>) -> Result<()> {
+    let at = session.memory.tempo_map().position(at.into())?;
     crate::session::edit(session, MoveMarker::new(marker, at))
 }
 
@@ -68,7 +71,7 @@ pub fn remove(session: &mut Session, marker: MarkerId) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::primitives::SampleRate;
+    use crate::primitives::{SampleRate, TimePosition};
     use crate::session;
 
     #[test]

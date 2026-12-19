@@ -1,7 +1,7 @@
 # React UI (@superb/react)
 
 Build native DAW and plugin interfaces for Superb in React, styled with
-Tailwind utility classes and shadcn/ui-extended semantic tokens.
+Tailwind (the real compiler, v4) and shadcn/ui-extended semantic tokens.
 
 Superb's Rust engine (`superb`) has no UI in its default build and remains
 100% usable on its own. `@superb/react` is an optional UI layer that talks to
@@ -123,7 +123,7 @@ cd packages/react
 bun install
 bun run bundle:hermes
 
-# Launch the native window (requires Hermes built via scripts/hermes.sh)
+# Launch the native window (requires Hermes, built once with `cargo superb setup`)
 cd ../..
 cargo run --release -p superb-native-ui --features window,hermes --example react_window
 ```
@@ -133,7 +133,7 @@ cargo run --release -p superb-native-ui --features window,hermes --example react
 | guide | what it covers |
 |---|---|
 | [Theming & shadcn Tokens](theming.md) | `ThemeProvider`, `themes.dark` & `themes.hardware`, full shadcn + audio token table, partial overrides |
-| [Styling & Tailwind Utilities](styling.md) | `className`, `cn`, `cva`, full utility class reference, arbitrary values, `hover:`/`active:`/`focus:` |
+| [Styling with Tailwind](styling.md) | how Tailwind v4 compiles your classes, your own `@theme`, what gets drawn, variants (`hover:`, `sm:`, `dark:`), `cn`, `cva`, `useTw` |
 | [Components Reference](components.md) | Primitives, `Meter` & `Playhead`, DAW components (`Transport`, `Mixer`, `Arrangement`), plugin panels |
 | [Hooks, Gestures & Custom Controls](hooks.md) | Session hooks, `useDrag`, `useTempoDrag`, `useClipDrag`, `geometry`, building custom controls |
 

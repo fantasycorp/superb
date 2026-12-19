@@ -179,10 +179,12 @@ impl ClapBundle {
             .map_err(|e| msg(format!("load {}: {e}", binary.display())))?;
         let entry: *const clap_plugin_entry = {
             // SAFETY: `clap_entry` is the exported `clap_plugin_entry` every
-            // CLAP bundle defines; requesting it as that type is the ABI.
-            let symbol = unsafe { library.get::<clap_plugin_entry>(b"clap_entry\0") }
+            // CLAP bundle defines. A data symbol's value is its address, so
+            // it is asked for as a pointer to the entry (asking for the
+            // struct itself is refused: it is not pointer-sized).
+            let symbol = unsafe { library.get::<*const clap_plugin_entry>(b"clap_entry\0") }
                 .map_err(|e| msg(format!("{}: no clap_entry symbol: {e}", binary.display())))?;
-            &*symbol
+            *symbol
         };
         // SAFETY: `entry` points into `library`, which the bundle keeps alive.
         let bundle = unsafe { Self::init(entry, path, Some(library)) }?;

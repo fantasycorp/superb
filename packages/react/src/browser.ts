@@ -15,7 +15,8 @@ import { setSnapshot } from "./session";
 export interface WasmScreen {
   attach(ctx: CanvasRenderingContext2D): void;
   commit(opsJson: string): void;
-  resize(width: number, height: number, dpr: number): void;
+  /** Returns the events for the content as JSON (a `resize` when the size changed). */
+  resize(width: number, height: number, dpr: number): string | void;
   high_rate(playing: boolean, beats: number, metersFlat: Float64Array, dt: number): boolean;
   needs_redraw(): boolean;
   paint(ctx: CanvasRenderingContext2D): void;
@@ -153,7 +154,8 @@ export function mountBrowser(
     const ph = Math.round(h * dpr);
     if (canvas.width !== pw) canvas.width = pw;
     if (canvas.height !== ph) canvas.height = ph;
-    screen.resize(w, h, dpr);
+    const sized = screen.resize(w, h, dpr);
+    if (typeof sized === "string") dispatchJson(sized);
     paintIfDirty();
   };
 

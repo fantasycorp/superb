@@ -165,10 +165,21 @@ impl Device {
     }
 }
 
-fn plugin_name(path: &std::path::Path) -> String {
-    path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Plugin".into())
+/// A plugin's bundle name, or for a processor registered in the program
+/// (no bundle) the last part of its id.
+fn plugin_name(plugin: &crate::primitives::session::PluginRef) -> String {
+    if let Some(stem) = plugin.path.file_stem() {
+        return stem.to_string_lossy().into_owned();
+    }
+    match plugin
+        .id
+        .rsplit(['.', '/'])
+        .next()
+        .filter(|s| !s.is_empty())
+    {
+        Some(last) => last.to_string(),
+        None => "Plugin".into(),
+    }
 }
 
 /// The name a browser or a device shows for an effect.
@@ -179,7 +190,7 @@ pub(crate) fn effect_name(effect: &Effect) -> String {
         Effect::Gate => "Gate".into(),
         Effect::DeEsser => "De-esser".into(),
         Effect::Leveler => "Leveler".into(),
-        Effect::Plugin(p) => plugin_name(&p.path),
+        Effect::Plugin(p) => plugin_name(p),
     }
 }
 
@@ -198,7 +209,7 @@ pub fn devices(session: &mut Session, track: TrackId) -> Result<Vec<Device>> {
     if let Some(Instrument::Plugin(p)) = &instrument {
         let mut device = Device {
             kind: DeviceKind::Instrument { track },
-            name: plugin_name(&p.path),
+            name: plugin_name(p),
             on: true,
             detail: None,
             controls: Vec::new(),
@@ -227,7 +238,7 @@ pub fn devices(session: &mut Session, track: TrackId) -> Result<Vec<Device>> {
     } else if let Some(instrument) = instrument {
         let (name, detail) = match &instrument {
             Instrument::Subtractive => ("Subtractive".to_string(), "saw → low-pass → amp"),
-            Instrument::Plugin(p) => (plugin_name(&p.path), ""),
+            Instrument::Plugin(p) => (plugin_name(p), ""),
         };
         let params = track::instrument_params(session, track).unwrap_or(&[]);
         let controls = (0u32..)

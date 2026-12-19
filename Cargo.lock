@@ -222,6 +222,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cargo-superb"
+version = "0.1.0"
+dependencies = [
+ "libloading 0.7.4",
+ "serde",
+ "serde_json",
+ "superb",
+]
+
+[[package]]
 name = "cc"
 version = "1.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

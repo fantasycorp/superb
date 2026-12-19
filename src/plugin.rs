@@ -18,6 +18,11 @@
 //! `Instrument::Plugin`. Call [`service`] regularly (each frame of a UI,
 //! say) so a plugin that asks to be reloaded or re-read is.
 //!
+//! A processor you wrote with [`superb::dsp`](crate::dsp) is a plugin too,
+//! without bundling it: [`processor`] registers it and gives the
+//! `PluginRef` to put on a track, and from there it is hosted, saved,
+//! automated and undone like one loaded from disk.
+//!
 //! Made of `superb::primitives::plugins` (the host and `PluginNode`),
 //! [`session::plugins`](crate::session::plugins) (what the session keeps
 //! of a loaded plugin) and `superb::primitives::session::commands`.
@@ -52,6 +57,59 @@ use crate::primitives::session::commands;
 use crate::primitives::{InsertId, Progress, Result, SuperbError};
 use crate::session::plugins::{self, PluginSlot};
 use crate::session::Session;
+
+/// Makes `P`, a processor written with [`superb::dsp`](crate::dsp), a
+/// plugin sessions in this program can use, and gives the reference to put
+/// on a track: `Effect::Plugin` (through `.into()`) for
+/// [`insert::add`](crate::insert::add), `Instrument::Plugin` for
+/// [`track::instrument`](crate::track::instrument). It is then hosted like
+/// a plugin from disk: [`params`] and [`param`] by its parameters' stable
+/// ids, automation, state saved with the session, undo.
+///
+/// A session stores the processor by its `Info::id`, so a saved session
+/// that uses one opens with it only in a program that has called this for
+/// the same type first; elsewhere the insert stays in the session, silent,
+/// as a plugin missing from disk does. Calling it again changes nothing.
+///
+/// ```
+/// use superb::dsp::{Effect, Fx, Info, Param, Params};
+/// use superb::primitives::session::TrackKind;
+/// use superb::primitives::SampleRate;
+/// use superb::{insert, plugin, session, track};
+///
+/// #[derive(Default)]
+/// struct Half;
+///
+/// impl Effect for Half {
+///     const PARAMS: &[Param] = &[Param::new("Amount", 0.0, 1.0, 0.5).id("amount")];
+///     fn info() -> Info {
+///         Info::effect("Half", "com.example.half")
+///     }
+///     fn process(&mut self, planes: &mut [&mut [f32]], p: &Params) {
+///         let [amount] = p.values();
+///         for plane in planes.iter_mut() {
+///             for x in plane.iter_mut() {
+///                 *x *= 1.0 - amount;
+///             }
+///         }
+///     }
+/// }
+///
+/// let folder = std::env::temp_dir().join(format!("superb-processor-{}", std::process::id()));
+/// let mut session = session::create(&folder, SampleRate::HZ_48K, 64)?;
+/// let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
+/// let half = insert::add(&mut session, vox, plugin::processor::<Fx<Half>>().into())?;
+/// assert_eq!(plugin::params(&mut session, half)?[0].name, "Amount");
+/// let _ = std::fs::remove_dir_all(&folder);
+/// # Ok::<(), superb::primitives::SuperbError>(())
+/// ```
+///
+/// Made of: `dsp::hosted::register` (by `Info::id`), which the session's
+/// default [`Session::plugin_loader`] reads for `PluginFormat::Processor`.
+pub fn processor<P: crate::dsp::Processor + Default + 'static>(
+) -> crate::primitives::session::PluginRef {
+    crate::dsp::hosted::register::<P>()
+}
 
 /// Every plugin installed where plugins are conventionally kept on this
 /// machine, plus the folders `CLAP_PATH` (and, with the `vst3` feature,
@@ -105,12 +163,20 @@ fn ensure(session: &mut Session, insert: InsertId) -> Result<()> {
 }
 
 /// A plugin's parameters, in the plugin's order: each one's id, name,
-/// range and default. Loads the plugin if the session has not yet.
+/// range and default. Parameters the plugin marks hidden (a VST3
+/// instrument's MIDI controller mappings, say) are left out; [`param`]
+/// still sets one by its id. Loads the plugin if the session has not yet.
 ///
-/// Made of: [`Session::plugin_loader`] when needed → `LoadedPlugin::params`.
+/// Made of: [`Session::plugin_loader`] when needed → `LoadedPlugin::params`
+/// without the hidden ones.
 pub fn params(session: &mut Session, insert: InsertId) -> Result<Vec<ParamInfo>> {
     ensure(session, insert)?;
-    Ok(plugins::loaded(session, insert)?.params.clone())
+    Ok(visible(&plugins::loaded(session, insert)?.params))
+}
+
+/// The parameters a user can see: not the hidden ones.
+pub(crate) fn visible(params: &[ParamInfo]) -> Vec<ParamInfo> {
+    params.iter().filter(|p| !p.hidden).cloned().collect()
 }
 
 /// Sets one parameter of a plugin, by the id [`params`] lists, to a plain

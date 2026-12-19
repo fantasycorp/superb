@@ -37,7 +37,7 @@
 //! ```
 
 use crate::primitives::io::EngineCommand;
-use crate::primitives::transport::TransportState;
+use crate::primitives::transport::{At, TransportState};
 use crate::primitives::{Result, TimePosition};
 use crate::session::Session;
 
@@ -60,10 +60,12 @@ pub fn stop(session: &mut Session) -> Result<()> {
     session.engine.send(EngineCommand::Stop)
 }
 
-/// Moves the playhead. Works while stopped or rolling.
+/// Moves the playhead: to a sample position, a beat, or a bar
+/// (`At::bar(9)`). Works while stopped or rolling.
 ///
-/// Made of: `EngineHandle::send(Seek)`.
-pub fn seek(session: &mut Session, to: TimePosition) -> Result<()> {
+/// Made of: `TempoMap::position` → `EngineHandle::send(Seek)`.
+pub fn seek(session: &mut Session, to: impl Into<At>) -> Result<()> {
+    let to = session.memory.tempo_map().position(to.into())?;
     session.engine.send(EngineCommand::Seek(to))
 }
 

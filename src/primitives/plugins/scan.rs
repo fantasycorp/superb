@@ -47,6 +47,8 @@ pub fn default_search_paths(format: PluginFormat) -> Vec<PathBuf> {
     let env_var = match format {
         PluginFormat::Clap => "CLAP_PATH",
         PluginFormat::Vst3 => "VST3_PATH",
+        // Registered in the program, never installed.
+        PluginFormat::Processor => return paths,
     };
     if let Some(list) = std::env::var_os(env_var) {
         paths.extend(std::env::split_paths(&list).filter(|p| !p.as_os_str().is_empty()));
@@ -92,6 +94,7 @@ pub fn default_search_paths(format: PluginFormat) -> Vec<PathBuf> {
                 paths.push(PathBuf::from("/usr/local/lib/vst3"));
             }
         }
+        PluginFormat::Processor => {}
     }
     paths.dedup();
     paths
@@ -174,6 +177,7 @@ fn load_descriptors(bundle: &Path, format: PluginFormat, report: &mut ScanReport
     let found = match format {
         PluginFormat::Clap => clap_descriptors(bundle),
         PluginFormat::Vst3 => vst3_descriptors(bundle),
+        PluginFormat::Processor => Ok(Vec::new()),
     };
     match found {
         Ok(plugins) => report.plugins.extend(plugins),

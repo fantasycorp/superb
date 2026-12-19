@@ -129,7 +129,7 @@ impl View {
             handler,
         } = content.into();
         let size = ctx.size();
-        screen.resize(
+        let sized = screen.resize(
             size.logical.width as f32,
             size.logical.height as f32,
             size.scale_factor,
@@ -160,7 +160,7 @@ impl View {
         .map_err(err)?;
         let timer = ctx.create_timer(Duration::from_millis(100)).ok();
         ctx.request_redraw();
-        Ok(View {
+        let view = View {
             screen: RefCell::new(screen),
             gpu: RefCell::new(Gpu {
                 cx,
@@ -180,7 +180,10 @@ impl View {
             ctx,
             _child: child,
             _timer: timer,
-        })
+        };
+        // The content learns its size before its first frame.
+        view.send(sized);
+        Ok(view)
     }
 
     /// Frames presented so far.
@@ -334,15 +337,18 @@ impl WindowHandler for View {
     }
 
     fn resized(&self, size: WindowSize) -> Result<(), HandlerError> {
-        self.screen.borrow_mut().resize(
+        let sized = self.screen.borrow_mut().resize(
             size.logical.width as f32,
             size.logical.height as f32,
             size.scale_factor,
         );
-        let gpu = &mut *self.gpu.borrow_mut();
-        let (pw, ph) = (size.physical.width.max(1), size.physical.height.max(1));
-        gpu.cx.resize_surface(&mut gpu.surface, pw, ph);
+        {
+            let gpu = &mut *self.gpu.borrow_mut();
+            let (pw, ph) = (size.physical.width.max(1), size.physical.height.max(1));
+            gpu.cx.resize_surface(&mut gpu.surface, pw, ph);
+        }
         self.ctx.request_redraw();
+        self.send(sized);
         Ok(())
     }
 

@@ -1,17 +1,17 @@
 //! Format-agnostic plugin editor host and view traits, shared by VST3
-//! (`vst3-export`) and Audio Unit v2 (`au-export`).
+//! (`vst3-export`), Audio Unit v2 (`au-export`) and CLAP (`clap-export`).
 //!
 //! Core `superb` has zero UI dependencies: an editor implementation lives in a
 //! separate crate (such as `superb-native-ui` for `@superb/react`) and
 //! implements [`EditorView`] over an [`EditorHost`].
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
-use super::{Info, Param, Unit};
-
-const STATE_MAGIC: &[u8; 4] = b"SPB1";
+use super::shared::SharedParams;
+use super::wire::{PluginCommand, PluginParamState, PluginSnapshot};
+use super::{Info, Kind, Param, Preset, Processor};
 
 /// A native parent window handle handed to [`EditorView::attach`] by the
 /// plugin host.
@@ -52,144 +52,83 @@ pub trait EditorView: Send {
     fn detach(&mut self);
     /// Resize the attached child view to `(width, height)` logical pixels.
     fn resize(&mut self, width: u32, height: u32);
+    /// Opens the editor in a window of its own, titled `title`, and returns
+    /// when it closes: for designing an editor outside a DAW (`cargo superb
+    /// dev`). An editor that cannot says so.
+    fn run_standalone(&mut self, title: &str) -> Result<(), String> {
+        let _ = title;
+        Err("this editor cannot open a window of its own".into())
+    }
+}
+
+/// The preview thread: runs `P` on a test signal at 48 kHz in 512-frame
+/// blocks, about as fast as a device would ask, until the host is gone.
+fn preview<P: Processor + Default>(shared: std::sync::Weak<SharedParams>) {
+    use super::Event;
+    const RATE: f32 = 48_000.0;
+    const FRAMES: usize = 512;
+    let mut processor = P::default();
+    if processor.activate(RATE, FRAMES).is_err() {
+        return;
+    }
+    let effect = processor.info().kind == Kind::Effect;
+    let (mut left, mut right) = (vec![0.0f32; FRAMES], vec![0.0f32; FRAMES]);
+    let mut events = Vec::with_capacity(64);
+    let mut frame: u64 = 0;
+    let block = std::time::Duration::from_secs_f32(FRAMES as f32 / RATE);
+    let mut note: Option<u8> = None;
+    while let Some(shared) = shared.upgrade() {
+        events.clear();
+        if shared.stale.swap(false, Ordering::Acquire) || frame == 0 {
+            for index in 0..shared.params.len() as u32 {
+                if let Some(value) = shared.value(index) {
+                    events.push(Event::Param {
+                        frame: 0,
+                        id: index,
+                        value,
+                    });
+                }
+            }
+        }
+        if effect {
+            // A 220 Hz tone at -12 dBFS, on for a second, off for half.
+            let on = frame % (RATE as u64 * 3 / 2) < RATE as u64;
+            for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+                let t = (frame + i as u64) as f32 / RATE;
+                let s = if on {
+                    0.25 * (std::f32::consts::TAU * 220.0 * t).sin()
+                } else {
+                    0.0
+                };
+                (*l, *r) = (s, s);
+            }
+        } else {
+            left.fill(0.0);
+            right.fill(0.0);
+            // A C major arpeggio, a note every quarter second.
+            let step = RATE as u64 / 4;
+            let at = frame % step;
+            if at + FRAMES as u64 > step || frame == 0 {
+                let offset = if frame == 0 { 0 } else { (step - at) as u32 };
+                if let Some(pitch) = note.take() {
+                    events.push(Event::note_off(offset, pitch));
+                }
+                let pitch = [60, 64, 67, 72][((frame / step) % 4) as usize];
+                events.push(Event::note_on(offset, pitch, 0.8));
+                note = Some(pitch);
+            }
+        }
+        processor.process(&mut [&mut left[..], &mut right[..]], &events);
+        shared.record_peak(0, super::shared::peak_of(&left));
+        shared.record_peak(1, super::shared::peak_of(&right));
+        drop(shared);
+        frame += FRAMES as u64;
+        std::thread::sleep(block);
+    }
 }
 
 /// Constructs an [`EditorView`] for a plugin instance.
 pub type EditorFactory = fn(EditorHost) -> Box<dyn EditorView>;
-
-/// Format-specific host notification sink for user parameter edit gestures.
-pub(crate) trait EditNotifier: Send + Sync {
-    fn begin_edit(&self, id: u32);
-    fn perform_edit(&self, id: u32, plain: f32, normalized: f64);
-    fn end_edit(&self, id: u32);
-}
-
-/// Shared parameter, revision, and peak-meter state between a plugin's audio
-/// thread, controller, and open [`EditorHost`] handles.
-pub(crate) struct SharedParams {
-    pub info: Info,
-    pub params: &'static [Param],
-    pub values: Box<[AtomicU32]>,
-    pub stale: AtomicBool,
-    pub revision: AtomicU64,
-    pub peaks: [AtomicU32; 2],
-    notifier: Mutex<Option<Arc<dyn EditNotifier>>>,
-}
-
-impl SharedParams {
-    pub fn new(info: Info, params: &'static [Param]) -> Self {
-        let values = params
-            .iter()
-            .map(|p| AtomicU32::new(p.default.to_bits()))
-            .collect();
-        Self {
-            info,
-            params,
-            values,
-            stale: AtomicBool::new(true),
-            revision: AtomicU64::new(0),
-            peaks: [
-                AtomicU32::new(0.0f32.to_bits()),
-                AtomicU32::new(0.0f32.to_bits()),
-            ],
-            notifier: Mutex::new(None),
-        }
-    }
-
-    pub fn set_notifier(&self, notifier: Option<Arc<dyn EditNotifier>>) {
-        if let Ok(mut slot) = self.notifier.lock() {
-            *slot = notifier;
-        }
-    }
-
-    pub fn param(&self, id: u32) -> Option<&'static Param> {
-        self.params.get(id as usize)
-    }
-
-    pub fn value(&self, id: u32) -> Option<f32> {
-        self.values
-            .get(id as usize)
-            .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
-    }
-
-    pub fn store(&self, id: u32, plain: f32) {
-        if let (Some(param), Some(cell)) = (self.param(id), self.values.get(id as usize)) {
-            let bits = param.clamp(plain).to_bits();
-            if cell.swap(bits, Ordering::Relaxed) != bits {
-                self.revision.fetch_add(1, Ordering::Release);
-            }
-        }
-    }
-
-    pub fn record_peak(&self, ch: usize, peak: f32) {
-        let Some(cell) = self.peaks.get(ch) else {
-            return;
-        };
-        let mut cur = cell.load(Ordering::Relaxed);
-        while peak > f32::from_bits(cur) {
-            match cell.compare_exchange_weak(
-                cur,
-                peak.to_bits(),
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(next) => cur = next,
-            }
-        }
-    }
-
-    pub fn state_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(8 + self.params.len() * 8);
-        bytes.extend_from_slice(STATE_MAGIC);
-        bytes.extend_from_slice(&(self.params.len() as u32).to_le_bytes());
-        for (id, param) in (0u32..).zip(self.params) {
-            bytes.extend_from_slice(&id.to_le_bytes());
-            bytes.extend_from_slice(&self.value(id).unwrap_or(param.default).to_le_bytes());
-        }
-        bytes
-    }
-
-    pub fn load_state_bytes(&self, bytes: &[u8]) -> bool {
-        let word = |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
-        if bytes.get(..4) != Some(STATE_MAGIC.as_slice()) {
-            return false;
-        }
-        let Some(count) = word(4).map(u32::from_le_bytes) else {
-            return false;
-        };
-        for i in 0..count as usize {
-            let at = 8 + i * 8;
-            let (Some(id), Some(value)) = (word(at), word(at + 4)) else {
-                return false;
-            };
-            self.store(u32::from_le_bytes(id), f32::from_le_bytes(value));
-        }
-        self.stale.store(true, Ordering::Release);
-        true
-    }
-}
-
-/// Peak absolute sample value in a slice.
-pub(crate) fn peak_of(samples: &[f32]) -> f32 {
-    samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()))
-}
-
-/// Formats a parameter's plain value with its unit label.
-pub(crate) fn display_param(param: &Param, plain: f32) -> String {
-    let unit = param.unit.label();
-    let number = match param.unit {
-        Unit::Hz | Unit::Ms if plain.abs() >= 100.0 => format!("{plain:.0}"),
-        Unit::Hz | Unit::Ms => format!("{plain:.1}"),
-        Unit::Db if plain.abs() >= 10.0 => format!("{plain:.1}"),
-        _ => format!("{plain:.2}"),
-    };
-    if unit.is_empty() {
-        number
-    } else {
-        format!("{number} {unit}")
-    }
-}
 
 /// Handle a plugin editor uses to read parameters and meters and to report
 /// user edit gestures (`begin_edit` / `perform_edit` / `end_edit`) to the
@@ -202,6 +141,35 @@ pub struct EditorHost {
 impl EditorHost {
     pub(crate) fn new(shared: Arc<SharedParams>) -> Self {
         Self { shared }
+    }
+
+    /// A host for `P` that no plugin host is listening to: for an editor
+    /// shown in a standalone window while you design it, and for tests.
+    /// Edits change the values it holds and go nowhere else.
+    pub fn detached<P: Processor + Default>() -> Self {
+        let p = P::default();
+        Self::new(Arc::new(SharedParams::new(
+            p.info(),
+            p.params(),
+            p.presets(),
+        )))
+    }
+
+    /// A host for `P` that plays a test signal through a `P` of its own on
+    /// a background thread (a tone through an effect, a slow arpeggio
+    /// through an instrument), so an editor designed outside a DAW shows
+    /// live meters and its edits are heard by the processor. The thread
+    /// stops when the last clone of the host is dropped.
+    pub fn preview<P: Processor + Default + 'static>() -> Self {
+        let host = Self::detached::<P>();
+        let shared = Arc::downgrade(&host.shared);
+        let spawned = std::thread::Builder::new()
+            .name("superb-preview".into())
+            .spawn(move || preview::<P>(shared));
+        if let Err(e) = spawned {
+            log::warn!("superb: no preview thread: {e}");
+        }
+        host
     }
 
     /// Plugin metadata (`name`, `vendor`, `version`, `id`, `kind`).
@@ -228,12 +196,107 @@ impl EditorHost {
             .collect()
     }
 
-    /// Formatted display string for parameter `id` at plain value `plain`.
+    /// Formatted display string for parameter `id` at plain value `plain`
+    /// ([`Param::display`]).
     pub fn display(&self, id: u32, plain: f32) -> String {
-        match self.shared.param(id) {
-            Some(param) => display_param(param, plain),
-            None => String::new(),
+        self.shared
+            .param(id)
+            .map_or_else(String::new, |param| param.display(plain))
+    }
+
+    /// The presets the plugin ships with.
+    pub fn presets(&self) -> &'static [Preset] {
+        self.shared.presets
+    }
+
+    /// The preset last loaded, if any (an edit after it does not clear it).
+    pub fn preset(&self) -> Option<usize> {
+        self.shared.preset()
+    }
+
+    /// Loads preset `index` and tells the host every parameter changed;
+    /// false when there is no such preset.
+    pub fn load_preset(&self, index: usize) -> bool {
+        if !self.shared.load_preset(index) {
+            return false;
         }
+        if let Some(n) = self.shared.notifier() {
+            n.rescan(&self.shared);
+        }
+        true
+    }
+
+    /// Everything an editor shows, at this revision.
+    pub fn snapshot(&self) -> PluginSnapshot {
+        let info = self.info();
+        let values = self.values();
+        PluginSnapshot {
+            revision: self.revision(),
+            name: info.name.into(),
+            vendor: info.vendor.into(),
+            version: info.version.into(),
+            kind: match info.kind {
+                Kind::Effect => "effect",
+                Kind::Instrument => "instrument",
+            }
+            .into(),
+            params: (0u32..)
+                .zip(self.params())
+                .map(|(index, p)| {
+                    let value = values.get(index as usize).copied().unwrap_or(p.default);
+                    PluginParamState {
+                        index,
+                        key: p.stable_key().into(),
+                        name: p.name.into(),
+                        min: p.min,
+                        max: p.max,
+                        default: p.default,
+                        value,
+                        normalized: p.to_normalized(value),
+                        unit: p.unit.label().into(),
+                        steps: p.steps,
+                        labels: p.labels.iter().map(|l| l.to_string()).collect(),
+                        display: p.display(value),
+                    }
+                })
+                .collect(),
+            presets: self.presets().iter().map(|p| p.name.to_string()).collect(),
+            preset: self.preset().map(|i| i as u32),
+            panicked: self.panicked(),
+        }
+    }
+
+    /// Carries out an editor's command; true when a value or the preset
+    /// changed (a new snapshot is due).
+    pub fn apply(&self, command: &PluginCommand) -> bool {
+        let before = self.revision();
+        match *command {
+            PluginCommand::Begin { index } => self.begin_edit(index),
+            PluginCommand::Set { index, value } => self.perform_edit(index, value),
+            PluginCommand::SetNormalized { index, normalized } => {
+                if let Some(param) = self.shared.param(index) {
+                    self.perform_edit(index, param.from_normalized(normalized));
+                }
+            }
+            PluginCommand::End { index } => self.end_edit(index),
+            PluginCommand::Reset { index } => {
+                if let Some(param) = self.shared.param(index) {
+                    self.begin_edit(index);
+                    self.perform_edit(index, param.default);
+                    self.end_edit(index);
+                }
+            }
+            PluginCommand::Preset { index } => {
+                self.load_preset(index as usize);
+            }
+        }
+        self.revision() != before
+    }
+
+    /// The plugin's code panicked and the instance is silent until the
+    /// host reactivates it: an editor can say so.
+    pub fn panicked(&self) -> bool {
+        self.shared.panicked.load(Ordering::Relaxed)
     }
 
     /// Monotonic counter incremented whenever any parameter value changes.
@@ -256,8 +319,7 @@ impl EditorHost {
         if self.shared.param(id).is_none() {
             return;
         }
-        let notifier = self.shared.notifier.lock().ok().and_then(|g| g.clone());
-        if let Some(n) = notifier {
+        if let Some(n) = self.shared.notifier() {
             n.begin_edit(id);
         }
     }
@@ -271,8 +333,7 @@ impl EditorHost {
         self.shared.store(id, clamped);
         self.shared.stale.store(true, Ordering::Release);
         let normalized = f64::from(param.to_normalized(clamped));
-        let notifier = self.shared.notifier.lock().ok().and_then(|g| g.clone());
-        if let Some(n) = notifier {
+        if let Some(n) = self.shared.notifier() {
             n.perform_edit(id, clamped, normalized);
         }
     }
@@ -282,8 +343,7 @@ impl EditorHost {
         if self.shared.param(id).is_none() {
             return;
         }
-        let notifier = self.shared.notifier.lock().ok().and_then(|g| g.clone());
-        if let Some(n) = notifier {
+        if let Some(n) = self.shared.notifier() {
             n.end_edit(id);
         }
     }

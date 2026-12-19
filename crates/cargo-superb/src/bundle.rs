@@ -1,0 +1,688 @@
+//! `cargo superb bundle`, `install` and `dev`: build the editor and the
+//! library, lay out one bundle per format, embed Hermes, sign, notarize,
+//! check, install.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::Deserialize;
+
+use crate::plugin::Info;
+use crate::{check, on_path, run_checked, run_quiet, Options, Result};
+
+/// One bundle made.
+pub struct Made {
+    pub format: &'static str,
+    pub path: PathBuf,
+    pub info: Info,
+}
+
+/// The crate to build, as `cargo metadata` sees it.
+struct Crate {
+    manifest: PathBuf,
+    /// The library's file stem (`drive_ui`).
+    lib: String,
+    target_dir: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    packages: Vec<Package>,
+    target_directory: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Package {
+    manifest_path: PathBuf,
+    targets: Vec<Target>,
+}
+
+#[derive(Deserialize)]
+struct Target {
+    name: String,
+    kind: Vec<String>,
+}
+
+/// Cargo, run from the crate's folder: its `.cargo/config.toml` (a shared
+/// build folder, a linker) applies as it does to `cargo build` there.
+fn cargo(manifest: &Path) -> Command {
+    let mut c = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    if let Some(dir) = manifest.parent() {
+        c.current_dir(dir);
+    }
+    c
+}
+
+impl Crate {
+    fn at(dir: &Path) -> Result<Self> {
+        let manifest = dir.join("Cargo.toml").canonicalize().map_err(|e| {
+            format!(
+                "{}: {e} (is it a plugin crate?)",
+                dir.join("Cargo.toml").display()
+            )
+        })?;
+        let out = cargo(&manifest)
+            .args([
+                "metadata",
+                "--no-deps",
+                "--format-version",
+                "1",
+                "--manifest-path",
+            ])
+            .arg(&manifest)
+            .output()?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).into_owned().into());
+        }
+        let meta: Metadata = serde_json::from_slice(&out.stdout)?;
+        let package = meta
+            .packages
+            .iter()
+            .find(|p| p.manifest_path == manifest)
+            .or(meta.packages.first())
+            .ok_or("no package")?;
+        let lib = package
+            .targets
+            .iter()
+            .find(|t| t.kind.iter().any(|k| k == "cdylib"))
+            .ok_or_else(|| {
+                format!(
+                    "{}: a plugin is a dynamic library: add crate-type = [\"cdylib\", \"lib\"] under [lib]",
+                    manifest.display()
+                )
+            })?;
+        Ok(Self {
+            manifest,
+            lib: lib.name.replace('-', "_"),
+            // A build folder set relative to a config file comes back as
+            // `a/../../target`: made and resolved, it prints as a path.
+            target_dir: std::fs::create_dir_all(&meta.target_directory)
+                .and_then(|()| meta.target_directory.canonicalize())
+                .unwrap_or(meta.target_directory),
+        })
+    }
+
+    fn dir(&self) -> &Path {
+        self.manifest.parent().unwrap_or(Path::new("."))
+    }
+
+    fn ui(&self) -> Option<PathBuf> {
+        let ui = self.dir().join("ui");
+        ui.join("package.json").is_file().then_some(ui)
+    }
+
+    /// Builds the library for `triple` (or the host) and returns its path.
+    fn build(&self, release: bool, triple: Option<&str>) -> Result<PathBuf> {
+        let mut build = cargo(&self.manifest);
+        build
+            .arg("build")
+            .arg("--lib")
+            .arg("--manifest-path")
+            .arg(&self.manifest);
+        if release {
+            build.arg("--release");
+            // A shipped binary should not carry the build machine's paths
+            // (panic locations name source files): home becomes `~`.
+            if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+            {
+                let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
+                flags.push_str(&format!(
+                    " --remap-path-prefix={}=~",
+                    home.to_string_lossy()
+                ));
+                build.env("RUSTFLAGS", flags.trim());
+            }
+        }
+        if let Some(triple) = triple {
+            build.args(["--target", triple]);
+        }
+        run_checked(&mut build, "cargo build").map_err(|e| match triple {
+            Some(t) => format!("{e} (for {t}: rustup target add {t})").into(),
+            None => e,
+        })?;
+        let mut dir = self.target_dir.clone();
+        if let Some(triple) = triple {
+            dir.push(triple);
+        }
+        dir.push(if release { "release" } else { "debug" });
+        Ok(dir.join(format!(
+            "{}{}{}",
+            std::env::consts::DLL_PREFIX,
+            self.lib,
+            std::env::consts::DLL_SUFFIX
+        )))
+    }
+
+    /// Builds the library, as one universal binary when asked (macOS).
+    fn library(&self, release: bool, universal: bool) -> Result<PathBuf> {
+        if !universal {
+            return self.build(release, None);
+        }
+        if !cfg!(target_os = "macos") {
+            return Err("--universal is for macOS".into());
+        }
+        let arm = self.build(release, Some("aarch64-apple-darwin"))?;
+        let intel = self.build(release, Some("x86_64-apple-darwin"))?;
+        let out = self
+            .target_dir
+            .join("universal")
+            .join(if release { "release" } else { "debug" });
+        std::fs::create_dir_all(&out)?;
+        let lib = out.join(arm.file_name().ok_or("no file name")?);
+        run_checked(
+            Command::new("lipo")
+                .arg("-create")
+                .arg(&arm)
+                .arg(&intel)
+                .arg("-output")
+                .arg(&lib),
+            "lipo",
+        )?;
+        Ok(lib)
+    }
+}
+
+/// Builds the React editor in `ui/` into `ui/dist/editor.js`.
+fn build_ui(ui: &Path) -> Result<()> {
+    if !on_path("bun") {
+        return Err(format!(
+            "{} has a React editor; building it needs Bun (https://bun.sh)",
+            ui.display()
+        )
+        .into());
+    }
+    run_checked(
+        Command::new("bun").arg("install").current_dir(ui),
+        "bun install",
+    )?;
+    run_checked(
+        Command::new("bun").args(["run", "build"]).current_dir(ui),
+        "building the editor (bun run build)",
+    )
+}
+
+/// Writes `ui/params.gen.ts`; true when it changed.
+fn write_params(ui: &Path, info: &Info) -> Result<bool> {
+    let path = ui.join("params.gen.ts");
+    let ts = info.typescript();
+    if std::fs::read_to_string(&path).ok().as_deref() == Some(ts.as_str()) {
+        return Ok(false);
+    }
+    std::fs::write(&path, ts)?;
+    Ok(true)
+}
+
+/// `cargo superb bundle`.
+pub fn run(opts: &Options) -> Result<Vec<Made>> {
+    let krate = Crate::at(&opts.dir())?;
+    let release = !opts.flag("--debug");
+    let universal = opts.flag("--universal");
+    let scratch = krate.target_dir.join("superb-probe");
+
+    // The editor first: the library embeds it.
+    let ui = krate.ui();
+    if let Some(ui) = &ui {
+        build_ui(ui)?;
+    }
+    let mut library = krate.library(release, universal)?;
+    let mut info = Info::read(&library, &scratch)?;
+    if let Some(ui) = &ui {
+        // New or renamed parameters: the editor's table changes, so the
+        // editor and the library that embeds it are built again.
+        if write_params(ui, &info)? {
+            build_ui(ui)?;
+            library = krate.library(release, universal)?;
+            info = Info::read(&library, &scratch)?;
+        }
+    }
+
+    let wanted: Vec<String> = match opts.value("--format") {
+        Some(list) => list.split(',').map(|f| f.trim().to_lowercase()).collect(),
+        None => info.formats.clone(),
+    };
+    let out = opts
+        .value("--out")
+        .map_or_else(|| krate.target_dir.join("bundles"), PathBuf::from);
+    std::fs::create_dir_all(&out)?;
+
+    let mut made = Vec::new();
+    for format in wanted {
+        let format: &'static str = match format.as_str() {
+            "vst3" => "vst3",
+            "au" | "component" => "au",
+            "clap" => "clap",
+            other => return Err(format!("no format '{other}': vst3, au or clap").into()),
+        };
+        if !info.exports(format) {
+            return Err(format!(
+                "the plugin does not export {format}: enable superb's {format}-export feature"
+            )
+            .into());
+        }
+        if format == "au" && !cfg!(target_os = "macos") {
+            continue;
+        }
+        let path = layout(&out, format, &info, &library)?;
+        made.push(Made {
+            format,
+            path,
+            info: info.clone(),
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let identity = opts
+            .value("--sign")
+            .map(String::from)
+            .or_else(|| std::env::var("SUPERB_SIGN_IDENTITY").ok())
+            .unwrap_or_else(|| "-".into());
+        let profile = opts
+            .value("--notarize")
+            .map(String::from)
+            .or_else(|| std::env::var("SUPERB_NOTARY_PROFILE").ok());
+        for bundle in &made {
+            sign(&bundle.path, &identity)?;
+            if let Some(profile) = &profile {
+                notarize(&bundle.path, &identity, profile)?;
+            }
+        }
+    }
+
+    for bundle in &made {
+        println!("{}  ({})", bundle.path.display(), bundle.format);
+    }
+    if info.vendor == "Superb" {
+        eprintln!(
+            "note: the vendor is still \"Superb\": hosts list this plugin under Superb. \
+             Set Info::vendor and, for Audio Units, Info::au(manufacturer, subtype) before shipping."
+        );
+    }
+    if !opts.flag("--no-check") {
+        for bundle in &made {
+            if bundle.format != "au" {
+                check::load_and_play(&bundle.path, bundle.format, &bundle.info)?;
+            }
+        }
+    }
+    Ok(made)
+}
+
+/// Lays `library` out as a bundle of `format` in `out`, replacing an
+/// older one.
+fn layout(out: &Path, format: &str, info: &Info, library: &Path) -> Result<PathBuf> {
+    let name = &info.name;
+    let extension = if format == "au" { "component" } else { format };
+    let bundle = out.join(format!("{name}.{extension}"));
+    if bundle.exists() {
+        if bundle.is_dir() {
+            std::fs::remove_dir_all(&bundle)?;
+        } else {
+            std::fs::remove_file(&bundle)?;
+        }
+    }
+    // A CLAP plugin outside macOS is the library itself.
+    if format == "clap" && !cfg!(target_os = "macos") {
+        std::fs::copy(library, &bundle)?;
+        return Ok(bundle);
+    }
+    let contents = bundle.join("Contents");
+    let arch = std::env::consts::ARCH;
+    let binary = if cfg!(target_os = "macos") {
+        contents.join("MacOS").join(name)
+    } else if cfg!(windows) {
+        let arch = if arch == "aarch64" { "arm64" } else { arch };
+        contents
+            .join(format!("{arch}-win"))
+            .join(format!("{name}.vst3"))
+    } else {
+        contents
+            .join(format!("{arch}-linux"))
+            .join(format!("{name}.so"))
+    };
+    std::fs::create_dir_all(binary.parent().ok_or("no parent")?)?;
+    std::fs::copy(library, &binary).map_err(|e| format!("{}: {e}", library.display()))?;
+    if cfg!(target_os = "macos") {
+        std::fs::write(contents.join("Info.plist"), plist(format, info))?;
+        std::fs::write(contents.join("PkgInfo"), "BNDL????")?;
+        #[cfg(target_os = "macos")]
+        {
+            let frameworks = contents.join("Frameworks");
+            hermes_beside(&binary, &[&frameworks])?;
+        }
+    }
+    Ok(bundle)
+}
+
+/// Escapes text for a property list.
+fn xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn plist(format: &str, info: &Info) -> String {
+    let name = xml(&info.name);
+    let version = xml(&info.version);
+    let id = xml(&info.bundle_id(if format == "au" { "component" } else { format }));
+    let components = match (&info.au, format) {
+        (Some(au), "au") => format!(
+            r#"    <key>AudioComponents</key>
+    <array>
+        <dict>
+            <key>type</key><string>{}</string>
+            <key>subtype</key><string>{}</string>
+            <key>manufacturer</key><string>{}</string>
+            <key>name</key><string>{}: {name}</string>
+            <key>description</key><string>{name}</string>
+            <key>version</key><integer>{}</integer>
+            <key>factoryFunction</key><string>SuperbAUFactory</string>
+            <key>sandboxSafe</key><true/>
+        </dict>
+    </array>
+"#,
+            xml(&au.kind),
+            xml(&au.subtype),
+            xml(&au.manufacturer),
+            xml(&info.vendor),
+            info.version_number()
+        ),
+        _ => String::new(),
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>English</string>
+    <key>CFBundleExecutable</key><string>{name}</string>
+    <key>CFBundleIdentifier</key><string>{id}</string>
+    <key>CFBundleName</key><string>{name}</string>
+    <key>CFBundlePackageType</key><string>BNDL</string>
+    <key>CFBundleSignature</key><string>????</string>
+    <key>CFBundleShortVersionString</key><string>{version}</string>
+    <key>CFBundleVersion</key><string>{version}</string>
+{components}</dict>
+</plist>
+"#
+    )
+}
+
+/// Where Hermes was built: `$HERMES_BUILD` or `~/.superb/hermes/build`.
+fn hermes_build() -> PathBuf {
+    std::env::var_os("HERMES_BUILD").map_or_else(
+        || {
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            Path::new(&home).join(".superb/hermes/build")
+        },
+        PathBuf::from,
+    )
+}
+
+/// The `LC_RPATH` entries of `binary`.
+#[cfg(target_os = "macos")]
+fn rpaths(binary: &Path) -> Result<Vec<String>> {
+    let out = Command::new("otool").arg("-l").arg(binary).output()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut paths = Vec::new();
+    let mut in_rpath = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with("cmd ") {
+            in_rpath = line == "cmd LC_RPATH";
+        } else if in_rpath {
+            if let Some(rest) = line.strip_prefix("path ") {
+                let path = rest.split(" (offset").next().unwrap_or(rest).trim();
+                paths.push(path.to_string());
+                in_rpath = false;
+            }
+        }
+    }
+    Ok(paths)
+}
+
+/// Makes `binary` self-contained: drops build-machine rpaths and its build
+/// path install name, and when it links Hermes (a React editor) copies
+/// `libhermesvm` and `libjsi` into `frameworks` (or beside it when none is
+/// given) and points its rpath there.
+#[cfg(target_os = "macos")]
+pub fn hermes_beside(binary: &Path, frameworks: &[&Path]) -> Result<()> {
+    let name = binary.file_name().ok_or("no file name")?.to_string_lossy();
+    let mut tool = Command::new("install_name_tool");
+    tool.arg("-id").arg(format!("@rpath/{name}"));
+    for old in rpaths(binary)? {
+        if old.starts_with('/') {
+            tool.arg("-delete_rpath").arg(old);
+        }
+    }
+    let deps = Command::new("otool").arg("-L").arg(binary).output()?;
+    let links_hermes = String::from_utf8_lossy(&deps.stdout).contains("libhermesvm");
+    if links_hermes {
+        let (dir, rpath) = match frameworks.first() {
+            Some(dir) => (dir.to_path_buf(), "@loader_path/../Frameworks"),
+            None => (
+                binary.parent().ok_or("no parent")?.to_path_buf(),
+                "@loader_path",
+            ),
+        };
+        std::fs::create_dir_all(&dir)?;
+        let build = hermes_build();
+        for (sub, lib) in [("lib", "libhermesvm.dylib"), ("jsi", "libjsi.dylib")] {
+            let src = build.join(sub).join(lib);
+            if !src.is_file() {
+                return Err(format!(
+                    "{} links Hermes, but {} is missing: run cargo superb setup",
+                    binary.display(),
+                    src.display()
+                )
+                .into());
+            }
+            let dst = dir.join(lib);
+            std::fs::copy(&src, &dst)?;
+            let mut fix = Command::new("install_name_tool");
+            fix.arg("-id").arg(format!("@rpath/{lib}"));
+            for old in rpaths(&dst)? {
+                if old.starts_with('/') {
+                    fix.arg("-delete_rpath").arg(old);
+                }
+            }
+            fix.arg(&dst);
+            run_checked(&mut fix, "install_name_tool")?;
+        }
+        if !rpaths(binary)?.iter().any(|p| p == rpath) {
+            tool.arg("-add_rpath").arg(rpath);
+        }
+    }
+    tool.arg(binary);
+    run_checked(&mut tool, "install_name_tool")
+}
+
+/// Signs a bundle's libraries, then the bundle: ad hoc with `-`, else with
+/// a Developer ID, the hardened runtime and a secure timestamp (what
+/// notarization asks for).
+#[cfg(target_os = "macos")]
+fn sign(bundle: &Path, identity: &str) -> Result<()> {
+    let codesign = |path: &Path| {
+        let mut c = Command::new("codesign");
+        c.args(["--force", "--sign", identity]);
+        if identity != "-" {
+            c.args(["--timestamp", "--options", "runtime"]);
+        }
+        c.arg(path);
+        run_quiet(&mut c, &format!("codesign {}", path.display()))
+    };
+    let frameworks = bundle.join("Contents/Frameworks");
+    if frameworks.is_dir() {
+        for entry in std::fs::read_dir(&frameworks)? {
+            codesign(&entry?.path())?;
+        }
+    }
+    codesign(bundle)?;
+    run_quiet(
+        Command::new("codesign")
+            .args(["--verify", "--strict", "--deep"])
+            .arg(bundle),
+        "codesign --verify",
+    )
+}
+
+/// Sends a bundle to Apple's notary service and staples the ticket.
+#[cfg(target_os = "macos")]
+fn notarize(bundle: &Path, identity: &str, profile: &str) -> Result<()> {
+    if identity == "-" {
+        return Err(
+            "notarizing needs a Developer ID: pass --sign \"Developer ID Application: ...\"".into(),
+        );
+    }
+    let zip = bundle.with_extension("zip");
+    run_checked(
+        Command::new("ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(bundle)
+            .arg(&zip),
+        "zipping for notarization",
+    )?;
+    let result = run_checked(
+        Command::new("xcrun")
+            .args(["notarytool", "submit"])
+            .arg(&zip)
+            .args(["--keychain-profile", profile, "--wait"]),
+        "xcrun notarytool submit",
+    );
+    let _ = std::fs::remove_file(&zip);
+    result?;
+    run_checked(
+        Command::new("xcrun")
+            .args(["stapler", "staple"])
+            .arg(bundle),
+        "xcrun stapler staple",
+    )
+}
+
+/// The folder a host scans for `format` plugins, for this user.
+fn plugin_folder(format: &str) -> Result<PathBuf> {
+    let home = || {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .ok_or("no home folder")
+    };
+    Ok(if cfg!(target_os = "macos") {
+        home()?.join("Library/Audio/Plug-Ins").join(match format {
+            "vst3" => "VST3",
+            "au" => "Components",
+            _ => "CLAP",
+        })
+    } else if cfg!(windows) {
+        let local = std::env::var_os("LOCALAPPDATA").ok_or("no LOCALAPPDATA")?;
+        PathBuf::from(local)
+            .join("Programs/Common")
+            .join(if format == "vst3" { "VST3" } else { "CLAP" })
+    } else {
+        home()?.join(if format == "vst3" { ".vst3" } else { ".clap" })
+    })
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    if from.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else {
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+/// `cargo superb install`: copies the bundles into this user's plugin
+/// folders; an Audio Unit is then checked with `auval`.
+pub fn install(made: &[Made]) -> Result<()> {
+    for bundle in made {
+        let folder = plugin_folder(bundle.format)?;
+        std::fs::create_dir_all(&folder)?;
+        let dest = folder.join(bundle.path.file_name().ok_or("no file name")?);
+        if dest.is_dir() {
+            std::fs::remove_dir_all(&dest)?;
+        } else if dest.exists() {
+            std::fs::remove_file(&dest)?;
+        }
+        copy_tree(&bundle.path, &dest)?;
+        println!("installed {}", dest.display());
+        if bundle.format == "au" {
+            // The registrar caches components; it restarts on its own and
+            // reads the folder again.
+            let _ = Command::new("killall")
+                .args(["-9", "AudioComponentRegistrar"])
+                .output();
+            check::auval(&bundle.info)?;
+        }
+    }
+    Ok(())
+}
+
+/// `cargo superb dev`: builds the editor, keeps rebuilding it as files in
+/// `ui/` change, and runs the crate's `dev` example (a window around the
+/// editor) with `SUPERB_EDITOR_JS` pointing at the build, which the editor
+/// reloads whenever it changes.
+pub fn dev(opts: &Options) -> Result<()> {
+    let krate = Crate::at(&opts.dir())?;
+    let ui = krate
+        .ui()
+        .ok_or("cargo superb dev needs a React editor in ui/ (cargo superb new NAME --ui)")?;
+    build_ui(&ui)?;
+    let mut watch = Command::new("bun")
+        .args(["run", "dev"])
+        .current_dir(&ui)
+        .spawn()
+        .map_err(|e| format!("bun run dev: {e}"))?;
+    let js = ui.join("dist/editor.js").canonicalize()?;
+    // The dev window links Hermes from where `cargo superb setup` built it.
+    let build = hermes_build();
+    let var = if cfg!(target_os = "macos") {
+        "DYLD_FALLBACK_LIBRARY_PATH"
+    } else if cfg!(windows) {
+        "PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+    let mut paths = vec![build.join("lib"), build.join("jsi")];
+    if let Some(old) = std::env::var_os(var) {
+        paths.extend(std::env::split_paths(&old));
+    }
+    let status = cargo(&krate.manifest)
+        .args(["run", "--example", "dev", "--manifest-path"])
+        .arg(&krate.manifest)
+        .env("SUPERB_EDITOR_JS", &js)
+        .env(var, std::env::join_paths(paths)?)
+        .status();
+    let _ = watch.kill();
+    let _ = watch.wait();
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(_) => Err("the dev window failed (does the crate have examples/dev.rs?)".into()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_audio_unit_plist_carries_its_codes_and_vendor() {
+        let info: Info = serde_json::from_str(
+            r#"{"name":"Drive & Co","id":"com.acme.drive","vendor":"Acme","version":"1.2.0",
+                "kind":"effect","formats":["au"],"au":{"type":"aufx","subtype":"Drv1","manufacturer":"Acme"}}"#,
+        )
+        .unwrap();
+        let au = plist("au", &info);
+        assert!(au.contains("<string>Acme: Drive &amp; Co</string>"));
+        assert!(au.contains("<key>subtype</key><string>Drv1</string>"));
+        assert!(au.contains("<integer>66048</integer>"));
+        assert!(au.contains("com.acme.drive.component"));
+        assert!(!plist("vst3", &info).contains("AudioComponents"));
+    }
+}

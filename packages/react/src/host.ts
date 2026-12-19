@@ -5,6 +5,7 @@
 // array of events through __superbEvents and is dispatched to the handler
 // props of the nodes on each event's path.
 
+import { setViewport } from "./tailwind";
 import Reconciler from "react-reconciler";
 import type { ReactNode } from "react";
 
@@ -77,7 +78,29 @@ export type Style = {
   lineHeight?: number;
   letterSpacing?: number;
   textAlign?: "auto" | "left" | "right" | "center" | "justify";
+  /** Text: drawn in capitals, small letters or capitalised words (applied
+   * to the text before it goes to the renderer). */
+  textTransform?: "none" | "uppercase" | "lowercase" | "capitalize";
+  /** One drop shadow under the box: offset, blur radius, colour. */
+  boxShadow?: Shadow;
+  /** A linear gradient filling the box, over any backgroundColor. */
+  backgroundGradient?: Gradient;
+  /** Rotate, scale and move the box and its children about its centre.
+   * Drawing only: layout and hit testing use the untransformed box. */
+  transform?: Transform;
 };
+
+/** A drop shadow; `spread` grows it past the box before the blur (a
+ * Tailwind `ring-*` is a spread with no blur). */
+export type Shadow = { x: number; y: number; blur: number; spread?: number; color: string };
+
+/** A linear gradient: `angle` in degrees as in CSS (0 runs bottom to top,
+ * 90 left to right), colours spread evenly along it. */
+export type Gradient = { angle: number; stops: string[] };
+
+/** A 2D transform about the box's centre: scaled, then rotated (degrees,
+ * clockwise), then moved (logical pixels). */
+export type Transform = { rotate?: number; scaleX?: number; scaleY?: number; translateX?: number; translateY?: number };
 
 /** A style, or a list of them (later entries win; falsy entries skipped). */
 export type StyleProp = Style | null | undefined | false | readonly StyleProp[];
@@ -89,11 +112,25 @@ export function flatten(s: StyleProp): Style {
   return s as Style;
 }
 
-export type Kind = "view" | "text" | "image" | "scroll" | "meter" | "playhead";
+export type Kind = "view" | "text" | "image" | "scroll" | "meter" | "playhead" | "path";
 type NativeProps = {
   focusable?: boolean;
   pointerEventsNone?: boolean;
   source?: string;
+  /** Image: a filmstrip of this many equal frames, stacked vertically. */
+  frames?: number;
+  /** Image: the filmstrip frame shown, from 0. */
+  frame?: number;
+  /** Path: SVG path data. */
+  d?: string;
+  /** Path: the coordinate box `d` is drawn in: [x, y, w, h]. */
+  viewBox?: [number, number, number, number];
+  /** Path: the fill colour. */
+  fill?: string;
+  /** Path: the outline colour. */
+  stroke?: string;
+  /** Path: the outline width, in viewBox units. */
+  strokeWidth?: number;
   track?: number;
   meterColors?: [string, string, string];
   beat0?: number;
@@ -125,7 +162,8 @@ export type NativeEvent = {
     | "keydown"
     | "keyup"
     | "focus"
-    | "blur";
+    | "blur"
+    | "resize";
   path: Box[];
   x: number;
   y: number;
@@ -180,9 +218,23 @@ export type HostProps = EventProps & {
   beat0?: number;
   /** A playhead's pixels a beat. */
   pxPerBeat?: number;
+  /** An image's filmstrip frame count (frames stacked vertically). */
+  frames?: number;
+  /** The filmstrip frame an image shows, from 0. */
+  frame?: number;
+  /** A path's SVG path data. */
+  d?: string;
+  /** The box a path's coordinates are in: [x, y, w, h]. */
+  viewBox?: [number, number, number, number];
+  /** A path's fill colour. */
+  fill?: string;
+  /** A path's outline colour. */
+  stroke?: string;
+  /** A path's outline width, in viewBox units. */
+  strokeWidth?: number;
 };
 
-const names: Record<NativeEvent["type"], keyof EventProps> = {
+const names: Record<Exclude<NativeEvent["type"], "resize">, keyof EventProps> = {
   pointerdown: "onPointerDown",
   pointermove: "onPointerMove",
   pointerup: "onPointerUp",
@@ -219,6 +271,13 @@ const native = (p: HostProps): NativeProps => {
   if (p.meterColors !== undefined) n.meterColors = p.meterColors;
   if (p.beat0 !== undefined) n.beat0 = p.beat0;
   if (p.pxPerBeat !== undefined) n.pxPerBeat = p.pxPerBeat;
+  if (p.frames !== undefined) n.frames = p.frames;
+  if (p.frame !== undefined) n.frame = p.frame;
+  if (p.d !== undefined) n.d = p.d;
+  if (p.viewBox !== undefined) n.viewBox = p.viewBox;
+  if (p.fill !== undefined) n.fill = p.fill;
+  if (p.stroke !== undefined) n.stroke = p.stroke;
+  if (p.strokeWidth !== undefined) n.strokeWidth = p.strokeWidth;
   return n;
 };
 
@@ -238,7 +297,7 @@ function make(kind: Kind, props: HostProps, text?: string): Instance {
   return inst;
 }
 
-const kinds = new Set<string>(["text", "image", "scroll", "meter", "playhead"]);
+const kinds = new Set<string>(["text", "image", "scroll", "meter", "playhead", "path"]);
 const kindOf = (type: string): Kind => (kinds.has(type) ? (type as Kind) : "view");
 
 let priority = 32; // DefaultEventPriority
@@ -332,7 +391,7 @@ export function sync(fn: () => void): void {
 }
 
 function call(e: NativeEvent, box: Box): boolean {
-  const fn = live.get(box.id)?.props[names[e.type]];
+  const fn = e.type === "resize" ? undefined : live.get(box.id)?.props[names[e.type]];
   if (!fn) return false;
   fn({ ...e, target: box, locationX: e.x - box.x, locationY: e.y - box.y, inside: e.hits?.includes(box.id) ?? false });
   return true;
@@ -346,6 +405,11 @@ export function dispatch(events: NativeEvent[]): void {
   // One flush per event, so the next event's handlers see the props the
   // last one rendered.
   for (const e of events) {
+    if (e.type === "resize") {
+      // The window's size, for breakpoint classes: no node handles it.
+      sync(() => setViewport(e.x, e.y));
+      continue;
+    }
     sync(() => {
       if (direct.has(e.type)) e.path.forEach((b) => call(e, b));
       else e.path.some((b) => call(e, b));

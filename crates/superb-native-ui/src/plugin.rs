@@ -1,31 +1,37 @@
-//! Embedding a `@superb/react` editor inside a VST3 plugin (`IPlugView`).
+//! A `@superb/react` editor inside a plugin (VST3 `IPlugView`, Audio Unit
+//! CocoaUI, CLAP `gui`).
 //!
-//! A plugin crate enables `superb-native-ui` with feature `vst3` and wires
-//! `export_vst3!` with one 3-line factory function:
+//! A plugin crate enables `superb-native-ui` with the formats it ships
+//! (`vst3`, `au`, `clap`) and hands `export_plugin!` one factory function:
 //!
 //! ```ignore
-//! fn editor(host: EditorHost) -> Box<dyn EditorView> {
-//!     superb_native_ui::plugin::editor(host, include_str!("../ui/editor.js"), 420, 220)
+//! pub fn editor(host: EditorHost) -> Box<dyn EditorView> {
+//!     superb_native_ui::plugin::editor(host, superb_native_ui::editor_js!(), 420, 220)
 //! }
-//! export_vst3!(Fx<Drive>, editor = editor);
+//! export_plugin!(Fx<Drive>, editor = editor);
 //! ```
 //!
-//! The editor reuses the exact `@superb/react` `Snapshot` / `Command` /
-//! `HighRate` wire format (a single-track, single-device snapshot on track `0`),
-//! so `DevicePanel`, `Control`, `Knob`, `Fader`, `Meter`, `usePlugin`,
-//! `ThemeProvider` and Tailwind `className` utilities all work identically
-//! inside a VST3 host.
+//! The editor speaks the plugin protocol ([`PluginSnapshot`] in,
+//! [`PluginCommand`] out; `usePlugin`, `useParam`, `<Knob param>`,
+//! `<Presets>`, `<Meter>` in React).
+//!
+//! [`editor_js!`](crate::editor_js) builds the editor's JavaScript into the
+//! plugin. A debug build also remembers where that file is, and runs the
+//! file instead whenever it exists, reloading it each time it changes: with
+//! `bun run dev` rebuilding it in `ui/`, saving reloads the editor inside
+//! the host. `SUPERB_EDITOR_JS`, when set, names the file instead
+//! (`cargo superb dev` sets it and opens the editor with [`dev`]).
 
 use crate::hermes::Engine;
 use crate::window::{self, Content, Input, Reply, Window};
 use crate::{HighRate, Screen, UiEvent};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
-use serde::Deserialize;
-use serde_json::json;
+use std::path::PathBuf;
 use std::ptr::NonNull;
-use std::time::Instant;
-use superb::dsp::editor::{EditorHost, EditorView, ParentWindow};
-use superb::dsp::{Kind, Unit};
+use std::time::{Instant, SystemTime};
+use superb::dsp::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
+use superb::dsp::wire::{PluginCommand, PluginSnapshot};
+use superb::dsp::Processor;
 
 /// Wraps a host [`ParentWindow`] as a [`HasWindowHandle`] for `baseview`.
 struct RawParent(ParentWindow);
@@ -63,54 +69,146 @@ impl<T> MainThread<T> {
     }
 }
 
+/// A built editor: its JavaScript, and in a debug build the file it came
+/// from, to reload. Made by [`editor_js!`](crate::editor_js), or from a
+/// string for an editor that never reloads.
+#[derive(Clone, Copy, Debug)]
+pub struct Bundle {
+    /// The JavaScript, built in.
+    pub js: &'static str,
+    /// The file it was built from, read instead while it exists. `None`
+    /// in release builds.
+    pub file: Option<&'static str>,
+}
+
+impl From<&'static str> for Bundle {
+    fn from(js: &'static str) -> Self {
+        Bundle { js, file: None }
+    }
+}
+
+/// The plugin crate's built editor, `ui/dist/editor.js` (or the path
+/// given, from the crate's folder), as a [`Bundle`]: built into the plugin,
+/// and in a debug build reloaded from the file whenever it changes.
+#[macro_export]
+macro_rules! editor_js {
+    () => {
+        $crate::editor_js!("ui/dist/editor.js")
+    };
+    ($path:literal) => {
+        $crate::plugin::Bundle {
+            js: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path)),
+            file: if cfg!(debug_assertions) {
+                Some(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path))
+            } else {
+                None
+            },
+        }
+    };
+}
+
+/// Where an editor's JavaScript comes from.
+#[derive(Clone)]
+enum Source {
+    /// Built into the plugin.
+    Embedded(&'static str),
+    /// A file, read again whenever it changes (debug builds, `cargo superb dev`).
+    File(PathBuf),
+}
+
+impl Source {
+    /// In a debug build, the file `SUPERB_EDITOR_JS` names, else the
+    /// bundle's own file while it exists; else the built-in JavaScript.
+    fn pick(bundle: Bundle) -> Self {
+        if cfg!(debug_assertions) {
+            if let Some(path) = std::env::var_os("SUPERB_EDITOR_JS") {
+                return Source::File(path.into());
+            }
+            if let Some(file) = bundle.file.filter(|f| std::path::Path::new(f).is_file()) {
+                return Source::File(file.into());
+            }
+        }
+        Source::Embedded(bundle.js)
+    }
+
+    fn read(&self) -> Result<String, String> {
+        match self {
+            Source::Embedded(js) => Ok((*js).to_string()),
+            Source::File(path) => {
+                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+            }
+        }
+    }
+
+    /// When the file last changed.
+    fn stamp(&self) -> Option<SystemTime> {
+        match self {
+            Source::Embedded(_) => None,
+            Source::File(path) => std::fs::metadata(path).and_then(|m| m.modified()).ok(),
+        }
+    }
+}
+
 /// Live Hermes + [`EditorHost`] bridge for one open plugin editor window.
 struct Runtime {
     host: EditorHost,
     js: Engine,
+    source: Source,
+    stamp: Option<SystemTime>,
     revision: u64,
     peaks: [f32; 2],
     last_frame: Instant,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct WireCommand {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    param: Option<WireParam>,
-    #[serde(default)]
-    gesture: Option<WireGesture>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct WireParam {
-    param: u32,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct WireGesture {
-    phase: String,
-    #[serde(default)]
-    value: Option<f32>,
-}
-
 impl Runtime {
-    fn start(host: EditorHost, bundle: &str) -> Result<(Self, Vec<String>), String> {
-        let mut js = Engine::new();
-        js.eval(bundle, "editor.js")?;
-        let revision = host.revision();
-        let snap = snapshot_json(&host);
-        js.call("__superbSnapshot", &snap)?;
-        js.call("__superbTick", "0")?;
+    fn start(host: EditorHost, source: Source) -> Result<(Self, Vec<String>), String> {
+        let stamp = source.stamp();
+        let js = Self::load(&host, &source)?;
         let mut rt = Self {
+            revision: host.revision(),
             host,
             js,
-            revision,
+            source,
+            stamp,
             peaks: [0.0, 0.0],
             last_frame: Instant::now(),
         };
         let reply = rt.settle();
         Ok((rt, reply.commits))
+    }
+
+    /// A fresh engine running the source, handed the plugin as it is now.
+    fn load(host: &EditorHost, source: &Source) -> Result<Engine, String> {
+        let mut js = Engine::new();
+        js.eval(&source.read()?, "editor.js")?;
+        js.call("__superbPlugin", &snapshot_json(host))?;
+        js.call("__superbTick", "0")?;
+        Ok(js)
+    }
+
+    /// When the source file changed, runs it again from scratch: the
+    /// screen is reset and drawn anew. A bundle that fails to load leaves
+    /// the old one running.
+    fn reload(&mut self) -> Vec<String> {
+        let stamp = self.source.stamp();
+        if stamp.is_none() || stamp == self.stamp {
+            return Vec::new();
+        }
+        self.stamp = stamp;
+        match Self::load(&self.host, &self.source) {
+            Ok(js) => {
+                self.js = js;
+                self.revision = self.host.revision();
+                let mut commits = vec![r#"[{"op":"reset"}]"#.to_string()];
+                commits.extend(self.settle().commits);
+                eprintln!("superb: editor reloaded");
+                commits
+            }
+            Err(e) => {
+                eprintln!("superb: the new editor failed to load, keeping the old one: {e}");
+                Vec::new()
+            }
+        }
     }
 
     fn events(&mut self, events: &[UiEvent]) -> Reply {
@@ -123,11 +221,15 @@ impl Runtime {
     }
 
     fn tick(&mut self, ms: u32) -> Reply {
+        let reloaded = self.reload();
         if let Err(e) = self.js.call("__superbTick", &ms.to_string()) {
             eprintln!("plugin editor tick failed: {e}");
         }
         self.sync_from_host();
         let mut reply = self.settle();
+        if !reloaded.is_empty() {
+            reply.commits.splice(0..0, reloaded);
+        }
         self.attach_meters(&mut reply, ms as f32);
         reply
     }
@@ -144,12 +246,12 @@ impl Runtime {
         reply
     }
 
+    /// The host changed a value (automation, a preset): React hears of it.
     fn sync_from_host(&mut self) {
         let rev = self.host.revision();
         if rev != self.revision {
             self.revision = rev;
-            let snap = snapshot_json(&self.host);
-            if let Err(e) = self.js.call("__superbSnapshot", &snap) {
+            if let Err(e) = self.js.call("__superbPlugin", &snapshot_json(&self.host)) {
                 eprintln!("plugin editor snapshot sync failed: {e}");
             }
         }
@@ -168,6 +270,7 @@ impl Runtime {
         if self.peaks[0] > 0.0 || self.peaks[1] > 0.0 {
             reply.animate = true;
         }
+        // Meter 0 is the plugin's output: what `<Meter />` shows in an editor.
         reply.high_rate = Some(HighRate {
             playing: false,
             beats: 0.0,
@@ -175,6 +278,8 @@ impl Runtime {
         });
     }
 
+    /// Takes what React drew and sent; carries out its commands, handing it
+    /// the plugin again after each that changed something.
     fn settle(&mut self) -> Reply {
         let mut commits = Vec::new();
         let mut animate = false;
@@ -185,20 +290,19 @@ impl Runtime {
             if out.sent.is_empty() {
                 break;
             }
-            let mut applied = false;
+            let mut changed = false;
             for json in &out.sent {
-                if let Ok(parsed) = serde_json::from_str::<WireCommand>(json) {
-                    applied |= apply_command(&self.host, &parsed);
+                match serde_json::from_str::<PluginCommand>(json) {
+                    Ok(command) => changed |= self.host.apply(&command),
+                    Err(e) => eprintln!("plugin editor sent an unknown command ({e}): {json}"),
                 }
             }
-            if applied {
-                self.revision = self.host.revision();
-                let snap = snapshot_json(&self.host);
-                let _ = self.js.call("__superbSnapshot", &snap);
-                let _ = self.js.call("__superbTick", "0");
-            } else {
+            if !changed {
                 break;
             }
+            self.revision = self.host.revision();
+            let _ = self.js.call("__superbPlugin", &snapshot_json(&self.host));
+            let _ = self.js.call("__superbTick", "0");
         }
         Reply {
             commits,
@@ -208,113 +312,17 @@ impl Runtime {
     }
 }
 
-/// Applies one `@superb/react` command JSON to [`EditorHost`].
-pub(crate) fn apply_command(host: &EditorHost, cmd: &WireCommand) -> bool {
-    if cmd.kind != "param" {
-        return false;
-    }
-    let (Some(param), Some(gesture)) = (&cmd.param, &cmd.gesture) else {
-        return false;
-    };
-    match gesture.phase.as_str() {
-        "begin" => {
-            host.begin_edit(param.param);
-            false
-        }
-        "perform" => {
-            if let Some(v) = gesture.value {
-                host.perform_edit(param.param, v);
-                true
-            } else {
-                false
-            }
-        }
-        "end" => {
-            host.end_edit(param.param);
-            false
-        }
-        _ => false,
-    }
-}
-
-/// Builds a `@superb/react` `Snapshot` JSON representing this plugin instance
-/// as track `0` with one device whose controls are the plugin's parameters.
+/// The plugin as the editor sees it, as JSON ([`PluginSnapshot`]).
 pub fn snapshot_json(host: &EditorHost) -> String {
-    let info = host.info();
-    let values = host.values();
-    let controls: Vec<_> = host
-        .params()
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let id = i as u32;
-            let value = values.get(i).copied().unwrap_or(p.default);
-            json!({
-                "param": { "kind": "plugin", "insert": 0, "param": id },
-                "label": p.name,
-                "min": p.min,
-                "max": p.max,
-                "value": value,
-                "unit": p.unit.label(),
-                "log": p.unit == Unit::Hz,
-                "display": host.display(id, value),
-            })
-        })
-        .collect();
-    let track_kind = match info.kind {
-        Kind::Instrument => "instrument",
-        Kind::Effect => "audio",
-    };
-    let detail = if info.vendor.is_empty() {
-        info.version.to_string()
-    } else {
-        format!("{} · {}", info.vendor, info.version)
-    };
-    json!({
-        "revision": host.revision(),
-        "transport": {
-            "playing": false,
-            "recording": false,
-            "looping": false,
-            "click": false,
-            "tempo": 120.0,
-            "meter": [4, 4],
-            "beats": 0.0,
-            "position": "1.1.1",
-        },
-        "tracks": [{
-            "id": 0,
-            "name": info.name,
-            "kind": track_kind,
-            "index": 0,
-            "colour": null,
-            "mute": false,
-            "solo": false,
-            "arm": false,
-            "volumeDb": 0.0,
-            "pan": 0.0,
-        }],
-        "clips": [],
-        "devices": [{
-            "track": 0,
-            "devices": [{
-                "insert": null,
-                "plugin": true,
-                "name": info.name,
-                "on": true,
-                "detail": detail,
-                "controls": controls,
-            }],
-        }],
-    })
-    .to_string()
+    let snapshot: PluginSnapshot = host.snapshot();
+    serde_json::to_string(&snapshot).unwrap_or_else(|_| "null".into())
 }
 
 /// An [`EditorView`] running a `@superb/react` bundle in Hermes inside a
 /// parented `baseview` + `vello` child view.
 pub struct ReactEditor {
     host: EditorHost,
-    bundle: &'static str,
+    source: Source,
     size: (u32, u32),
     resizable: bool,
     bounds: ((u32, u32), (u32, u32)),
@@ -336,24 +344,7 @@ impl EditorView for ReactEditor {
 
     fn attach(&mut self, parent: ParentWindow) -> Result<(), String> {
         self.detach();
-        let (rt, commits) = Runtime::start(self.host.clone(), self.bundle)?;
-        let mut screen = Screen::default();
-        for c in &commits {
-            screen.commit(c)?;
-        }
-        let mut rt = MainThread(rt);
-        let handler: window::Handler = Box::new(move |input| {
-            let rt = rt.get();
-            match input {
-                Input::Events(events) => rt.events(events),
-                Input::Tick => rt.tick(100),
-                Input::Frame => rt.frame(),
-            }
-        });
-        let content = Content {
-            screen,
-            handler: Some(handler),
-        };
+        let content = self.content()?;
         let win = window::embed(
             &RawParent(parent),
             f64::from(self.size.0),
@@ -380,6 +371,41 @@ impl EditorView for ReactEditor {
             ));
         }
     }
+
+    fn run_standalone(&mut self, title: &str) -> Result<(), String> {
+        let content = self.content()?;
+        window::standalone(
+            title,
+            f64::from(self.size.0),
+            f64::from(self.size.1),
+            content,
+            None,
+        )
+    }
+}
+
+impl ReactEditor {
+    /// The editor's screen and the handler that runs its React.
+    fn content(&self) -> Result<Content, String> {
+        let (rt, commits) = Runtime::start(self.host.clone(), self.source.clone())?;
+        let mut screen = Screen::default();
+        for c in &commits {
+            screen.commit(c)?;
+        }
+        let mut rt = MainThread(rt);
+        let handler: window::Handler = Box::new(move |input| {
+            let rt = rt.get();
+            match input {
+                Input::Events(events) => rt.events(events),
+                Input::Tick => rt.tick(100),
+                Input::Frame => rt.frame(),
+            }
+        });
+        Ok(Content {
+            screen,
+            handler: Some(handler),
+        })
+    }
 }
 
 impl Drop for ReactEditor {
@@ -388,16 +414,17 @@ impl Drop for ReactEditor {
     }
 }
 
-/// Creates a fixed-size `@superb/react` VST3 editor view.
+/// A fixed-size `@superb/react` editor running `bundle`
+/// ([`editor_js!`](crate::editor_js), or the JavaScript as a string).
 pub fn editor(
     host: EditorHost,
-    bundle: &'static str,
+    bundle: impl Into<Bundle>,
     width: u32,
     height: u32,
 ) -> Box<dyn EditorView> {
     Box::new(ReactEditor {
         host,
-        bundle,
+        source: Source::pick(bundle.into()),
         size: (width, height),
         resizable: false,
         bounds: ((width, height), (width, height)),
@@ -405,10 +432,11 @@ pub fn editor(
     })
 }
 
-/// Creates a resizable `@superb/react` VST3 editor view with logical size bounds.
+/// A resizable `@superb/react` editor, between `min` and `max` logical
+/// pixels.
 pub fn editor_resizable(
     host: EditorHost,
-    bundle: &'static str,
+    bundle: impl Into<Bundle>,
     width: u32,
     height: u32,
     min: (u32, u32),
@@ -416,12 +444,27 @@ pub fn editor_resizable(
 ) -> Box<dyn EditorView> {
     Box::new(ReactEditor {
         host,
-        bundle,
+        source: Source::pick(bundle.into()),
         size: (width, height),
         resizable: true,
         bounds: (min, max),
         window: None,
     })
+}
+
+/// `cargo superb dev`: plugin `P`'s editor in a window of its own, with a
+/// `P` playing a test signal behind it ([`EditorHost::preview`]) so its
+/// meters move and its knobs are heard. With `SUPERB_EDITOR_JS` set (as
+/// `cargo superb dev` does) it reloads the editor whenever the file
+/// changes. Call it from the plugin crate's `examples/dev.rs`.
+pub fn dev<P: Processor + Default + 'static>(make: EditorFactory) {
+    let host = EditorHost::preview::<P>();
+    let title = format!("{} (dev)", host.info().name);
+    let mut view = make(host);
+    if let Err(e) = view.run_standalone(&title) {
+        eprintln!("superb dev: {e}");
+        std::process::exit(1);
+    }
 }
 
 #[cfg(all(test, feature = "vst3"))]
@@ -430,7 +473,29 @@ mod tests {
     use std::ffi::c_void;
     use std::sync::Mutex;
     use superb::dsp::vst3::{factory_with_editor, EditorHost, EditorView};
-    use superb::dsp::{Effect, Fx, Info, Lowpass, Param, Params};
+    use superb::dsp::{Effect, Fx, Info, Lowpass, Param, Params, Preset};
+
+    /// Drive UI's built editor, built first when it is not there (with Bun).
+    fn drive_ui_bundle() -> String {
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/plugins/drive-ui/ui");
+        let built = ui.join("dist/editor.js");
+        if !built.is_file() {
+            let run = |args: &[&str]| {
+                std::process::Command::new("bun")
+                    .args(args)
+                    .current_dir(&ui)
+                    .status()
+                    .is_ok_and(|s| s.success())
+            };
+            assert!(
+                run(&["install"]) && run(&["run", "build"]),
+                "building {} needs Bun (https://bun.sh)",
+                built.display()
+            );
+        }
+        std::fs::read_to_string(&built).expect("the built editor")
+    }
 
     #[derive(Default)]
     struct TestDrive {
@@ -439,9 +504,14 @@ mod tests {
 
     impl Effect for TestDrive {
         const PARAMS: &[Param] = &[
-            Param::db("Drive", 12.0).range(0.0, 36.0),
-            Param::hz("Tone", 6_000.0).range(400.0, 18_000.0),
-            Param::db("Output", -3.0).range(-24.0, 6.0),
+            Param::db("Drive", 12.0).range(0.0, 36.0).id("drive"),
+            Param::hz("Tone", 6_000.0).range(400.0, 18_000.0).id("tone"),
+            Param::db("Output", -3.0).range(-24.0, 6.0).id("output"),
+        ];
+        const PRESETS: &[Preset] = &[
+            Preset::new("Warm", &[("drive", 6.0), ("tone", 4_000.0)]),
+            Preset::new("Bright", &[("drive", 14.0), ("tone", 14_000.0)]),
+            Preset::new("Fuzz", &[("drive", 32.0), ("output", -9.0)]),
         ];
 
         fn info() -> Info {
@@ -510,12 +580,9 @@ mod tests {
         let host = CAPTURED_HOST.lock().unwrap().take().expect("host captured");
 
         // Load the real Drive UI React editor bundle into Hermes.
-        let bundle_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/plugins/drive-ui/ui/editor.js");
-        let bundle = std::fs::read_to_string(&bundle_path)
-            .expect("examples/plugins/drive-ui/ui/editor.js should be bundled");
-
-        let (mut rt, commits) = Runtime::start(host.clone(), &bundle).expect("Runtime::start");
+        let bundle = drive_ui_bundle();
+        let source = Source::Embedded(Box::leak(bundle.into_boxed_str()));
+        let (mut rt, commits) = Runtime::start(host.clone(), source).expect("Runtime::start");
         let mut screen = Screen::default();
         screen.resize(420.0, 200.0, 2.0);
         for c in &commits {
@@ -527,46 +594,24 @@ mod tests {
             screen.tree.len()
         );
 
-        // Verify UI -> host parameter gesture through apply_command.
+        // UI -> host: one gesture through the typed protocol.
         let rev_before = host.revision();
-        assert!(!apply_command(
-            &host,
-            &WireCommand {
-                kind: "param".into(),
-                param: Some(WireParam { param: 0 }),
-                gesture: Some(WireGesture {
-                    phase: "begin".into(),
-                    value: None,
-                }),
-            }
-        ));
-        assert!(apply_command(
-            &host,
-            &WireCommand {
-                kind: "param".into(),
-                param: Some(WireParam { param: 0 }),
-                gesture: Some(WireGesture {
-                    phase: "perform".into(),
-                    value: Some(24.0),
-                }),
-            }
-        ));
-        assert!(!apply_command(
-            &host,
-            &WireCommand {
-                kind: "param".into(),
-                param: Some(WireParam { param: 0 }),
-                gesture: Some(WireGesture {
-                    phase: "end".into(),
-                    value: None,
-                }),
-            }
-        ));
+        assert!(!host.apply(&PluginCommand::Begin { index: 0 }));
+        assert!(host.apply(&PluginCommand::Set {
+            index: 0,
+            value: 24.0
+        }));
+        assert!(!host.apply(&PluginCommand::End { index: 0 }));
         assert!(host.revision() > rev_before);
         assert_eq!(host.value(0), Some(24.0));
+        // A preset changes every value it names.
+        assert!(host.apply(&PluginCommand::Preset { index: 2 }));
+        assert_eq!(host.value(0), Some(32.0));
+        assert_eq!(host.snapshot().preset, Some(2));
 
         // Verify host -> UI automation sync: setParamNormalized updates React on next tick.
-        assert_eq!(unsafe { controller.setParamNormalized(1, 0.5) }, 0);
+        let tone = TestDrive::PARAMS[1].host_id();
+        assert_eq!(unsafe { controller.setParamNormalized(tone, 0.5) }, 0);
         let reply = rt.tick(100);
         for c in &reply.commits {
             screen.commit(c).expect("sync commit");

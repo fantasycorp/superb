@@ -501,12 +501,13 @@ fn build(
                 .as_ref()
                 .and_then(|s| extra.images.get(s))
                 .copied()
+                .map(|(w, h)| (w, h / node.props.frames.unwrap_or(1).max(1) as f32))
                 .unwrap_or((0.0, 0.0));
             taffy
                 .new_leaf_with_context(style, Some(Measure::Image(size.0, size.1)))
                 .expect("leaf")
         }
-        Kind::View | Kind::Scroll | Kind::Meter | Kind::Playhead => {
+        Kind::View | Kind::Scroll | Kind::Meter | Kind::Playhead | Kind::Path => {
             let kids: Vec<NodeId> = node
                 .children
                 .iter()

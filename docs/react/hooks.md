@@ -130,44 +130,9 @@ bars, ruler ticks, and hit-testing match pixel-for-pixel:
 - `hit(lanes, snapshot, point)` (also `geometry.hit`) — returns `ruler`, `header`, `clip`, `lane`, or `nothing`
 - `ClipDrag` — stateful clip-drag calculator used by `useClipDrag`
 
-## VST3 & Audio Unit Plugin Editors
+## Plugin editors
 
-### `usePlugin()` & `usePluginParam(nameOrIndex)`
-
-Inside a VST3 plugin editor, the plugin's parameters are exposed as track `0`'s first device:
-
-- `usePlugin()` returns `DeviceState | null` (`null` before the initial snapshot arrives).
-- `usePluginParam(nameOrIndex)` returns one `ControlState | undefined` looked up by parameter label or 0-based index.
-
-### Wiring a VST3 + AU Plugin in Rust
-
-A plugin crate exports VST3 and macOS Audio Unit v2 from the same processor and editor with `export_vst3!` and `export_au!`. Core `superb` stays free of UI dependencies; `superb-native-ui` (features `vst3` / `au`) implements `EditorView`:
-
-```rust
-fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb_native_ui::plugin::editor(host, include_str!("../ui/editor.js"), 420, 200)
-}
-export_vst3!(Fx<DriveUi>, editor = editor);
-export_au!(Fx<DriveUi>, editor = editor);
-```
-
-The React editor reuses `Control`, `DevicePanel`, `Meter`, `ThemeProvider`, and Tailwind utilities:
-
-```tsx
-function DriveEditor() {
-  const plugin = usePlugin();
-  if (!plugin) return null;
-  return (
-    <ThemeProvider theme={themes.hardware}>
-      <View className="flex-1 flex-row items-center justify-between p-4 bg-background">
-        <View className="flex-row gap-4">
-          {plugin.controls.map((c, i) => <Control key={i} control={c} size={46} />)}
-        </View>
-        <Meter track={0} className="h-[112px]" />
-      </View>
-    </ThemeProvider>
-  );
-}
-```
-
-Knob drags emit VST3 `beginEdit` / `performEdit` / `endEdit` gestures; host automation and preset loads sync back automatically; stereo output peaks feed `<Meter track={0} />` at 60 fps without React re-renders. See `examples/plugins/drive-ui`.
+A plugin's editor reads the plugin with `usePlugin()`, `useParam(key)` and
+`usePresets()`, and edits it with `<Knob param>`, `<ParamControl>`,
+`<Presets>` or a `useParam` of its own (`begin`, `set`, `end`). See
+[Build and Ship a Plugin](plugins.md).
