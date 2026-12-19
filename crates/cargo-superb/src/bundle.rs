@@ -8,7 +8,9 @@ use std::process::Command;
 use serde::Deserialize;
 
 use crate::plugin::Info;
-use crate::{check, on_path, run_checked, run_quiet, Options, Result};
+#[cfg(target_os = "macos")]
+use crate::run_quiet;
+use crate::{check, on_path, run_checked, Options, Result};
 
 /// One bundle made.
 pub struct Made {
@@ -442,19 +444,35 @@ fn rpaths(binary: &Path) -> Result<Vec<String>> {
     Ok(paths)
 }
 
-/// Removes every absolute (build-machine) rpath from `binary`. A linker can
-/// record the same path twice, and Xcode's `install_name_tool` refuses a
-/// repeated `-delete_rpath`, so each entry gets its own call.
+/// Removes every absolute (build-machine) rpath from `binary`.
+///
+/// `otool` lists a universal binary's rpaths once per architecture, and one
+/// `-delete_rpath` removes a path from every architecture, so each distinct
+/// path is deleted once per round; a path the linker recorded twice in one
+/// architecture goes in a later round.
 #[cfg(target_os = "macos")]
 fn drop_build_rpaths(binary: &Path) -> Result<()> {
-    for old in rpaths(binary)? {
-        if old.starts_with('/') {
+    for _ in 0..8 {
+        let mut left: Vec<String> = rpaths(binary)?
+            .into_iter()
+            .filter(|p| p.starts_with('/'))
+            .collect();
+        left.sort();
+        left.dedup();
+        if left.is_empty() {
+            return Ok(());
+        }
+        for old in left {
             let mut tool = Command::new("install_name_tool");
             tool.arg("-delete_rpath").arg(&old).arg(binary);
             run_checked(&mut tool, "install_name_tool")?;
         }
     }
-    Ok(())
+    Err(format!(
+        "{}: build-machine rpaths would not go away",
+        binary.display()
+    )
+    .into())
 }
 
 /// Makes `binary` self-contained: drops build-machine rpaths and its build
@@ -677,6 +695,44 @@ pub fn dev(opts: &Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A universal library lists its rpath once per architecture, and the
+    /// linker can record one path twice: every copy must go.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn build_rpaths_leave_a_universal_library() {
+        let dir = std::env::temp_dir().join(format!("superb-rpath-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("empty.c");
+        std::fs::write(&src, "int superb_rpath_probe(void) { return 0; }\n").unwrap();
+        let lib = dir.join("libprobe.dylib");
+        let built = Command::new("clang")
+            .args(["-dynamiclib", "-arch", "arm64", "-arch", "x86_64"])
+            .args([
+                "-Wl,-rpath,/opt/superb/build",
+                "-Wl,-rpath,/opt/superb/build",
+            ])
+            .args(["-Wl,-rpath,@loader_path"])
+            .arg("-o")
+            .arg(&lib)
+            .arg(&src)
+            .status();
+        if !built.is_ok_and(|s| s.success()) {
+            eprintln!("skipped: clang cannot build a universal library here");
+            return;
+        }
+        assert!(rpaths(&lib)
+            .unwrap()
+            .iter()
+            .any(|p| p == "/opt/superb/build"));
+        drop_build_rpaths(&lib).unwrap();
+        let left = rpaths(&lib).unwrap();
+        assert!(
+            !left.is_empty() && left.iter().all(|p| p == "@loader_path"),
+            "{left:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn an_audio_unit_plist_carries_its_codes_and_vendor() {
