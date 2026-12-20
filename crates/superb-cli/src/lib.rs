@@ -47,10 +47,12 @@ BUNDLE AND INSTALL OPTIONS
                        build folder, usually <DIR>/target/bundles)
   --no-check           skip loading each bundle back and playing it
 
-NEW OPTIONS
+PLUGIN NEW OPTIONS
   --instrument         a synth that plays MIDI notes (default: an effect)
   --vendor NAME        the maker name DAWs show and group the plugin under
                        (default: \"Your Company\"; change it before shipping)
+  --superb-path PATH   use a local checkout of Superb instead of the one on
+                       GitHub (for working on Superb itself)
 
 DIR is a plugin crate (default: the current folder). A crate with a ui/
 folder holding a package.json gets its React editor built first.
