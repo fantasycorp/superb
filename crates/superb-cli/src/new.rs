@@ -1,4 +1,5 @@
-//! `cargo superb new`: a plugin crate that bundles as it is.
+//! `cargo superb plugin new`: a plugin crate with a React editor that
+//! bundles as it is.
 
 use std::path::{Path, PathBuf};
 
@@ -41,7 +42,7 @@ impl Source {
     }
 }
 
-/// `cargo superb new NAME [--instrument] [--ui] [--vendor NAME] [--superb-path PATH]`.
+/// `cargo superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]`.
 /// A display name as a crate name: lower case, words joined by `-`. None
 /// when it has no letters or starts with something else.
 fn package_name(shown: &str) -> Option<String> {
@@ -65,7 +66,7 @@ pub fn run(opts: &Options) -> Result<()> {
     let name = opts
         .positional
         .first()
-        .ok_or("name the plugin: cargo superb new \"Tape Drive\"")?;
+        .ok_or("name the plugin: cargo superb plugin new \"Tape Drive\"")?;
     // "Tape Drive" is the name hosts show; tape-drive the crate and folder.
     let given = PathBuf::from(name);
     let shown = given
@@ -75,7 +76,7 @@ pub fn run(opts: &Options) -> Result<()> {
         .trim()
         .to_string();
     let package = package_name(&shown).ok_or(
-        "a plugin name needs letters, and starts with one: cargo superb new \"Tape Drive\"",
+        "a plugin name needs letters, and starts with one: cargo superb plugin new \"Tape Drive\"",
     )?;
     let dir = given.with_file_name(&package);
     if dir.exists() {
@@ -86,7 +87,6 @@ pub fn run(opts: &Options) -> Result<()> {
         None => Source::Git,
     };
     let instrument = opts.flag("--instrument");
-    let ui = opts.flag("--ui");
     let vendor = opts.value("--vendor").unwrap_or("Your Company");
     let title = if shown == package {
         title_case(&package)
@@ -97,21 +97,20 @@ pub fn run(opts: &Options) -> Result<()> {
     let lib = package.replace('-', "_");
 
     std::fs::create_dir_all(dir.join("src"))?;
-    std::fs::write(dir.join("Cargo.toml"), cargo_toml(&package, &source, ui))?;
+    std::fs::write(dir.join("Cargo.toml"), cargo_toml(&package, &source))?;
     std::fs::write(
         dir.join("src/lib.rs"),
-        lib_rs(&ty, &title, vendor, &lib, instrument, ui),
+        lib_rs(&ty, &title, vendor, &lib, instrument),
     )?;
     std::fs::write(dir.join(".gitignore"), "/target\nnode_modules/\nui/dist/\n")?;
-    if ui {
-        std::fs::create_dir_all(dir.join("ui"))?;
-        std::fs::create_dir_all(dir.join("examples"))?;
-        std::fs::write(dir.join("examples/dev.rs"), dev_rs(&ty, &lib, instrument))?;
-        std::fs::write(dir.join("ui/package.json"), package_json(&package, &source))?;
-        std::fs::write(dir.join("ui/tsconfig.json"), TSCONFIG)?;
-        std::fs::write(dir.join("ui/editor.tsx"), editor_tsx(instrument))?;
-        std::fs::write(dir.join("ui/params.gen.ts"), params_ts(instrument))?;
-    }
+    // Every plugin gets a React editor in ui/.
+    std::fs::create_dir_all(dir.join("ui"))?;
+    std::fs::create_dir_all(dir.join("examples"))?;
+    std::fs::write(dir.join("examples/dev.rs"), dev_rs(&ty, &lib, instrument))?;
+    std::fs::write(dir.join("ui/package.json"), package_json(&package, &source))?;
+    std::fs::write(dir.join("ui/tsconfig.json"), TSCONFIG)?;
+    std::fs::write(dir.join("ui/editor.tsx"), editor_tsx(instrument))?;
+    std::fs::write(dir.join("ui/params.gen.ts"), params_ts(instrument))?;
     println!(
         "Made {} ({}).",
         dir.display(),
@@ -122,10 +121,8 @@ pub fn run(opts: &Options) -> Result<()> {
         }
     );
     println!("  cd {} && cargo superb bundle", dir.display());
-    if ui {
-        println!("  cargo superb dev     the editor in a window, reloading on save");
-        println!("  (React editors run on Hermes: cargo superb setup, once per machine)");
-    }
+    println!("  cargo superb dev     the editor in a window, reloading on save");
+    println!("  (React editors run on Hermes: cargo superb setup, once per machine)");
     Ok(())
 }
 
@@ -147,15 +144,11 @@ fn type_name(package: &str) -> String {
     title_case(package).replace(' ', "")
 }
 
-fn cargo_toml(package: &str, source: &Source, ui: bool) -> String {
-    let native = if ui {
-        format!(
-            "superb-ui = {{ {}, features = [\"vst3\", \"au\", \"clap\"] }}\n",
-            source.rust("superb-ui")
-        )
-    } else {
-        String::new()
-    };
+fn cargo_toml(package: &str, source: &Source) -> String {
+    let ui = format!(
+        "superb-ui = {{ {}, features = [\"vst3\", \"au\", \"clap\"] }}\n",
+        source.rust("superb-ui")
+    );
     format!(
         r#"[package]
 name = "{package}"
@@ -169,7 +162,7 @@ crate-type = ["cdylib", "lib"]
 
 [dependencies]
 superb = {{ {}, default-features = false, features = ["vst3-export", "au-export", "clap-export"] }}
-{native}
+{ui}
 [profile.release]
 lto = "thin"
 "#,
@@ -177,25 +170,20 @@ lto = "thin"
     )
 }
 
-fn lib_rs(ty: &str, title: &str, vendor: &str, lib: &str, instrument: bool, ui: bool) -> String {
+fn lib_rs(ty: &str, title: &str, vendor: &str, lib: &str, instrument: bool) -> String {
     let id = format!(
         "com.{}.{lib}",
         vendor
             .to_lowercase()
             .replace(|c: char| !c.is_ascii_alphanumeric(), "")
     );
-    let editor = if ui {
-        r#"
+    let editor = r#"
 /// The React editor in `ui/`, built by `cargo superb bundle` (and rebuilt
 /// on save by `cargo superb dev`).
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
     superb_ui::plugin::editor(host, superb_ui::editor_js!(), 420, 220)
 }
-"#
-    } else {
-        ""
-    };
-    let export_args = if ui { ", editor = editor" } else { "" };
+"#;
     if instrument {
         format!(
             r#"//! {title}: a synth. `cargo superb bundle` builds VST3, Audio Unit and
@@ -238,7 +226,7 @@ impl Voice for Voice1 {{
 /// Eight voices.
 pub type {ty} = Poly<Voice1, 8>;
 {editor}
-export_plugin!({ty}{export_args});
+export_plugin!({ty}, editor = editor);
 "#
         )
         .replace("Voice1", &format!("{ty}Voice"))
@@ -287,7 +275,7 @@ impl Effect for {ty}Effect {{
 /// The effect as a plugin.
 pub type {ty} = Fx<{ty}Effect>;
 {editor}
-export_plugin!({ty}{export_args});
+export_plugin!({ty}, editor = editor);
 "#
         )
     }
@@ -419,11 +407,10 @@ mod tests {
 
     #[test]
     fn a_crate_with_an_editor_depends_on_the_renderer() {
-        let toml = cargo_toml("x", &Source::Git, true);
+        let toml = cargo_toml("x", &Source::Git);
         assert!(toml.contains("superb-ui = { git"));
         assert!(toml.contains("crate-type = [\"cdylib\", \"lib\"]"));
-        assert!(!cargo_toml("x", &Source::Git, false).contains("superb-ui"));
-        let rs = lib_rs("Drive", "Drive", "Acme Audio", "drive", false, true);
+        let rs = lib_rs("Drive", "Drive", "Acme Audio", "drive", false);
         assert!(rs.contains("export_plugin!(Drive, editor = editor);"));
         assert!(rs.contains("\"com.acmeaudio.drive\""));
     }

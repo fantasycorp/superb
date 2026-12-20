@@ -19,15 +19,17 @@ Hermes for both Apple silicon and Intel.
 ## A new plugin
 
 ```sh
-cargo superb new "Tape Drive" --ui --vendor "Acme Audio"
+cargo superb plugin new "Tape Drive" --vendor "Acme Audio"
 cd tape-drive
 cargo superb dev       # the editor in a window, reloaded on every save
 cargo superb bundle    # Tape Drive.vst3, .component and .clap in target/bundles
 cargo superb install   # copies them where hosts look, then runs auval
 ```
 
-`new` takes `--instrument` for a synth instead of an effect. Without `--ui`
-the plugin has no editor and hosts draw their own sliders.
+`--instrument` makes a synth instead of an effect. `--vendor` is the maker
+name DAWs show and group the plugin under (and the start of its id,
+`com.acmeaudio.tape_drive`); leave it out and it is "Your Company", to
+change before you ship.
 
 What it makes:
 

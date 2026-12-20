@@ -6,7 +6,7 @@ loading it in a DAW.
 ```sh
 cargo install --git https://github.com/fantasycorp/superb superb-cli
 cargo superb setup                 # once per machine, for React editors
-cargo superb new "My Plugin" --ui  # a plugin with a React editor
+cargo superb plugin new "My Plugin"  # a plugin with a React editor
 cd my-plugin
 cargo superb dev                   # the editor in a window, reloading on save
 cargo superb bundle                # VST3, Audio Unit and CLAP bundles

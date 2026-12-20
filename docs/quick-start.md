@@ -30,7 +30,7 @@ the words.
 | a plugin on a track | `plugin::scan`, then `insert::add(.., Effect::Plugin(..))`; `plugin::params`, `param`, `value`, `missing` | [plugin](flows/plugin.ref.md) |
 | an instrument plugin on a MIDI track | `track::instrument(.., Instrument::Plugin(..))`; `track::instrument_plugin_params` | [track](flows/track.ref.md) |
 | a sound you wrote with `dsp` on a track | `plugin::processor::<Fx<MyEffect>>()` or `::<Poly<MyVoice, 8>>()`, then `insert::add` or `track::instrument` with it | [plugin](flows/plugin.ref.md) |
-| a plugin to sell (VST3, AU, CLAP) | `export_plugin!` in its own crate; `cargo superb new`, `dev`, `bundle` | [plugins](react/plugins.md) |
+| a plugin to sell (VST3, AU, CLAP) | `export_plugin!` in its own crate; `cargo superb plugin new`, `dev`, `bundle` | [plugins](react/plugins.md) |
 | play notes from code | `midi::play_note`, `release_note`, `send` | [midi](flows/midi.ref.md) |
 | a hardware keyboard | `devices::midi_inputs`, `midi::connect_input` | [devices](flows/devices.ref.md), [midi](flows/midi.ref.md) |
 | record | `record::start`, `punch_in`, `punch_out`, `collect`, `stop` | [record](flows/record.ref.md) |

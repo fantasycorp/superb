@@ -2,7 +2,7 @@
 //! loads.
 //!
 //! ```text
-//! cargo superb new my-drive [--instrument] [--ui]   a plugin crate to start from
+//! cargo superb plugin new "My Drive" [--instrument]  a plugin crate with a React editor
 //! cargo superb bundle [DIR]                         build, bundle, sign, check
 //! cargo superb install [DIR]                        ... and copy into the plugin folders
 //! cargo superb validate [BUNDLE...]                 load and play, then any validators on PATH
@@ -27,7 +27,7 @@ const HELP: &str = "\
 cargo superb: build, bundle, sign and check Superb plugins
 
 USAGE
-  cargo superb new NAME [--instrument] [--ui] [--vendor NAME] [--superb-path PATH]
+  cargo superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]
   cargo superb bundle [DIR] [OPTIONS]
   cargo superb install [DIR] [OPTIONS]
   cargo superb validate BUNDLE...
@@ -45,6 +45,11 @@ BUNDLE AND INSTALL OPTIONS
   --out DIR            where bundles go (default: bundles/ in the crate's
                        build folder, usually <DIR>/target/bundles)
   --no-check           skip loading each bundle back and playing it
+
+NEW OPTIONS
+  --instrument         a synth that plays MIDI notes (default: an effect)
+  --vendor NAME        the maker name DAWs show and group the plugin under
+                       (default: \"Your Company\"; change it before shipping)
 
 DIR is a plugin crate (default: the current folder). A crate with a ui/
 folder holding a package.json gets its React editor built first.
@@ -70,9 +75,15 @@ fn run(args: Vec<String>) -> Result<()> {
         print!("{HELP}");
         return Ok(());
     };
+    if command == "plugin" {
+        return match rest.split_first() {
+            Some((sub, rest)) if sub == "new" => new::run(&Options::parse(rest)?),
+            _ => Err("cargo superb plugin new NAME makes a plugin; see cargo superb help".into()),
+        };
+    }
     let opts = Options::parse(rest)?;
     match command.as_str() {
-        "new" => new::run(&opts),
+        "new" => Err("it is cargo superb plugin new NAME now".into()),
         "bundle" => bundle::run(&opts).map(|_| ()),
         "install" => {
             let made = bundle::run(&opts)?;

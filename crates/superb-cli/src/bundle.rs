@@ -163,6 +163,7 @@ impl Crate {
         if !cfg!(target_os = "macos") {
             return Err("--universal is for macOS".into());
         }
+        self.ready_for_universal()?;
         let arm = self.build(release, Some("aarch64-apple-darwin"))?;
         let intel = self.build(release, Some("x86_64-apple-darwin"))?;
         let out = self
@@ -181,6 +182,59 @@ impl Crate {
             "lipo",
         )?;
         Ok(lib)
+    }
+}
+
+impl Crate {
+    /// What a universal build needs beyond a normal one: Rust's standard
+    /// library for both Mac architectures (added here with rustup when one
+    /// is missing), and for a React editor, a Hermes built for both.
+    fn ready_for_universal(&self) -> Result<()> {
+        let dir = self.manifest.parent().ok_or("no crate folder")?;
+        let installed = Command::new("rustup")
+            .args(["target", "list", "--installed"])
+            .current_dir(dir)
+            .output()
+            .map_err(|_| "--universal needs rustup, to add Rust for both Mac architectures")?;
+        let installed = String::from_utf8_lossy(&installed.stdout);
+        for target in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+            if !installed.lines().any(|t| t.trim() == target) {
+                println!("Adding Rust for {target} (once per toolchain)");
+                run_checked(
+                    Command::new("rustup")
+                        .args(["target", "add", target])
+                        .current_dir(dir),
+                    "rustup target add",
+                )?;
+            }
+        }
+        if self.ui().is_some() {
+            let lib = hermes_build().join("lib/libhermesvm.dylib");
+            if !lib.is_file() {
+                return Err("the React editor runs on Hermes, which is not built yet: \
+                     run cargo superb setup (once)"
+                    .into());
+            }
+            let archs = Command::new("lipo").arg("-archs").arg(&lib).output();
+            let archs = archs
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default();
+            let both = ["arm64", "x86_64"]
+                .iter()
+                .all(|a| archs.split_whitespace().any(|x| x == *a));
+            if !both {
+                return Err(format!(
+                    "the React editor runs on Hermes, and {} is built for {} only; \
+                     cargo superb setup rebuilds it for Apple silicon and Intel (once)",
+                    lib.display(),
+                    archs.trim()
+                )
+                .into());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -654,9 +708,9 @@ pub fn install(made: &[Made]) -> Result<()> {
 /// reloads whenever it changes.
 pub fn dev(opts: &Options) -> Result<()> {
     let krate = Crate::at(&opts.dir())?;
-    let ui = krate
-        .ui()
-        .ok_or("cargo superb dev needs a React editor in ui/ (cargo superb new NAME --ui)")?;
+    let ui = krate.ui().ok_or(
+        "cargo superb dev needs a React editor in ui/ (cargo superb plugin new NAME makes one)",
+    )?;
     build_ui(&ui)?;
     let mut watch = Command::new("bun")
         .args(["run", "dev"])

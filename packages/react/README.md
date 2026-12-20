@@ -22,7 +22,7 @@ of this up:
 ```sh
 cargo install --git https://github.com/fantasycorp/superb superb-cli
 cargo superb setup                 # once per machine: the Hermes engine
-cargo superb new "My Drive" --ui   # a plugin crate with a React editor in ui/
+cargo superb plugin new "My Drive" # a plugin crate with a React editor in ui/
 cd my-drive && cargo superb dev    # the editor in a window, reloading on save
 ```
 

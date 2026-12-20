@@ -6,7 +6,7 @@ classes; `superb-ui` runs that JavaScript on Hermes, lays it out with
 taffy (flexbox) and parley (text), and draws it with vello on the GPU in
 the window the DAW gives the plugin. No browser and no web view.
 
-A plugin crate made by `cargo superb new --ui` already depends on it:
+A plugin crate made by `cargo superb plugin new` already depends on it:
 
 ```rust
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {

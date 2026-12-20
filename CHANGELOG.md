@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the crate that runs a plugin's React editor; code that named it changes
   `superb_native_ui::` to `superb_ui::`, and plugin crates change their
   dependency to `superb-ui = { git = ... }`. Each has a README.
+- `cargo superb new` is `cargo superb plugin new`, and every plugin it makes
+  has a React editor (`--ui` is gone). `--vendor` stays optional.
+- `cargo superb bundle --universal` adds Rust's Intel and Apple silicon
+  targets with rustup when they are missing, and for a React editor checks
+  that Hermes is built for both before compiling, naming
+  `cargo superb setup` when it is not. CI bundles the React example
+  universal.
 
 ## [0.2.0] - 2026-12-19
 

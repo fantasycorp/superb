@@ -118,7 +118,7 @@ jobs:
       - name: Bundle subtractive
         run: cargo superb bundle examples/plugins/subtractive
       - name: Bundle drive-ui (React editor)
-        run: cargo superb bundle examples/plugins/drive-ui
+        run: cargo superb bundle examples/plugins/drive-ui --universal
       - name: Editor renders
         run: cargo test -p superb-ui --features vst3,au,clap --lib plugin
       - name: pluginval (VST3)
