@@ -114,7 +114,7 @@ export const PROGRAMS: Program[] = [
     id: "plugins",
     label: "Plugins",
     tagline: "Build a VST3, Audio Unit and CLAP plugin in a few lines of code.",
-    install: "cargo install --git https://github.com/fantasycorp/superb cargo-superb",
+    install: "cargo install --git https://github.com/fantasycorp/superb superb-cli",
     source: PLUGIN,
   },
   {

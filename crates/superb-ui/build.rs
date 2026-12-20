@@ -20,7 +20,7 @@ fn hermes() {
         std::env::var("HERMES_BUILD").unwrap_or_else(|_| format!("{home}/.superb/hermes/build"));
     if !std::path::Path::new(&build).join("lib").is_dir() {
         panic!(
-            "feature hermes: no Hermes build at {build}. Run `cargo superb setup` (cargo install --path crates/cargo-superb), or point HERMES_SRC and HERMES_BUILD at a Hermes checkout and its CMake build tree"
+            "feature hermes: no Hermes build at {build}. Run `cargo superb setup` (cargo install --path crates/superb-cli), or point HERMES_SRC and HERMES_BUILD at a Hermes checkout and its CMake build tree"
         );
     }
     cc::Build::new()

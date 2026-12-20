@@ -5,12 +5,12 @@
 
 use superb::bridge::{self, Command, Gesture};
 use superb::prelude::*;
-use superb_native_ui::{Screen, UiEvent};
+use superb_ui::{Screen, UiEvent};
 
 /// What packages/react/src/components.ts's Fader does with the events its
 /// node gets: the value from the pointer's x inside the track.
 fn fader(events: &[UiEvent], node: u32, track: u64, (min, max): (f64, f64)) -> Vec<Command> {
-    let value = |e: &UiEvent, b: &superb_native_ui::Target| {
+    let value = |e: &UiEvent, b: &superb_ui::Target| {
         let t = ((e.x - b.x) / b.w).clamp(0.0, 1.0) as f64;
         min + t * (max - min)
     };

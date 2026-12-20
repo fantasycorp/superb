@@ -1,12 +1,12 @@
 //! A `@fantasycorp/superb` editor inside a plugin (VST3 `IPlugView`, Audio Unit
 //! CocoaUI, CLAP `gui`).
 //!
-//! A plugin crate enables `superb-native-ui` with the formats it ships
+//! A plugin crate enables `superb-ui` with the formats it ships
 //! (`vst3`, `au`, `clap`) and hands `export_plugin!` one factory function:
 //!
 //! ```ignore
 //! pub fn editor(host: EditorHost) -> Box<dyn EditorView> {
-//!     superb_native_ui::plugin::editor(host, superb_native_ui::editor_js!(), 420, 220)
+//!     superb_ui::plugin::editor(host, superb_ui::editor_js!(), 420, 220)
 //! }
 //! export_plugin!(Fx<Drive>, editor = editor);
 //! ```

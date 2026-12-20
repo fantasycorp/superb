@@ -14,11 +14,11 @@ mod live;
 use live::{apply, centre, click, find_text, Live};
 use superb::bridge::{Command, Gesture};
 use superb::state::geometry::Arrangement;
-use superb_native_ui::{HighRate, Kind, Screen};
+use superb_ui::{HighRate, Kind, Screen};
 
 fn bundle() -> Option<String> {
-    let path = std::env::var("SUPERB_REACT_BUNDLE")
-        .unwrap_or_else(|_| "/tmp/superb-native-ui/app.js".into());
+    let path =
+        std::env::var("SUPERB_REACT_BUNDLE").unwrap_or_else(|_| "/tmp/superb-ui/app.js".into());
     if std::path::Path::new(&path).exists() {
         Some(path)
     } else {

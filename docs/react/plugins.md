@@ -8,7 +8,7 @@ does the building, bundling, signing and checking.
 ## Setup, once
 
 ```sh
-cargo install --git https://github.com/fantasycorp/superb cargo-superb
+cargo install --git https://github.com/fantasycorp/superb superb-cli
 cargo superb setup    # builds Hermes, the JavaScript engine editors run in, into ~/.superb/hermes
 ```
 
@@ -79,7 +79,7 @@ impl Effect for TapeDrive {
 }
 
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb_native_ui::plugin::editor(host, superb_native_ui::editor_js!(), 420, 220)
+    superb_ui::plugin::editor(host, superb_ui::editor_js!(), 420, 220)
 }
 
 export_plugin!(Fx<TapeDrive>, editor = editor);

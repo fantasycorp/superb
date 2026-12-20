@@ -1,9 +1,10 @@
 [package]
-name = "superb-native-ui"
+name = "superb-ui"
 version = "0.0.0"
 edition = "2021"
 rust-version = "1.95"
-description = "Spike: Superb's native renderer for React screens (vello, taffy, parley, baseview, Hermes)"
+description = "Runs a Superb plugin's React editor inside the plugin window and draws it natively (Hermes, taffy, parley, vello, baseview)"
+readme = "README.md"
 license = "Apache-2.0 OR MIT"
 publish = false
 

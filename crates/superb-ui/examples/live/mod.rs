@@ -12,8 +12,8 @@
 
 use superb::bridge::{self, Bridge, Command, Event, Frame, Gesture};
 use superb::prelude::*;
-use superb_native_ui::hermes::Engine;
-use superb_native_ui::{HighRate, Kind, Screen, UiEvent};
+use superb_ui::hermes::Engine;
+use superb_ui::{HighRate, Kind, Screen, UiEvent};
 
 /// Commits for the screen, and whether React wants a frame soon.
 pub struct Out {

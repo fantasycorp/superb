@@ -49,12 +49,12 @@ jobs:
         run: cargo test --features vst3,vst3-export,au-export,clap-export,bridge,geometry
       - name: Examples in the docs
         run: cargo test --doc --features hardware,files
-      - name: cargo-superb
-        run: cargo test -p cargo-superb
+      - name: superb-cli
+        run: cargo test -p superb-cli
       - name: Renderer (native and wasm)
         run: |
-          cargo clippy -p superb-native-ui --all-targets -- -D warnings
-          cargo clippy -p superb-native-ui --target wasm32-unknown-unknown --no-default-features --features wasm -- -D warnings
+          cargo clippy -p superb-ui --all-targets -- -D warnings
+          cargo clippy -p superb-ui --target wasm32-unknown-unknown --no-default-features --features wasm -- -D warnings
       - name: Website code samples match the examples
         if: runner.os == 'Linux'
         run: python3 scripts/site_examples.py
@@ -106,9 +106,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.superb/hermes
-          key: hermes-${{ runner.os }}-${{ hashFiles('crates/cargo-superb/src/hermes.sh') }}
+          key: hermes-${{ runner.os }}-${{ hashFiles('crates/superb-cli/src/hermes.sh') }}
       - name: cargo superb
-        run: cargo install --path crates/cargo-superb --locked
+        run: cargo install --path crates/superb-cli --locked
       - name: Hermes
         run: brew install ninja && cargo superb setup
       # Each bundle is loaded back through Superb's own VST3 and CLAP hosts
@@ -120,7 +120,7 @@ jobs:
       - name: Bundle drive-ui (React editor)
         run: cargo superb bundle examples/plugins/drive-ui
       - name: Editor renders
-        run: cargo test -p superb-native-ui --features vst3,au,clap --lib plugin
+        run: cargo test -p superb-ui --features vst3,au,clap --lib plugin
       - name: pluginval (VST3)
         run: |
           curl -sSLo pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip

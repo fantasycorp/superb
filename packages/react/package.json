@@ -47,9 +47,9 @@
   ],
   "scripts": {
     "types:check": "tsc --noEmit",
-    "bundle:hermes": "bun bin/superb-editor.ts build demo/hermes.tsx --out ${OUT:-/tmp/superb-native-ui/app.js}",
+    "bundle:hermes": "bun bin/superb-editor.ts build demo/hermes.tsx --out ${OUT:-/tmp/superb-ui/app.js}",
     "test": "bun test",
-    "build:browser": "mkdir -p /tmp/superb-browser/pkg && cargo build --manifest-path ../../crates/superb-native-ui/Cargo.toml --target wasm32-unknown-unknown --features wasm --release && wasm-bindgen --target web --out-dir /tmp/superb-browser/pkg ../../target/wasm32-unknown-unknown/release/superb_native_ui.wasm && bun bin/superb-editor.ts build demo/browser.tsx --out /tmp/superb-browser/app.js --format esm --external ./pkg/superb_native_ui.js && cp demo/index.html /tmp/superb-browser/index.html"
+    "build:browser": "mkdir -p /tmp/superb-browser/pkg && cargo build --manifest-path ../../crates/superb-ui/Cargo.toml --target wasm32-unknown-unknown --features wasm --release && wasm-bindgen --target web --out-dir /tmp/superb-browser/pkg ../../target/wasm32-unknown-unknown/release/superb_ui.wasm && bun bin/superb-editor.ts build demo/browser.tsx --out /tmp/superb-browser/app.js --format esm --external ./pkg/superb_ui.js && cp demo/index.html /tmp/superb-browser/index.html"
   },
   "peerDependencies": {
     "react": "^19.3.0"

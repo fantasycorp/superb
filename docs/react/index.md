@@ -7,7 +7,7 @@ Superb's Rust engine (`superb`) has no UI in its default build and remains
 100% usable on its own. `@fantasycorp/superb` is an optional UI layer that talks to
 a `Session` through the off-by-default `bridge` feature
 (`superb::bridge::attach`) and draws into a native window via
-`superb-native-ui` (Hermes, Taffy flexbox, Parley text, Vello GPU paint, and
+`superb-ui` (Hermes, Taffy flexbox, Parley text, Vello GPU paint, and
 baseview).
 
 ## Mental model
@@ -125,7 +125,7 @@ bun run bundle:hermes
 
 # Launch the native window (requires Hermes, built once with `cargo superb setup`)
 cd ../..
-cargo run --release -p superb-native-ui --features window,hermes --example react_window
+cargo run --release -p superb-ui --features window,hermes --example react_window
 ```
 
 ## Guides
@@ -141,12 +141,12 @@ cargo run --release -p superb-native-ui --features window,hermes --example react
 
 The same `@fantasycorp/superb` component tree runs in the browser with no Hermes
 engine: React runs natively in the browser's JS engine and calls into
-`superb-native-ui` compiled to `wasm32-unknown-unknown` (`wasm` feature) for
+`superb-ui` compiled to `wasm32-unknown-unknown` (`wasm` feature) for
 Taffy flexbox layout, hit-testing, high-rate meters/playhead, and HiDPI
 Canvas 2D painting.
 
 ```tsx
-import init, { BrowserScreen } from "./pkg/superb_native_ui.js";
+import init, { BrowserScreen } from "./pkg/superb_ui.js";
 import { mountBrowser } from "@fantasycorp/superb/browser";
 
 await init();

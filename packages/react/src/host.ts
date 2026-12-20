@@ -1,7 +1,7 @@
 // The reconciler: React's host config for Superb's native renderer. Every
 // commit becomes a JSON array of ops (create, text, style, props, append,
 // insert, remove) sent to the renderer through __superbCommit, which
-// crates/superb-native-ui applies to its tree. Input comes back as a JSON
+// crates/superb-ui applies to its tree. Input comes back as a JSON
 // array of events through __superbEvents and is dispatched to the handler
 // props of the nodes on each event's path.
 
@@ -161,7 +161,7 @@ export type Op =
 /** A node's box, logical pixels. */
 export type Box = { id: number; x: number; y: number; w: number; h: number };
 
-/** What the renderer sends (superb_native_ui::UiEvent). */
+/** What the renderer sends (superb_ui::UiEvent). */
 export type NativeEvent = {
   type:
     | "pointerdown"

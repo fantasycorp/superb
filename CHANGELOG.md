@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The two helper crates are named for what they do. `cargo-superb` is now
+  `superb-cli` (`crates/superb-cli`; it still installs the `cargo superb`
+  command): `cargo install --git https://github.com/fantasycorp/superb
+  superb-cli` (first `cargo uninstall cargo-superb` if you installed the old
+  name). `superb-native-ui` is now `superb-ui` (`crates/superb-ui`),
+  the crate that runs a plugin's React editor; code that named it changes
+  `superb_native_ui::` to `superb_ui::`, and plugin crates change their
+  dependency to `superb-ui = { git = ... }`. Each has a README.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

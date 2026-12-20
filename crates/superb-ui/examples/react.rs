@@ -6,23 +6,23 @@
 //! vello paint, a PNG.
 //!
 //! cd packages/react && bun run bundle:hermes
-//! cargo run -p superb-native-ui --features hermes \
-//!   --example react -- /tmp/superb-native-ui/app.js /tmp/superb-native-ui-react.png
+//! cargo run -p superb-ui --features hermes \
+//!   --example react -- /tmp/superb-ui/app.js /tmp/superb-ui-react.png
 
 #[path = "live/mod.rs"]
 mod live;
 
 use live::{apply, centre, click, find_text, Live};
-use superb_native_ui::{offscreen, HighRate, Screen};
+use superb_ui::{offscreen, HighRate, Screen};
 
 fn main() -> std::result::Result<(), String> {
     let mut args = std::env::args().skip(1);
     let bundle = args
         .next()
-        .unwrap_or_else(|| "/tmp/superb-native-ui/app.js".into());
+        .unwrap_or_else(|| "/tmp/superb-ui/app.js".into());
     let out = args
         .next()
-        .unwrap_or_else(|| "/tmp/superb-native-ui-react.png".into());
+        .unwrap_or_else(|| "/tmp/superb-ui-react.png".into());
     let (w, h, scale) = (1100.0, 720.0, 2.0);
 
     let t0 = std::time::Instant::now();

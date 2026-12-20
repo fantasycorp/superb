@@ -15,10 +15,10 @@ exclude = ["/.github", "/.cargo", "/rust-toolchain.toml", "/www", "/docs", "/scr
 
 # The SDK is the root package; cargo test, clippy and doc here still mean
 # superb alone. The native renderer and the cargo superb CLI are separate
-# crates beside it (cargo ... -p superb-native-ui, -p cargo-superb). The example plugin crates and the VST3 test
+# crates beside it (cargo ... -p superb-ui, -p superb-cli). The example plugin crates and the VST3 test
 # fixture keep their own workspaces.
 [workspace]
-members = [".", "crates/superb-native-ui", "crates/cargo-superb"]
+members = [".", "crates/superb-ui", "crates/superb-cli"]
 exclude = ["examples/plugins/subtractive", "examples/plugins/drive", "examples/plugins/drive-ui", "tests/fixtures/vst3-test-plugin"]
 
 [features]

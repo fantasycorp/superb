@@ -1,7 +1,7 @@
 //! Shadows, gradients, transforms and paths, rendered offscreen to a PNG:
-//! `cargo run -p superb-native-ui --example effects -- /tmp/effects.png`.
+//! `cargo run -p superb-ui --example effects -- /tmp/effects.png`.
 
-use superb_native_ui::{offscreen, Screen};
+use superb_ui::{offscreen, Screen};
 
 const OPS: &str = r##"[
   {"op":"create","id":1,"kind":"view","style":{"flex":1,"flexDirection":"row","gap":24,"padding":24,"alignItems":"center",

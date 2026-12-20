@@ -211,7 +211,7 @@ unsafe functions and state their contract once, at the top of the module.
 Every unsafe block or function carries a `SAFETY:` comment stating the
 invariant it relies on, and every exported callback runs the processor
 inside a panic guard, so a panic never unwinds into the host. The
-`superb-native-ui` crate's unsafe is confined to its Hermes shim and
+`superb-ui` crate's unsafe is confined to its Hermes shim and
 platform window code. A pull request that adds unsafe elsewhere needs a
 very good reason.
 

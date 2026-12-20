@@ -51,7 +51,7 @@ pub type DriveUiPlugin = Fx<DriveUi>;
 /// The React editor in `ui/`, built into `ui/dist/editor.js` by
 /// `cargo superb bundle`.
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb_native_ui::plugin::editor(host, superb_native_ui::editor_js!(), 420, 200)
+    superb_ui::plugin::editor(host, superb_ui::editor_js!(), 420, 200)
 }
 
 export_plugin!(DriveUiPlugin, editor = editor);

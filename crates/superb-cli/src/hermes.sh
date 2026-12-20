@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fetches a pinned facebook/hermes revision and builds libhermesvm and libjsi
 # (Release) into ~/.superb/hermes, where the hermes feature of
-# superb-native-ui looks by default. Safe to run again: it does nothing when
+# superb-ui looks by default. Safe to run again: it does nothing when
 # the pinned revision is already built.
 #
 #   cargo superb setup           fetch and build (runs this script)

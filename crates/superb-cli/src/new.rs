@@ -150,8 +150,8 @@ fn type_name(package: &str) -> String {
 fn cargo_toml(package: &str, source: &Source, ui: bool) -> String {
     let native = if ui {
         format!(
-            "superb-native-ui = {{ {}, features = [\"vst3\", \"au\", \"clap\"] }}\n",
-            source.rust("superb-native-ui")
+            "superb-ui = {{ {}, features = [\"vst3\", \"au\", \"clap\"] }}\n",
+            source.rust("superb-ui")
         )
     } else {
         String::new()
@@ -189,7 +189,7 @@ fn lib_rs(ty: &str, title: &str, vendor: &str, lib: &str, instrument: bool, ui: 
 /// The React editor in `ui/`, built by `cargo superb bundle` (and rebuilt
 /// on save by `cargo superb dev`).
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb_native_ui::plugin::editor(host, superb_native_ui::editor_js!(), 420, 220)
+    superb_ui::plugin::editor(host, superb_ui::editor_js!(), 420, 220)
 }
 "#
     } else {
@@ -299,7 +299,7 @@ fn dev_rs(ty: &str, lib: &str, _instrument: bool) -> String {
 //! reloading whenever `cargo superb dev` rebuilds `ui/dist/editor.js`.
 
 fn main() {{
-    superb_native_ui::plugin::dev::<{lib}::{ty}>({lib}::editor);
+    superb_ui::plugin::dev::<{lib}::{ty}>({lib}::editor);
 }}
 "#
     )
@@ -420,9 +420,9 @@ mod tests {
     #[test]
     fn a_crate_with_an_editor_depends_on_the_renderer() {
         let toml = cargo_toml("x", &Source::Git, true);
-        assert!(toml.contains("superb-native-ui = { git"));
+        assert!(toml.contains("superb-ui = { git"));
         assert!(toml.contains("crate-type = [\"cdylib\", \"lib\"]"));
-        assert!(!cargo_toml("x", &Source::Git, false).contains("native-ui"));
+        assert!(!cargo_toml("x", &Source::Git, false).contains("superb-ui"));
         let rs = lib_rs("Drive", "Drive", "Acme Audio", "drive", false, true);
         assert!(rs.contains("export_plugin!(Drive, editor = editor);"));
         assert!(rs.contains("\"com.acmeaudio.drive\""));

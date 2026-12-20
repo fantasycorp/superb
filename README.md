@@ -177,7 +177,7 @@ Without `files`, `session::import_audio` reads WAV only, and only at the
 session's sample rate; anything else is an error that names the feature.
 
 On Debian or Ubuntu the hardware features need `pkg-config libasound2-dev`,
-and the native renderer (`superb-native-ui`) needs `libfontconfig1-dev`.
+and the native renderer (`superb-ui`) needs `libfontconfig1-dev`.
 
 ## Optional React UI (`@fantasycorp/superb`)
 

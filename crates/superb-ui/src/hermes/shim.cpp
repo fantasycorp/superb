@@ -1,4 +1,4 @@
-// A C ABI over Hermes's JSI for superb-native-ui: make a runtime, give JS
+// A C ABI over Hermes's JSI for superb-ui: make a runtime, give JS
 // host functions (__superbCommit for reconciler ops, __superbLog for console
 // output, __superbSend for bridge commands, __superbTake for what the host
 // queued, __superbFrame to ask for an animation frame), evaluate a bundle,
