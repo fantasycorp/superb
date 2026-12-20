@@ -8,7 +8,7 @@ does the building, bundling, signing and checking.
 ## Setup, once
 
 ```sh
-cargo install --git https://github.com/fantasycorp/superb superb-cli
+cargo install superb-cli
 superb setup    # builds Hermes, the JavaScript engine editors run in, into ~/.superb/hermes
 ```
 

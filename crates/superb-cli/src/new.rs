@@ -9,8 +9,9 @@ use crate::{Options, Result};
 enum Source {
     /// A checkout of the repository (`--superb-path`).
     Path(PathBuf),
-    /// The repository on GitHub.
-    Git,
+    /// crates.io, at this CLI's own version: superb, superb-ui and
+    /// superb-cli release together.
+    Registry,
 }
 
 impl Source {
@@ -24,7 +25,7 @@ impl Source {
                 };
                 format!("path = {:?}", dir.display().to_string())
             }
-            Source::Git => "git = \"https://github.com/fantasycorp/superb\"".into(),
+            Source::Registry => format!("version = \"{}\"", env!("CARGO_PKG_VERSION")),
         }
     }
 
@@ -37,7 +38,7 @@ impl Source {
                     .to_string()
                     .replace('\\', "/")
             ),
-            Source::Git => "^0.1.0".into(),
+            Source::Registry => "^0.1.0".into(),
         }
     }
 }
@@ -84,7 +85,7 @@ pub fn run(opts: &Options) -> Result<()> {
     }
     let source = match opts.value("--superb-path") {
         Some(path) => Source::Path(Path::new(path).canonicalize()?),
-        None => Source::Git,
+        None => Source::Registry,
     };
     let instrument = opts.flag("--instrument");
     let vendor = opts.value("--vendor").unwrap_or("Your Company");
@@ -407,8 +408,10 @@ mod tests {
 
     #[test]
     fn a_crate_with_an_editor_depends_on_the_renderer() {
-        let toml = cargo_toml("x", &Source::Git);
-        assert!(toml.contains("superb-ui = { git"));
+        let toml = cargo_toml("x", &Source::Registry);
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(toml.contains(&format!("superb = {{ version = \"{version}\"")));
+        assert!(toml.contains(&format!("superb-ui = {{ version = \"{version}\"")));
         assert!(toml.contains("crate-type = [\"cdylib\", \"lib\"]"));
         let rs = lib_rs("Drive", "Drive", "Acme Audio", "drive", false);
         assert!(rs.contains("export_plugin!(Drive, editor = editor);"));

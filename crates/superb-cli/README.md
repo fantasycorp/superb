@@ -4,7 +4,7 @@ The `superb` command: everything between writing a plugin and
 loading it in a DAW.
 
 ```sh
-cargo install --git https://github.com/fantasycorp/superb superb-cli
+cargo install superb-cli
 superb setup                   # once per machine, for React editors
 superb plugin new "My Plugin"  # a plugin with a React editor
 cd my-plugin

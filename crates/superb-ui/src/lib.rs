@@ -5,9 +5,9 @@
 //! another backend (skia) could replace it, with pointer, wheel and keyboard
 //! input routed to nodes ([`screen`]), and shown offscreen as a PNG
 //! ([`offscreen`]) or in a baseview window, standalone or parented inside a
-//! host's window like a plugin editor ([`window`], feature `window`), drawing
+//! host's window like a plugin editor (the `window` module, feature `window`), drawing
 //! only when something changed. Feature `hermes` embeds the Hermes JS engine
-//! ([`hermes`]) to run the React bundle.
+//! (the `hermes` module) to run the React bundle.
 //!
 //! The tree, layout, paint and input path has no platform code and compiles
 //! for `wasm32-unknown-unknown`.

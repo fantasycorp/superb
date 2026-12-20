@@ -7,16 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
+### Added
+
+- `superb-cli` and `superb-ui` are on crates.io, released with `superb` at
+  the same version. `cargo install superb-cli` installs the CLI; a plugin
+  crate made by `superb plugin new` depends on `superb` and `superb-ui` at
+  the CLI's own version instead of the GitHub repository
+  (`--superb-path` still points it at a local checkout).
+
 ### Changed
 
 - The two helper crates are named for what they do. `cargo-superb` is now
   `superb-cli` (`crates/superb-cli`; it still installs the `cargo superb`
-  command): `cargo install --git https://github.com/fantasycorp/superb
-  superb-cli` (first `cargo uninstall cargo-superb` if you installed the old
-  name). `superb-native-ui` is now `superb-ui` (`crates/superb-ui`),
-  the crate that runs a plugin's React editor; code that named it changes
-  `superb_native_ui::` to `superb_ui::`, and plugin crates change their
-  dependency to `superb-ui = { git = ... }`. Each has a README.
+  command): `cargo install superb-cli` (first `cargo uninstall
+  cargo-superb` if you installed the old name). `superb-native-ui` is now
+  `superb-ui` (`crates/superb-ui`), the crate that runs a plugin's React
+  editor; code that named it changes `superb_native_ui::` to
+  `superb_ui::`, and plugin crates change their dependency to
+  `superb-ui = "0.3"`. Each has a README.
 - `superb-cli` installs a `superb` command, so `superb plugin new`,
   `superb bundle` and the rest work without `cargo` in front; `cargo superb`
   still works. The docs and messages use `superb`.
@@ -27,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that Hermes is built for both before compiling, naming
   `cargo superb setup` when it is not. CI bundles the React example
   universal.
+- `@fantasycorp/superb` 0.1.1: its README installs the CLI from crates.io
+  and uses `superb plugin new`; the browser renderer loads `superb_ui.js`.
 
 ## [0.2.0] - 2026-12-19
 

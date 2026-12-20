@@ -20,7 +20,7 @@ TypeScript). To make a plugin, start from the Rust side, which sets all
 of this up:
 
 ```sh
-cargo install --git https://github.com/fantasycorp/superb superb-cli
+cargo install superb-cli
 superb setup                 # once per machine: the Hermes engine
 superb plugin new "My Drive" # a plugin crate with a React editor in ui/
 cd my-drive && superb dev    # the editor in a window, reloading on save
