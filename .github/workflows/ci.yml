@@ -108,7 +108,8 @@ jobs:
           path: ~/.superb/hermes
           key: hermes-${{ runner.os }}-${{ hashFiles('crates/superb-cli/src/hermes.sh') }}
       - name: cargo superb
-        run: cargo install --path crates/superb-cli --locked
+        # --force: the cache may hold an older install, even under the old name.
+        run: cargo install --path crates/superb-cli --locked --force
       - name: Hermes
         run: brew install ninja && cargo superb setup
       # Each bundle is loaded back through Superb's own VST3 and CLAP hosts
