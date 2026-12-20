@@ -1,7 +1,7 @@
 //! With feature `hermes`: compiles the small C++ shim over Hermes's JSI
 //! (src/hermes/shim.cpp) and links libhermesvm and libjsi from a Hermes
 //! build. By default HERMES_SRC is `~/.superb/hermes/src` and HERMES_BUILD is
-//! `~/.superb/hermes/build`, which `cargo superb setup` fills with a pinned
+//! `~/.superb/hermes/build`, which `superb setup` fills with a pinned
 //! Hermes revision. Setting either environment variable overrides it.
 
 fn main() {
@@ -20,7 +20,7 @@ fn hermes() {
         std::env::var("HERMES_BUILD").unwrap_or_else(|_| format!("{home}/.superb/hermes/build"));
     if !std::path::Path::new(&build).join("lib").is_dir() {
         panic!(
-            "feature hermes: no Hermes build at {build}. Run `cargo superb setup` (cargo install --path crates/superb-cli), or point HERMES_SRC and HERMES_BUILD at a Hermes checkout and its CMake build tree"
+            "feature hermes: no Hermes build at {build}. Run `superb setup` (cargo install --path crates/superb-cli), or point HERMES_SRC and HERMES_BUILD at a Hermes checkout and its CMake build tree"
         );
     }
     cc::Build::new()

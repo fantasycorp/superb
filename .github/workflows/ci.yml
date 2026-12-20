@@ -107,19 +107,21 @@ jobs:
         with:
           path: ~/.superb/hermes
           key: hermes-${{ runner.os }}-${{ hashFiles('crates/superb-cli/src/hermes.sh') }}
-      - name: cargo superb
+      - name: superb (and cargo superb)
         # --force: the cache may hold an older install, even under the old name.
-        run: cargo install --path crates/superb-cli --locked --force
+        run: |
+          cargo install --path crates/superb-cli --locked --force
+          superb help > /dev/null && cargo superb help > /dev/null
       - name: Hermes
-        run: brew install ninja && cargo superb setup
+        run: brew install ninja && superb setup
       # Each bundle is loaded back through Superb's own VST3 and CLAP hosts
       # and played; the universal build checks both architectures link.
       - name: Bundle drive
-        run: cargo superb bundle examples/plugins/drive --universal
+        run: superb bundle examples/plugins/drive --universal
       - name: Bundle subtractive
-        run: cargo superb bundle examples/plugins/subtractive
+        run: superb bundle examples/plugins/subtractive
       - name: Bundle drive-ui (React editor)
-        run: cargo superb bundle examples/plugins/drive-ui --universal
+        run: superb bundle examples/plugins/drive-ui --universal
       - name: Editor renders
         run: cargo test -p superb-ui --features vst3,au,clap --lib plugin
       - name: pluginval (VST3)
@@ -131,5 +133,5 @@ jobs:
           done
       - name: auval (Audio Unit)
         run: |
-          cargo superb install examples/plugins/drive --format au --no-check
-          cargo superb install examples/plugins/subtractive --format au --no-check
+          superb install examples/plugins/drive --format au --no-check
+          superb install examples/plugins/subtractive --format au --no-check

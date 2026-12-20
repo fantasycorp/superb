@@ -2,7 +2,7 @@
 //! exported with `Fx`. The same type runs inside Superb as
 //! `Fx::<Drive>::new()`.
 //!
-//! cargo superb bundle examples/plugins/drive
+//! superb bundle examples/plugins/drive
 
 use superb::dsp::*;
 

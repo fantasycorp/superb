@@ -25,7 +25,7 @@ window = [
     "dep:objc2-foundation",
 ]
 # The Hermes JS engine, linked from a build of facebook/hermes (HERMES_SRC and
-# HERMES_BUILD override the source and build trees; see build.rs and `cargo superb setup`).
+# HERMES_BUILD override the source and build trees; see build.rs and `superb setup`).
 hermes = ["dep:cc"]
 # Embedding a @fantasycorp/superb editor in a VST3 plugin (IPlugView).
 vst3 = ["window", "hermes", "dep:superb", "superb/vst3-export"]

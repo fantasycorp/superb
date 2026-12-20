@@ -1,4 +1,4 @@
-# The example plugins are crates of their own (each is what `cargo superb
+# The example plugins are crates of their own (each is what `superb
 # new` makes), but they share the repository's build folder: Superb and its
 # dependencies are built once, not once per example.
 [build]

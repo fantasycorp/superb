@@ -2,28 +2,29 @@
 
 Write the sound once in Rust with `superb::dsp`, draw its editor in React
 with Tailwind classes, and ship it as VST3, Audio Unit and CLAP, for
-Logic, Ableton Live, Bitwig, Reaper, Cubase and any other host. `cargo superb`
+Logic, Ableton Live, Bitwig, Reaper, Cubase and any other host. `superb`
 does the building, bundling, signing and checking.
 
 ## Setup, once
 
 ```sh
 cargo install --git https://github.com/fantasycorp/superb superb-cli
-cargo superb setup    # builds Hermes, the JavaScript engine editors run in, into ~/.superb/hermes
+superb setup    # builds Hermes, the JavaScript engine editors run in, into ~/.superb/hermes
 ```
 
-You need Rust, and [Bun](https://bun.sh) for plugins with a React editor.
-`setup` needs CMake and Ninja and takes a few minutes; on macOS it builds
-Hermes for both Apple silicon and Intel.
+The install gives you the `superb` command (`cargo superb` does the same).
+You need Rust, and [Bun](https://bun.sh) for the React editor. `setup`
+needs CMake and Ninja and takes a few minutes; on macOS it builds Hermes
+for both Apple silicon and Intel.
 
 ## A new plugin
 
 ```sh
-cargo superb plugin new "Tape Drive" --vendor "Acme Audio"
+superb plugin new "Tape Drive" --vendor "Acme Audio"
 cd tape-drive
-cargo superb dev       # the editor in a window, reloaded on every save
-cargo superb bundle    # Tape Drive.vst3, .component and .clap in target/bundles
-cargo superb install   # copies them where hosts look, then runs auval
+superb dev       # the editor in a window, reloaded on every save
+superb bundle    # Tape Drive.vst3, .component and .clap in target/bundles
+superb install   # copies them where hosts look, then runs auval
 ```
 
 `--instrument` makes a synth instead of an effect. `--vendor` is the maker
@@ -41,7 +42,7 @@ tape-drive/
   ui/
     package.json      @fantasycorp/superb and the superb-editor bundler
     editor.tsx        the editor
-    params.gen.ts     the parameters, written by cargo superb from src/lib.rs
+    params.gen.ts     the parameters, written by superb from src/lib.rs
 ```
 
 ## The sound: `src/lib.rs`
@@ -134,7 +135,7 @@ function Editor() {
 createRoot().render(<Editor />);
 ```
 
-`params.gen.ts` is written by `cargo superb bundle` and `dev` from the
+`params.gen.ts` is written by `superb bundle` and `dev` from the
 plugin's `PARAMS`, so a renamed or removed parameter is a type error in the
 editor, not a knob that silently does nothing.
 
@@ -175,13 +176,13 @@ draws and which variants work.
 
 ## The dev loop
 
-`cargo superb dev` runs `superb-editor dev` (rebuilds `ui/dist/editor.js`
+`superb dev` runs `superb-editor dev` (rebuilds `ui/dist/editor.js`
 on save) and opens the editor in a window of its own with a test signal
 playing through the plugin: a tone through an effect, an arpeggio through
 an instrument. Each rebuild reloads the editor in place; Rust changes need
 the command run again.
 
-In a host, a debug build (`cargo superb install --debug`) runs the editor
+In a host, a debug build (`superb install --debug`) runs the editor
 from `ui/dist/editor.js` on disk, where `editor_js!()` found it, instead of
 the copy built in. With `bun run dev` running in `ui/`, saving reloads the
 editor inside Logic or Live too. Release builds only ever use the built-in
@@ -189,12 +190,12 @@ copy.
 
 ## Shipping
 
-`cargo superb bundle` builds a release, makes each format's bundle, copies
+`superb bundle` builds a release, makes each format's bundle, copies
 Hermes into it, signs it, then loads each bundle back through Superb's own
 VST3 and CLAP hosts and plays audio through it. On macOS:
 
 ```sh
-cargo superb bundle --universal --sign "Developer ID Application: Acme Audio (TEAMID)" --notarize acme
+superb bundle --universal --sign "Developer ID Application: Acme Audio (TEAMID)" --notarize acme
 ```
 
 - `--universal` builds for Apple silicon and Intel in one binary.
@@ -204,7 +205,7 @@ cargo superb bundle --universal --sign "Developer ID Application: Acme Audio (TE
   Make the profile once with
   `xcrun notarytool store-credentials acme --apple-id … --team-id …`.
 
-`cargo superb validate path/to/Bundle.vst3 …` runs the format's own
+`superb validate path/to/Bundle.vst3 …` runs the format's own
 validator where it is installed: `pluginval` for VST3, `clap-validator` for
 CLAP, `auval` for an installed Audio Unit.
 

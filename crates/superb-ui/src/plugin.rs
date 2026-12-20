@@ -20,7 +20,7 @@
 //! file instead whenever it exists, reloading it each time it changes: with
 //! `bun run dev` rebuilding it in `ui/`, saving reloads the editor inside
 //! the host. `SUPERB_EDITOR_JS`, when set, names the file instead
-//! (`cargo superb dev` sets it and opens the editor with [`dev`]).
+//! (`superb dev` sets it and opens the editor with [`dev`]).
 
 use crate::hermes::Engine;
 use crate::window::{self, Content, Input, Reply, Window};
@@ -112,7 +112,7 @@ macro_rules! editor_js {
 enum Source {
     /// Built into the plugin.
     Embedded(&'static str),
-    /// A file, read again whenever it changes (debug builds, `cargo superb dev`).
+    /// A file, read again whenever it changes (debug builds, `superb dev`).
     File(PathBuf),
 }
 
@@ -452,10 +452,10 @@ pub fn editor_resizable(
     })
 }
 
-/// `cargo superb dev`: plugin `P`'s editor in a window of its own, with a
+/// `superb dev`: plugin `P`'s editor in a window of its own, with a
 /// `P` playing a test signal behind it ([`EditorHost::preview`]) so its
 /// meters move and its knobs are heard. With `SUPERB_EDITOR_JS` set (as
-/// `cargo superb dev` does) it reloads the editor whenever the file
+/// `superb dev` does) it reloads the editor whenever the file
 /// changes. Call it from the plugin crate's `examples/dev.rs`.
 pub fn dev<P: Processor + Default + 'static>(make: EditorFactory) {
     let host = EditorHost::preview::<P>();

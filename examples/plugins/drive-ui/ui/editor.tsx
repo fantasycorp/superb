@@ -1,5 +1,5 @@
 // Drive UI's editor: React, styled with Tailwind classes, drawn natively in
-// the DAW's window. `cargo superb dev examples/plugins/drive-ui` opens it
+// the DAW's window. `superb dev examples/plugins/drive-ui` opens it
 // in a window and reloads it on every save.
 import "@fantasycorp/superb/install";
 import { createRoot, Knob, Meter, PluginError, Presets, Text, ThemeProvider, themes, usePlugin, View } from "@fantasycorp/superb";

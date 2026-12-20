@@ -21,9 +21,9 @@ of this up:
 
 ```sh
 cargo install --git https://github.com/fantasycorp/superb superb-cli
-cargo superb setup                 # once per machine: the Hermes engine
-cargo superb plugin new "My Drive" # a plugin crate with a React editor in ui/
-cd my-drive && cargo superb dev    # the editor in a window, reloading on save
+superb setup                 # once per machine: the Hermes engine
+superb plugin new "My Drive" # a plugin crate with a React editor in ui/
+cd my-drive && superb dev    # the editor in a window, reloading on save
 ```
 
 See the [plugin guide](https://github.com/fantasycorp/superb/blob/main/docs/react/plugins.md).

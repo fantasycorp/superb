@@ -1,16 +1,17 @@
-//! `cargo superb`: everything between a plugin crate and a plugin a DAW
-//! loads.
+//! `superb` (also `cargo superb`): everything between a plugin crate and
+//! a plugin a DAW loads. The `superb` and `cargo-superb` binaries are this
+//! library's [`main`].
 //!
 //! ```text
-//! cargo superb plugin new "My Drive" [--instrument]  a plugin crate with a React editor
-//! cargo superb bundle [DIR]                         build, bundle, sign, check
-//! cargo superb install [DIR]                        ... and copy into the plugin folders
-//! cargo superb validate [BUNDLE...]                 load and play, then any validators on PATH
-//! cargo superb dev [DIR]                            the editor in a window, reloading on save
-//! cargo superb setup                                build Hermes for React editors (once)
+//! superb plugin new "My Drive" [--instrument]  a plugin crate with a React editor
+//! superb bundle [DIR]                         build, bundle, sign, check
+//! superb install [DIR]                        ... and copy into the plugin folders
+//! superb validate [BUNDLE...]                 load and play, then any validators on PATH
+//! superb dev [DIR]                            the editor in a window, reloading on save
+//! superb setup                                build Hermes for React editors (once)
 //! ```
 //!
-//! Run `cargo superb help` for the options.
+//! Run `superb help` for the options.
 
 mod bundle;
 mod check;
@@ -24,15 +25,15 @@ type Error = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, Error>;
 
 const HELP: &str = "\
-cargo superb: build, bundle, sign and check Superb plugins
+superb: build, bundle, sign and check Superb plugins (cargo superb works too)
 
 USAGE
-  cargo superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]
-  cargo superb bundle [DIR] [OPTIONS]
-  cargo superb install [DIR] [OPTIONS]
-  cargo superb validate BUNDLE...
-  cargo superb dev [DIR]
-  cargo superb setup [--force]
+  superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]
+  superb bundle [DIR] [OPTIONS]
+  superb install [DIR] [OPTIONS]
+  superb validate BUNDLE...
+  superb dev [DIR]
+  superb setup [--force]
 
 BUNDLE AND INSTALL OPTIONS
   --debug              a debug build (release by default)
@@ -55,10 +56,19 @@ DIR is a plugin crate (default: the current folder). A crate with a ui/
 folder holding a package.json gets its React editor built first.
 ";
 
-fn main() -> ExitCode {
-    // As a cargo subcommand the first argument is "superb".
+/// How the program was started.
+pub enum Invoked {
+    /// As `superb`: the arguments start with the command.
+    Direct,
+    /// As `cargo superb`: Cargo runs `cargo-superb superb ...`, so the
+    /// first argument is "superb".
+    Cargo,
+}
+
+/// The whole program, for the `superb` and `cargo-superb` binaries.
+pub fn main(invoked: Invoked) -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "superb") {
+    if matches!(invoked, Invoked::Cargo) && args.first().is_some_and(|a| a == "superb") {
         args.remove(0);
     }
     match run(args) {
@@ -78,12 +88,12 @@ fn run(args: Vec<String>) -> Result<()> {
     if command == "plugin" {
         return match rest.split_first() {
             Some((sub, rest)) if sub == "new" => new::run(&Options::parse(rest)?),
-            _ => Err("cargo superb plugin new NAME makes a plugin; see cargo superb help".into()),
+            _ => Err("superb plugin new NAME makes a plugin; see superb help".into()),
         };
     }
     let opts = Options::parse(rest)?;
     match command.as_str() {
-        "new" => Err("it is cargo superb plugin new NAME now".into()),
+        "new" => Err("it is superb plugin new NAME now".into()),
         "bundle" => bundle::run(&opts).map(|_| ()),
         "install" => {
             let made = bundle::run(&opts)?;
@@ -111,15 +121,15 @@ fn run(args: Vec<String>) -> Result<()> {
             print!("{HELP}");
             Ok(())
         }
-        other => Err(format!("no command '{other}'; see cargo superb help").into()),
+        other => Err(format!("no command '{other}'; see superb help").into()),
     }
 }
 
 /// The command line after the command: positional arguments, flags, and
 /// `--name value` options.
 #[derive(Default)]
-pub struct Options {
-    pub positional: Vec<String>,
+pub(crate) struct Options {
+    pub(crate) positional: Vec<String>,
     flags: Vec<String>,
     values: Vec<(String, String)>,
 }
@@ -153,11 +163,11 @@ impl Options {
         Ok(opts)
     }
 
-    pub fn flag(&self, name: &str) -> bool {
+    pub(crate) fn flag(&self, name: &str) -> bool {
         self.flags.iter().any(|f| f == name)
     }
 
-    pub fn value(&self, name: &str) -> Option<&str> {
+    pub(crate) fn value(&self, name: &str) -> Option<&str> {
         self.values
             .iter()
             .rev()
@@ -166,7 +176,7 @@ impl Options {
     }
 
     /// The plugin crate: the first positional argument, or here.
-    pub fn dir(&self) -> PathBuf {
+    pub(crate) fn dir(&self) -> PathBuf {
         self.positional
             .first()
             .map_or_else(|| PathBuf::from("."), PathBuf::from)
@@ -188,7 +198,7 @@ fn setup(force: bool) -> Result<()> {
 }
 
 /// Runs `command`, failing with `what` when it fails.
-pub fn run_checked(command: &mut Command, what: &str) -> Result<()> {
+pub(crate) fn run_checked(command: &mut Command, what: &str) -> Result<()> {
     let status = command
         .status()
         .map_err(|e| format!("{what}: {e} (is {:?} installed?)", command.get_program()))?;
@@ -199,8 +209,9 @@ pub fn run_checked(command: &mut Command, what: &str) -> Result<()> {
 }
 
 /// Runs `command` with its output held back, and shows it only when the
-/// command fails.
-pub fn run_quiet(command: &mut Command, what: &str) -> Result<()> {
+/// command fails. Only signing uses it, on macOS.
+#[cfg(target_os = "macos")]
+pub(crate) fn run_quiet(command: &mut Command, what: &str) -> Result<()> {
     let out = command
         .output()
         .map_err(|e| format!("{what}: {e} (is {:?} installed?)", command.get_program()))?;
@@ -212,7 +223,7 @@ pub fn run_quiet(command: &mut Command, what: &str) -> Result<()> {
 }
 
 /// Whether `tool` is on the PATH.
-pub fn on_path(tool: &str) -> bool {
+pub(crate) fn on_path(tool: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| {
         std::env::split_paths(&paths).any(|dir| {
             let path = dir.join(tool);

@@ -3,18 +3,22 @@ name = "superb-cli"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.95"
-description = "The `cargo superb` command: create, build, bundle, sign, install and check Superb audio plugins (VST3, Audio Unit, CLAP)"
+description = "The `superb` command (also `cargo superb`): create, build, bundle, sign, install and check Superb audio plugins (VST3, Audio Unit, CLAP)"
 license = "Apache-2.0 OR MIT"
 repository = "https://github.com/fantasycorp/superb"
 readme = "README.md"
 keywords = ["audio", "plugin", "vst3", "clap", "audio-unit"]
 categories = ["multimedia::audio", "development-tools::cargo-plugins"]
 
-# The command is `cargo superb`: Cargo runs a binary named cargo-<name> as
-# `cargo <name>`.
+# Two commands, one program: `superb`, and `cargo-superb`, which Cargo runs
+# as `cargo superb`.
+[[bin]]
+name = "superb"
+path = "src/bin/superb.rs"
+
 [[bin]]
 name = "cargo-superb"
-path = "src/main.rs"
+path = "src/bin/cargo-superb.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

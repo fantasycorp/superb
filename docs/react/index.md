@@ -123,7 +123,7 @@ cd packages/react
 bun install
 bun run bundle:hermes
 
-# Launch the native window (requires Hermes, built once with `cargo superb setup`)
+# Launch the native window (requires Hermes, built once with `superb setup`)
 cd ../..
 cargo run --release -p superb-ui --features window,hermes --example react_window
 ```

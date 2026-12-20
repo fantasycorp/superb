@@ -3,7 +3,7 @@
 //! wheel opening the filter and the pitch bend wheel bending two semitones.
 //! To make the bundles:
 //!
-//! cargo superb bundle examples/plugins/subtractive
+//! superb bundle examples/plugins/subtractive
 
 use superb::dsp::*;
 

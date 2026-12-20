@@ -14,7 +14,7 @@ autoexamples = false
 exclude = ["/.github", "/.cargo", "/rust-toolchain.toml", "/www", "/docs", "/scripts", "/crates", "/packages", "/package.json", "/bun.lock", "/examples/daw/ui.tsx", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
 
 # The SDK is the root package; cargo test, clippy and doc here still mean
-# superb alone. The native renderer and the cargo superb CLI are separate
+# superb alone. The native renderer and the superb CLI are separate
 # crates beside it (cargo ... -p superb-ui, -p superb-cli). The example plugin crates and the VST3 test
 # fixture keep their own workspaces.
 [workspace]

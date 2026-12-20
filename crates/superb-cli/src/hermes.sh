@@ -4,12 +4,12 @@
 # superb-ui looks by default. Safe to run again: it does nothing when
 # the pinned revision is already built.
 #
-#   cargo superb setup           fetch and build (runs this script)
-#   cargo superb setup --force   rebuild even if already built
+#   superb setup           fetch and build (runs this script)
+#   superb setup --force   rebuild even if already built
 #
 # SUPERB_HERMES_DIR overrides the location (default ~/.superb/hermes).
 # On macOS the build is universal (arm64 and x86_64), so plugins built with
-# `cargo superb bundle --universal` link; SUPERB_HERMES_ARCHS overrides the
+# `superb bundle --universal` link; SUPERB_HERMES_ARCHS overrides the
 # architectures (for example "arm64").
 # Layout: $DIR/src (checkout), $DIR/build (CMake tree), $DIR/REVISION.
 # Needs git, cmake and ninja.
@@ -25,7 +25,7 @@ SRC=$DIR/src
 BUILD=$DIR/build
 
 for tool in git cmake ninja; do
-  command -v "$tool" >/dev/null 2>&1 || { echo "cargo superb setup: $tool is not installed" >&2; exit 1; }
+  command -v "$tool" >/dev/null 2>&1 || { echo "superb setup: $tool is not installed" >&2; exit 1; }
 done
 
 if [ "${1:-}" != "--force" ] && [ -f "$DIR/REVISION" ] && [ "$(cat "$DIR/REVISION")" = "$STAMP" ] \

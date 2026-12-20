@@ -16,7 +16,7 @@
 //! superb::export_clap!(MySynth, editor = my_editor);
 //! ```
 //!
-//! `cargo superb bundle --clap` (or `cargo run --example bundle -- --clap`)
+//! `superb bundle --clap` (or `cargo run --example bundle -- --clap`)
 //! wraps the dylib in a `.clap` bundle.
 
 // Every `unsafe extern "C" fn` here is a CLAP entry point, and its body runs
@@ -1292,7 +1292,7 @@ impl<P: Processor> Gui<P> {
 
 /// Exports a [`Processor`] as a CLAP plugin: writes the `clap_entry`
 /// symbol the host looks up. Build the crate as a `cdylib` with the
-/// `clap-export` feature, then bundle it (`cargo superb bundle --clap`).
+/// `clap-export` feature, then bundle it (`superb bundle --clap`).
 ///
 /// ```ignore
 /// superb::export_clap!(superb::dsp::Subtractive);

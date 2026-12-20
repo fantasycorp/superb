@@ -53,7 +53,7 @@ pub trait EditorView: Send {
     /// Resize the attached child view to `(width, height)` logical pixels.
     fn resize(&mut self, width: u32, height: u32);
     /// Opens the editor in a window of its own, titled `title`, and returns
-    /// when it closes: for designing an editor outside a DAW (`cargo superb
+    /// when it closes: for designing an editor outside a DAW (`superb
     /// dev`). An editor that cannot says so.
     fn run_standalone(&mut self, title: &str) -> Result<(), String> {
         let _ = title;

@@ -14,5 +14,5 @@ path = "src/lib.rs"
 [dependencies]
 superb = { path = "../../..", default-features = false, features = ["vst3-export", "au-export", "clap-export"] }
 
-# Built on its own (`cargo superb bundle`), never as part of the superb crate.
+# Built on its own (`superb bundle`), never as part of the superb crate.
 [workspace]

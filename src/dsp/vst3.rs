@@ -4,7 +4,7 @@
 //! for VST3 alone) is all a plugin crate writes: it defines the module's
 //! entry points (`GetPluginFactory` and the platform's `bundleEntry` /
 //! `ModuleEntry` / `InitDll` pairs) around [`factory`]. The crate is a
-//! `cdylib`; `cargo superb bundle` lays the library out as a `.vst3`
+//! `cdylib`; `superb bundle` lays the library out as a `.vst3`
 //! bundle.
 //!
 //! The plugin is one class, a *single-component* VST3 plugin: the same

@@ -1,4 +1,4 @@
-//! `cargo superb bundle`, `install` and `dev`: build the editor and the
+//! `superb bundle`, `install` and `dev`: build the editor and the
 //! library, lay out one bundle per format, embed Hermes, sign, notarize,
 //! check, install.
 
@@ -212,7 +212,7 @@ impl Crate {
             let lib = hermes_build().join("lib/libhermesvm.dylib");
             if !lib.is_file() {
                 return Err("the React editor runs on Hermes, which is not built yet: \
-                     run cargo superb setup (once)"
+                     run superb setup (once)"
                     .into());
             }
             let archs = Command::new("lipo").arg("-archs").arg(&lib).output();
@@ -227,7 +227,7 @@ impl Crate {
             if !both {
                 return Err(format!(
                     "the React editor runs on Hermes, and {} is built for {} only; \
-                     cargo superb setup rebuilds it for Apple silicon and Intel (once)",
+                     superb setup rebuilds it for Apple silicon and Intel (once)",
                     lib.display(),
                     archs.trim()
                 )
@@ -268,7 +268,7 @@ fn write_params(ui: &Path, info: &Info) -> Result<bool> {
     Ok(true)
 }
 
-/// `cargo superb bundle`.
+/// `superb bundle`.
 pub fn run(opts: &Options) -> Result<Vec<Made>> {
     let krate = Crate::at(&opts.dir())?;
     let release = !opts.flag("--debug");
@@ -555,7 +555,7 @@ pub fn hermes_beside(binary: &Path, frameworks: &[&Path]) -> Result<()> {
             let src = build.join(sub).join(lib);
             if !src.is_file() {
                 return Err(format!(
-                    "{} links Hermes, but {} is missing: run cargo superb setup",
+                    "{} links Hermes, but {} is missing: run superb setup",
                     binary.display(),
                     src.display()
                 )
@@ -676,7 +676,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `cargo superb install`: copies the bundles into this user's plugin
+/// `superb install`: copies the bundles into this user's plugin
 /// folders; an Audio Unit is then checked with `auval`.
 pub fn install(made: &[Made]) -> Result<()> {
     for bundle in made {
@@ -702,15 +702,15 @@ pub fn install(made: &[Made]) -> Result<()> {
     Ok(())
 }
 
-/// `cargo superb dev`: builds the editor, keeps rebuilding it as files in
+/// `superb dev`: builds the editor, keeps rebuilding it as files in
 /// `ui/` change, and runs the crate's `dev` example (a window around the
 /// editor) with `SUPERB_EDITOR_JS` pointing at the build, which the editor
 /// reloads whenever it changes.
 pub fn dev(opts: &Options) -> Result<()> {
     let krate = Crate::at(&opts.dir())?;
-    let ui = krate.ui().ok_or(
-        "cargo superb dev needs a React editor in ui/ (cargo superb plugin new NAME makes one)",
-    )?;
+    let ui = krate
+        .ui()
+        .ok_or("superb dev needs a React editor in ui/ (superb plugin new NAME makes one)")?;
     build_ui(&ui)?;
     let mut watch = Command::new("bun")
         .args(["run", "dev"])
@@ -718,7 +718,7 @@ pub fn dev(opts: &Options) -> Result<()> {
         .spawn()
         .map_err(|e| format!("bun run dev: {e}"))?;
     let js = ui.join("dist/editor.js").canonicalize()?;
-    // The dev window links Hermes from where `cargo superb setup` built it.
+    // The dev window links Hermes from where `superb setup` built it.
     let build = hermes_build();
     let var = if cfg!(target_os = "macos") {
         "DYLD_FALLBACK_LIBRARY_PATH"

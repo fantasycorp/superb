@@ -1,7 +1,7 @@
 //! One macro for every plugin format this build of Superb exports:
 //! [`export_plugin!`](crate::export_plugin) writes the VST3, Audio Unit and
 //! CLAP entry points the enabled features (`vst3-export`, `au-export`,
-//! `clap-export`) allow, plus `superb_plugin_info`, which `cargo superb
+//! `clap-export`) allow, plus `superb_plugin_info`, which `superb
 //! bundle` reads to name, code and lay out the bundles.
 
 use std::ffi::CString;
@@ -115,7 +115,7 @@ fn quote(text: &str) -> String {
 /// superb::export_plugin!(superb::dsp::Fx<MyDrive>, editor = my_editor);
 /// ```
 ///
-/// It also writes `superb_plugin_info`, which `cargo superb bundle` reads
+/// It also writes `superb_plugin_info`, which `superb bundle` reads
 /// to lay out a bundle per format.
 #[macro_export]
 macro_rules! export_plugin {

@@ -1,7 +1,7 @@
 //! Building blocks for writing an instrument once and playing it anywhere:
 //! as a track's instrument in a Superb session, or exported as a VST3,
 //! Audio Unit and CLAP plugin with `export_plugin!` (features
-//! `vst3-export`, `au-export`, `clap-export`; `cargo superb bundle` builds
+//! `vst3-export`, `au-export`, `clap-export`; `superb bundle` builds
 //! the bundles).
 //!
 //! A plugin author writes one [`Voice`]: what a single note sounds like,

@@ -15,5 +15,5 @@ path = "src/lib.rs"
 superb = { path = "../../..", default-features = false, features = ["vst3-export", "au-export", "clap-export"] }
 superb-ui = { path = "../../../crates/superb-ui", features = ["vst3", "au", "clap"] }
 
-# Built on its own (`cargo superb bundle examples/plugins/drive-ui`).
+# Built on its own (`superb bundle examples/plugins/drive-ui`).
 [workspace]

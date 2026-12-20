@@ -1,10 +1,10 @@
 //! A saturating drive + tone effect with an embedded `@fantasycorp/superb`
 //! editor, exported as VST3, Audio Unit and CLAP.
 //!
-//! `cargo superb bundle examples/plugins/drive-ui` builds the editor in
+//! `superb bundle examples/plugins/drive-ui` builds the editor in
 //! `ui/` (its own package, `bun install` once) into `ui/dist/editor.js`,
 //! then the plugin, then one bundle per format.
-//! `cargo superb dev examples/plugins/drive-ui` opens the editor in a
+//! `superb dev examples/plugins/drive-ui` opens the editor in a
 //! window and reloads it whenever a file in `ui/` changes.
 
 use superb::dsp::*;
@@ -49,7 +49,7 @@ impl Effect for DriveUi {
 pub type DriveUiPlugin = Fx<DriveUi>;
 
 /// The React editor in `ui/`, built into `ui/dist/editor.js` by
-/// `cargo superb bundle`.
+/// `superb bundle`.
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
     superb_ui::plugin::editor(host, superb_ui::editor_js!(), 420, 200)
 }

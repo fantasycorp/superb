@@ -120,7 +120,7 @@ fn report(
     Ok(())
 }
 
-/// `cargo superb validate BUNDLE`.
+/// `superb validate BUNDLE`.
 pub fn validate(bundle: &Path) -> Result<()> {
     let extension = bundle
         .extension()
@@ -158,7 +158,7 @@ pub fn validate(bundle: &Path) -> Result<()> {
         let codes = component_codes(bundle)?;
         run_checked(
             Command::new("auval").arg("-v").args(&codes),
-            "auval (install the component first: cargo superb install)",
+            "auval (install the component first: superb install)",
         )?;
     }
     if !ran {

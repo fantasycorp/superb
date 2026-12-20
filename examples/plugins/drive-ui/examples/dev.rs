@@ -1,4 +1,4 @@
-//! `cargo superb dev examples/plugins/drive-ui`: the editor in a window of
+//! `superb dev examples/plugins/drive-ui`: the editor in a window of
 //! its own, a test tone running through the drive behind it, reloading
 //! whenever `ui/dist/editor.js` is rebuilt.
 

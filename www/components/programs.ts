@@ -42,7 +42,7 @@ const PLUGIN = `//! A subtractive synth as a VST3, Audio Unit and CLAP plugin: s
 //! wheel opening the filter and the pitch bend wheel bending two semitones.
 //! To make the bundles:
 //!
-//! cargo superb bundle examples/plugins/subtractive
+//! superb bundle examples/plugins/subtractive
 
 use superb::dsp::*;
 
