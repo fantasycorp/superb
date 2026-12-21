@@ -41,8 +41,9 @@ cargo doc --no-deps
 - `prepare` may allocate; `process` never does. New audio-path code gets a
   no-alloc test under `tests/`.
 - No unsafe outside `primitives::realtime::{alloc, spsc}`,
-  `primitives::plugins::{clap, vst3}` and the plugin exporters
-  `dsp::{vst3, au, clap, editor}` (CONTRIBUTING.md "Unsafe code").
+  `primitives::plugins::{clap, vst3}`, the plugin exporters
+  `dsp::{vst3, au, clap, editor}` and the renderer's
+  `ui::{hermes, window, plugin}` (CONTRIBUTING.md "Unsafe code").
 - Structural edits go through `session::structural` (rebuilds the mixer);
   state (mute, solo, arm, monitor, input, send on/off, insert bypass, looping) goes through
   `session::set_state`, never enters the undo history and is saved only

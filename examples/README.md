@@ -13,7 +13,7 @@ hardware is the point, and every example is registered in `Cargo.toml`, so
 | `daw/ui.tsx` | `@fantasycorp/superb` | the website's React DAW screen: transport, arrangement, mixer with 60 fps meters, device chain, and live Hardware/Dark theme toggle (native window or browser WASM) | `cd packages/react && bun run build:browser` |
 | `plugins/subtractive` | `dsp`, `export_plugin!` | the website's plugin: a subtractive synth as a VST3, Audio Unit and CLAP instrument in one short file, its own `cdylib` crate | `superb bundle examples/plugins/subtractive` |
 | `plugins/drive` | `dsp::Effect`, `Fx`, `Smooth`, presets | a saturating drive written once as a `dsp::Effect` and exported in every format, its own `cdylib` crate | `superb bundle examples/plugins/drive` |
-| `plugins/drive-ui` | `@fantasycorp/superb`, `superb-ui` | the drive with a React editor styled with Tailwind classes: knobs bound to parameters, presets, an output meter | `superb dev examples/plugins/drive-ui` |
+| `plugins/drive-ui` | `@fantasycorp/superb`, `superb::ui` | the drive with a React editor styled with Tailwind classes: knobs bound to parameters, presets, an output meter | `superb dev examples/plugins/drive-ui` |
 
 `superb` is the `crates/superb-cli` tool (`cargo install --path crates/superb-cli`); `bundle` builds, lays out, signs and loads each bundle back through Superb's VST3 and CLAP hosts, playing a chord or a tone through it.
 

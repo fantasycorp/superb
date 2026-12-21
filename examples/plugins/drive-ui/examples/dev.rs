@@ -3,5 +3,5 @@
 //! whenever `ui/dist/editor.js` is rebuilt.
 
 fn main() {
-    superb_ui::plugin::dev::<drive_ui::DriveUiPlugin>(drive_ui::editor);
+    superb::ui::plugin::dev::<drive_ui::DriveUiPlugin>(drive_ui::editor);
 }

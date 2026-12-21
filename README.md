@@ -177,7 +177,7 @@ Without `files`, `session::import_audio` reads WAV only, and only at the
 session's sample rate; anything else is an error that names the feature.
 
 On Debian or Ubuntu the hardware features need `pkg-config libasound2-dev`,
-and the native renderer (`superb-ui`) needs `libfontconfig1-dev`.
+and the native renderer (features `ui-render`, `ui`) needs `libfontconfig1-dev`.
 
 ## Optional React UI (`@fantasycorp/superb`)
 
@@ -185,7 +185,10 @@ Superb's default Rust build has no UI and stays 100% usable on its own.
 When you want a native DAW or plugin interface in React, enable the
 off-by-default `bridge` feature (`superb::bridge::attach`) and pair it
 with `@fantasycorp/superb` (Tailwind `className` utilities, shadcn-extended
-theming, DAW & plugin components, and native 60 fps meters and playhead):
+theming, DAW & plugin components, and native 60 fps meters and playhead).
+The `ui` feature draws it natively (`superb::ui`: Hermes, taffy, parley,
+vello, baseview) in a window or a plugin editor; `ui-wasm` draws it on an
+HTML canvas.
 
 - [Overview & Quick Start](docs/react/index.md)
 - [Theming & shadcn Tokens](docs/react/theming.md)

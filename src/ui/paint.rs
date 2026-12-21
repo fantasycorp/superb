@@ -4,8 +4,8 @@
 //! skia backend could replace [`VelloPainter`] without touching layout or
 //! the tree.
 
-use crate::layout::{Laid, Rect4};
-use crate::tree::{Kind, Overflow, Tree};
+use crate::ui::layout::{Laid, Rect4};
+use crate::ui::tree::{Kind, Overflow, Tree};
 use parley::{Layout, PositionedLayoutItem};
 use std::collections::HashMap;
 use vello::kurbo::{Affine, BezPath, Rect, RoundedRect, Stroke};
@@ -104,7 +104,7 @@ pub trait Painter {
     fn text_run(
         &mut self,
         _text: &str,
-        _style: &crate::layout::TextStyle,
+        _style: &crate::ui::layout::TextStyle,
         _r: Rect4,
         _color: Color,
     ) -> bool {
@@ -396,7 +396,7 @@ const PLAYHEAD: Color = Color {
 };
 
 /// A playhead node's line x, from its box and the playhead.
-pub fn playhead_x(props: &crate::tree::Props, x: f32, beats: f64) -> f32 {
+pub fn playhead_x(props: &crate::ui::tree::Props, x: f32, beats: f64) -> f32 {
     x + props.px_per_beat.unwrap_or(0.0) * (beats - props.beat0.unwrap_or(0.0)) as f32
 }
 
@@ -523,7 +523,7 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
                 w: (b.w - b.inset.0 * 2.0).max(0.0),
                 h: (b.h - b.inset.1 * 2.0).max(0.0),
             };
-            let style = crate::layout::TextStyle::of(s);
+            let style = crate::ui::layout::TextStyle::of(s);
             let raw = tree.text_of(id);
             let total_chars = raw.chars().count();
             let char_x = |idx: usize| -> f32 {
@@ -905,8 +905,8 @@ mod tests {
             ]"##,
         )
         .unwrap();
-        let mut text = crate::layout::Text::default();
-        let laid = crate::layout::layout(&tree, &mut text, 200.0, 200.0, 1.0);
+        let mut text = crate::ui::layout::Text::default();
+        let laid = crate::ui::layout::layout(&tree, &mut text, 200.0, 200.0, 1.0);
         let mut meters = HashMap::new();
         meters.insert(7u64, (1.0f32, 1.0f32));
         let mut spy = Spy::default();
@@ -1029,8 +1029,8 @@ mod effects {
             ]"##,
         )
         .unwrap();
-        let mut text = crate::layout::Text::default();
-        let laid = crate::layout::layout(&tree, &mut text, 200.0, 200.0, 1.0);
+        let mut text = crate::ui::layout::Text::default();
+        let laid = crate::ui::layout::layout(&tree, &mut text, 200.0, 200.0, 1.0);
         let mut spy = Spy::default();
         paint(&tree, &laid, &mut spy);
         // Rotating 180 degrees about (50, 20) maps the origin to (100, 40).
@@ -1059,8 +1059,8 @@ mod effects {
             ]"##,
         )
         .unwrap();
-        let mut text = crate::layout::Text::default();
-        let laid = crate::layout::layout(&tree, &mut text, 200.0, 200.0, 1.0);
+        let mut text = crate::ui::layout::Text::default();
+        let laid = crate::ui::layout::layout(&tree, &mut text, 200.0, 200.0, 1.0);
         let mut spy = Spy::default();
         paint(&tree, &laid, &mut spy);
         assert_eq!(spy.calls, ["shadow -2 -2 54 24 r6 0"]);

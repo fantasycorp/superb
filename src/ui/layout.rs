@@ -3,7 +3,7 @@
 //! them; every placed box carries the clip its ancestors impose, which the
 //! painter and the hit test both use.
 
-use crate::tree::{self, Dim, Kind, Tree};
+use crate::ui::tree::{self, Dim, Kind, Tree};
 use parley::{
     Alignment, AlignmentOptions, FontContext, FontStyle, FontWeight, Layout, LayoutContext,
     LineHeight, StyleProperty,
@@ -62,12 +62,14 @@ impl TextStyle {
     }
 }
 
-/// Fonts and text-layout scratch, kept across frames.
+/// Measures a run of text (the browser installs one; see
+/// [`Text::set_measurer`]).
 #[cfg(not(target_arch = "wasm32"))]
 type TextMeasurer = Box<dyn FnMut(&str, &TextStyle, Option<f32>) -> (f32, f32) + Send>;
 #[cfg(target_arch = "wasm32")]
 type TextMeasurer = Box<dyn FnMut(&str, &TextStyle, Option<f32>) -> (f32, f32)>;
 
+/// Fonts and text-layout scratch, kept across frames.
 pub struct Text {
     fonts: FontContext,
     layouts: LayoutContext<()>,
@@ -94,6 +96,8 @@ impl Text {
         self.measurer = Some(Box::new(f));
     }
 
+    /// Installs a custom text measurer: the browser's canvas measures text
+    /// on the WASM backend.
     #[cfg(target_arch = "wasm32")]
     pub fn set_measurer(
         &mut self,

@@ -6,10 +6,10 @@
 //! module handles tree mutations, taffy flexbox layout, pointer/wheel/keyboard
 //! hit-testing, high-rate meter/playhead updates, and HiDPI canvas painting.
 
-use crate::layout::{Rect4, TextStyle};
-use crate::paint::{Color, Painter};
-use crate::screen::{HighRate, Mods, Screen, UiEvent};
-use crate::tree::TextAlign;
+use crate::ui::layout::{Rect4, TextStyle};
+use crate::ui::paint::{Color, Painter};
+use crate::ui::screen::{HighRate, Mods, Screen, UiEvent};
+use crate::ui::tree::TextAlign;
 use parley::Layout;
 use vello::kurbo::{BezPath, PathEl};
 use vello::peniko::ImageData;
@@ -134,7 +134,7 @@ fn measure_on_canvas(
     (max_w, lines.len() as f32 * lh)
 }
 
-/// Paints [`crate::Tree`] primitives onto an HTML `<canvas>` 2D context.
+/// Paints [`crate::ui::Tree`] primitives onto an HTML `<canvas>` 2D context.
 pub struct Canvas2dPainter<'a> {
     ctx: &'a CanvasRenderingContext2d,
     alpha_stack: Vec<f64>,
@@ -374,7 +374,7 @@ impl BrowserScreen {
             .set_measurer(move |text, style, max_w| measure_on_canvas(&ctx, text, style, max_w));
     }
 
-    /// Applies a JSON array of reconciler [`crate::Op`]s.
+    /// Applies a JSON array of reconciler [`crate::ui::Op`]s.
     pub fn commit(&mut self, ops_json: &str) -> Result<(), JsValue> {
         self.screen
             .commit(ops_json)

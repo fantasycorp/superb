@@ -3,9 +3,9 @@
 //! focus) and translates incoming [`accesskit::ActionRequest`]s into
 //! [`UiEvent`]s for `@fantasycorp/superb`.
 
-use crate::layout::Laid;
-use crate::screen::{Screen, UiEvent};
-use crate::tree::{Kind, Props, Tree};
+use crate::ui::layout::Laid;
+use crate::ui::screen::{Screen, UiEvent};
+use crate::ui::tree::{Kind, Props, Tree};
 use accesskit::{
     Action, ActionData, ActionRequest, Node, NodeId, Rect, Role, TreeId, TreeInfo, TreeUpdate,
 };

@@ -104,6 +104,8 @@ pub mod session;
 pub mod state;
 pub mod track;
 pub mod transport;
+#[cfg(feature = "ui-render")]
+pub mod ui;
 
 /// The examples in the Markdown pages, compiled and run as doctests, so a
 /// page cannot drift from the API: `cargo test --doc --features hardware,files`.

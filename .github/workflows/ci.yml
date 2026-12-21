@@ -53,8 +53,8 @@ jobs:
         run: cargo test -p superb-cli
       - name: Renderer (native and wasm)
         run: |
-          cargo clippy -p superb-ui --all-targets -- -D warnings
-          cargo clippy -p superb-ui --target wasm32-unknown-unknown --no-default-features --features wasm -- -D warnings
+          cargo clippy --all-targets --features ui-render,bridge -- -D warnings
+          cargo clippy --lib --target wasm32-unknown-unknown --no-default-features --features ui-wasm -- -D warnings
       - name: Website code samples match the examples
         if: runner.os == 'Linux'
         run: python3 scripts/site_examples.py
@@ -123,7 +123,7 @@ jobs:
       - name: Bundle drive-ui (React editor)
         run: superb bundle examples/plugins/drive-ui --universal
       - name: Editor renders
-        run: cargo test -p superb-ui --features vst3,au,clap --lib plugin
+        run: cargo test --features ui,vst3-export,au-export,clap-export --lib ui::plugin
       - name: pluginval (VST3)
         run: |
           curl -sSLo pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip

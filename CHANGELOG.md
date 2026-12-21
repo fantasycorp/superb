@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The React renderer is part of `superb`: the `superb-ui` crate is now the
+  `superb::ui` module behind three features. `ui-render` is the renderer
+  alone (tree, layout, paint, input, offscreen PNG); `ui` adds the window,
+  the Hermes engine and, with an export feature, the plugin editor;
+  `ui-wasm` draws on an HTML canvas. A plugin crate drops its `superb-ui`
+  dependency and adds `"ui"` to `superb`'s features;
+  `superb_ui::plugin::editor(host, superb_ui::editor_js!(), ..)` becomes
+  `superb::ui::plugin::editor(host, superb::editor_js!(), ..)`.
+  `superb plugin new` writes the new form. The renderer's examples are
+  `ui_offscreen`, `ui_effects`, `ui_window`, `react` and `react_window`,
+  and the browser build is `superb.wasm` (`./pkg/superb.js`).
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

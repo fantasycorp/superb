@@ -9,22 +9,15 @@ use crate::{Options, Result};
 enum Source {
     /// A checkout of the repository (`--superb-path`).
     Path(PathBuf),
-    /// crates.io, at this CLI's own version: superb, superb-ui and
-    /// superb-cli release together.
+    /// crates.io, at this CLI's own version: superb and superb-cli
+    /// release together.
     Registry,
 }
 
 impl Source {
-    fn rust(&self, package: &str) -> String {
+    fn rust(&self) -> String {
         match self {
-            Source::Path(root) => {
-                let dir = if package == "superb" {
-                    root.clone()
-                } else {
-                    root.join("crates").join(package)
-                };
-                format!("path = {:?}", dir.display().to_string())
-            }
+            Source::Path(root) => format!("path = {:?}", root.display().to_string()),
             Source::Registry => format!("version = \"{}\"", env!("CARGO_PKG_VERSION")),
         }
     }
@@ -146,10 +139,6 @@ fn type_name(package: &str) -> String {
 }
 
 fn cargo_toml(package: &str, source: &Source) -> String {
-    let ui = format!(
-        "superb-ui = {{ {}, features = [\"vst3\", \"au\", \"clap\"] }}\n",
-        source.rust("superb-ui")
-    );
     format!(
         r#"[package]
 name = "{package}"
@@ -162,12 +151,13 @@ publish = false
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
-superb = {{ {}, default-features = false, features = ["vst3-export", "au-export", "clap-export"] }}
-{ui}
+# ui: the React editor in ui/, drawn natively (Hermes, from `superb setup`).
+superb = {{ {}, default-features = false, features = ["vst3-export", "au-export", "clap-export", "ui"] }}
+
 [profile.release]
 lto = "thin"
 "#,
-        source.rust("superb")
+        source.rust()
     )
 }
 
@@ -182,7 +172,7 @@ fn lib_rs(ty: &str, title: &str, vendor: &str, lib: &str, instrument: bool) -> S
 /// The React editor in `ui/`, built by `superb bundle` (and rebuilt
 /// on save by `superb dev`).
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb_ui::plugin::editor(host, superb_ui::editor_js!(), 420, 220)
+    superb::ui::plugin::editor(host, superb::editor_js!(), 420, 220)
 }
 "#;
     if instrument {
@@ -288,7 +278,7 @@ fn dev_rs(ty: &str, lib: &str, _instrument: bool) -> String {
 //! reloading whenever `superb dev` rebuilds `ui/dist/editor.js`.
 
 fn main() {{
-    superb_ui::plugin::dev::<{lib}::{ty}>({lib}::editor);
+    superb::ui::plugin::dev::<{lib}::{ty}>({lib}::editor);
 }}
 "#
     )
@@ -411,7 +401,8 @@ mod tests {
         let toml = cargo_toml("x", &Source::Registry);
         let version = env!("CARGO_PKG_VERSION");
         assert!(toml.contains(&format!("superb = {{ version = \"{version}\"")));
-        assert!(toml.contains(&format!("superb-ui = {{ version = \"{version}\"")));
+        assert!(toml.contains("\"clap-export\", \"ui\"]"));
+        assert!(!toml.contains("superb-ui"));
         assert!(toml.contains("crate-type = [\"cdylib\", \"lib\"]"));
         let rs = lib_rs("Drive", "Drive", "Acme Audio", "drive", false);
         assert!(rs.contains("export_plugin!(Drive, editor = editor);"));

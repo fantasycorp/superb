@@ -1999,18 +1999,33 @@ checksum = "fe895eb47f22e2ddd4dabc02bce419d2e643c8e3b585c78158b349195bc24d82"
 name = "superb"
 version = "0.3.0"
 dependencies = [
+ "accesskit",
+ "baseview",
+ "cc",
  "clap-sys",
  "cpal",
  "dasp_sample",
+ "keyboard-types",
  "libloading 0.7.4",
  "log",
  "midir",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "parley",
+ "png",
+ "pollster",
+ "raw-window-handle",
  "rubato",
  "serde",
  "serde_json",
  "symphonia",
+ "taffy",
  "ts-rs",
+ "vello",
  "vst3",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -2021,31 +2036,6 @@ dependencies = [
  "serde",
  "serde_json",
  "superb",
-]
-
-[[package]]
-name = "superb-ui"
-version = "0.3.0"
-dependencies = [
- "accesskit",
- "baseview",
- "cc",
- "keyboard-types",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "parley",
- "png",
- "pollster",
- "raw-window-handle",
- "serde",
- "serde_json",
- "superb",
- "taffy",
- "vello",
- "vst3",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

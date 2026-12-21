@@ -12,8 +12,7 @@ crate-type = ["cdylib", "lib"]
 path = "src/lib.rs"
 
 [dependencies]
-superb = { path = "../../..", default-features = false, features = ["vst3-export", "au-export", "clap-export"] }
-superb-ui = { path = "../../../crates/superb-ui", features = ["vst3", "au", "clap"] }
+superb = { path = "../../..", default-features = false, features = ["vst3-export", "au-export", "clap-export", "ui"] }
 
 # Built on its own (`superb bundle examples/plugins/drive-ui`).
 [workspace]

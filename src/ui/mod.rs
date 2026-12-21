@@ -1,13 +1,22 @@
-//! Spike of Superb's native renderer for React screens: a tree of boxes,
-//! text, images and scroll views built from the ops a React reconciler
-//! emits ([`tree`]), laid out with taffy flexbox ([`layout`], parley for
-//! text), painted with vello behind a small paint interface ([`paint`]) so
-//! another backend (skia) could replace it, with pointer, wheel and keyboard
-//! input routed to nodes ([`screen`]), and shown offscreen as a PNG
-//! ([`offscreen`]) or in a baseview window, standalone or parented inside a
-//! host's window like a plugin editor (the `window` module, feature `window`), drawing
-//! only when something changed. Feature `hermes` embeds the Hermes JS engine
-//! (the `hermes` module) to run the React bundle.
+//! The native renderer for React screens and plugin editors: a tree of
+//! boxes, text, images and scroll views built from the ops the
+//! `@fantasycorp/superb` reconciler emits ([`tree`]), laid out with taffy
+//! flexbox ([`layout`], parley for text), painted with vello behind a small
+//! paint interface ([`paint`]), with pointer, wheel and keyboard input
+//! routed to nodes ([`screen`]) and an accessibility tree ([`a11y`]).
+//!
+//! Features:
+//!
+//! - `ui-render`: the renderer alone, shown offscreen as a PNG
+//!   ([`offscreen`]). No JavaScript engine and no window.
+//! - `ui`: adds a baseview window, standalone or parented inside a host's
+//!   window (the `window` module), and the Hermes JavaScript engine that
+//!   runs the React bundle (the `hermes` module). With `vst3-export`,
+//!   `au-export` or `clap-export` it adds the plugin editor
+//!   (the `plugin` module) that `export_plugin!` opens. Hermes comes from
+//!   `superb setup` (`cargo install superb-cli`).
+//! - `ui-wasm`: the same renderer on an HTML canvas in a browser (the
+//!   `wasm` module, `wasm32-unknown-unknown`).
 //!
 //! The tree, layout, paint and input path has no platform code and compiles
 //! for `wasm32-unknown-unknown`.
@@ -21,13 +30,23 @@ pub mod paint;
 pub mod screen;
 pub mod tree;
 
-#[cfg(feature = "hermes")]
+#[cfg(feature = "ui")]
+#[allow(unsafe_code)]
 pub mod hermes;
-#[cfg(any(feature = "vst3", feature = "au", feature = "clap"))]
+#[cfg(all(
+    feature = "ui",
+    any(
+        feature = "vst3-export",
+        feature = "au-export",
+        feature = "clap-export"
+    )
+))]
+#[allow(unsafe_code)]
 pub mod plugin;
-#[cfg(feature = "wasm")]
+#[cfg(feature = "ui-wasm")]
 pub mod wasm;
-#[cfg(feature = "window")]
+#[cfg(feature = "ui")]
+#[allow(unsafe_code)]
 pub mod window;
 
 pub use layout::{Laid, Text};

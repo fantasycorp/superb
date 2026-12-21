@@ -1,6 +1,6 @@
 //! The Hermes JS engine, embedded through a small C++ shim over JSI
 //! (`shim.cpp`). JS gets these host functions: `__superbCommit(json)`
-//! sends a commit's ops to the [`crate::Screen`], `__superbLog(text)`
+//! sends a commit's ops to the [`crate::ui::Screen`], `__superbLog(text)`
 //! prints, `__superbSend(json)` sends a bridge command to the host,
 //! `__superbTake()` returns a JSON array of what the host queued for JS
 //! (emptied by the call), and `__superbFrame()` asks for an animation frame
@@ -195,7 +195,7 @@ mod tests {
         .unwrap();
         let out = e.take();
         assert_eq!(out.logs, ["hello 2,4,6"]);
-        let mut screen = crate::Screen::default();
+        let mut screen = crate::ui::Screen::default();
         screen.commit(&out.commits[0]).unwrap();
         assert_eq!(screen.tree.node(1).unwrap().text, "from JS");
         assert!(!out.frame);

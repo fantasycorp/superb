@@ -1,5 +1,5 @@
 // Step 8 browser demo: mounts @fantasycorp/superb's themed DAW components onto an
-// HTML <canvas> backed by superb-ui compiled to WASM (wasm-bindgen).
+// HTML <canvas> backed by superb's renderer compiled to WASM (feature ui-wasm, wasm-bindgen).
 
 import { useState } from "react";
 import {
@@ -116,7 +116,7 @@ function handleCommand(cmd: Command) {
 }
 
 async function main() {
-  const wasmUrl = new URL("./pkg/superb_ui.js", import.meta.url).href;
+  const wasmUrl = new URL("./pkg/superb.js", import.meta.url).href;
   const wasm = (await import(wasmUrl)) as { default: () => Promise<void>; BrowserScreen: new () => WasmScreen };
   await wasm.default();
   const canvas = document.getElementById("superb") as HTMLCanvasElement;

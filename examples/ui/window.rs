@@ -1,10 +1,10 @@
-//! Opens the demo tree in a baseview window: `cargo run -p superb-ui
-//! --features window --example window [-- parented] [seconds]`. With
+//! Opens the demo tree in a baseview window: `cargo run --features ui
+//! --example ui_window [-- parented] [seconds]`. With
 //! `parented` the screen is a child view inside a host window, like a
 //! plugin editor in a DAW. Closes itself after `seconds` when given.
 
 use std::time::Duration;
-use superb_ui::{demo_ops, window, Screen};
+use superb::ui::{demo_ops, window, Screen};
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();

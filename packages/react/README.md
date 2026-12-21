@@ -2,7 +2,7 @@
 
 React components, hooks, Tailwind utility styling, and shadcn-extended theming
 for [Superb](https://github.com/fantasycorp/superb/blob/main/README.md) DAWs and audio plugins, rendered natively by
-`superb-ui` (Hermes + Taffy + Parley + Vello + baseview).
+`superb::ui`, the `ui` feature of the `superb` crate (Hermes + Taffy + Parley + Vello + baseview).
 
 Superb's Rust SDK stays 100% usable on its own without any UI. `@fantasycorp/superb`
 is an optional UI layer connected through the off-by-default `bridge` feature
@@ -89,7 +89,7 @@ cd packages/react
 bun install
 bun x tsc --noEmit
 bun test
-bun run bundle:hermes   # builds /tmp/superb-ui/app.js
+bun run bundle:hermes   # builds /tmp/superb-react/app.js
 ```
 
 ## Documentation
@@ -104,12 +104,12 @@ bun run bundle:hermes   # builds /tmp/superb-ui/app.js
 
 The same `@fantasycorp/superb` component tree runs in the browser with no Hermes
 engine: React runs natively in the browser's JS engine and calls into
-`superb-ui` compiled to `wasm32-unknown-unknown` (`wasm` feature) for
+`superb::ui` compiled to `wasm32-unknown-unknown` (`ui-wasm` feature) for
 Taffy flexbox layout, hit-testing, high-rate meters/playhead, and HiDPI
 Canvas 2D painting.
 
 ```tsx
-import init, { BrowserScreen } from "./pkg/superb_ui.js";
+import init, { BrowserScreen } from "./pkg/superb.js";
 import { mountBrowser } from "@fantasycorp/superb/browser";
 
 await init();

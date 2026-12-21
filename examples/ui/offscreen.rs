@@ -1,12 +1,12 @@
-//! Renders the demo tree offscreen to a PNG: `cargo run -p superb-ui
-//! --example offscreen -- /tmp/superb-ui.png`.
+//! Renders the demo tree offscreen to a PNG: `cargo run --features
+//! ui-render --example ui_offscreen -- /tmp/superb-offscreen.png`.
 
-use superb_ui::{demo_ops, offscreen, Screen};
+use superb::ui::{demo_ops, offscreen, Screen};
 
 fn main() -> Result<(), String> {
     let path = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "/tmp/superb-ui.png".into());
+        .unwrap_or_else(|| "/tmp/superb-offscreen.png".into());
     let mut screen = Screen::default();
     screen.commit(&demo_ops())?;
     let (w, h, scale) = (480.0, 220.0, 2.0);

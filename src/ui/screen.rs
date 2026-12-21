@@ -25,9 +25,9 @@
 //!   and the high-rate frame ([`Screen::high_rate`]) when a meter or the
 //!   playhead on screen moves.
 
-use crate::layout::{self, Extra, Laid, Text};
-use crate::paint::{self, Paint, Painter, VelloPainter};
-use crate::tree::{Kind, Overflow, Tree};
+use crate::ui::layout::{self, Extra, Laid, Text};
+use crate::ui::paint::{self, Paint, Painter, VelloPainter};
+use crate::ui::tree::{Kind, Overflow, Tree};
 use serde::Serialize;
 use std::collections::HashMap;
 use vello::peniko::ImageData;
@@ -194,7 +194,7 @@ impl Default for Screen {
 }
 
 impl Screen {
-    /// Applies a commit: a JSON array of [`crate::Op`]s. Always needs a new
+    /// Applies a commit: a JSON array of [`crate::ui::Op`]s. Always needs a new
     /// frame afterwards.
     pub fn commit(&mut self, json: &str) -> Result<(), String> {
         let r = self.tree.apply_json(json);
@@ -714,12 +714,12 @@ impl Screen {
     pub fn a11y_tree(&mut self, window_title: &str) -> accesskit::TreeUpdate {
         self.laid();
         let laid = self.laid.as_ref().expect("laid out");
-        crate::a11y::tree_update(&self.tree, laid, self.focus, window_title)
+        crate::ui::a11y::tree_update(&self.tree, laid, self.focus, window_title)
     }
 
     /// Handles an incoming accesskit::ActionRequest.
     pub fn a11y_action(&mut self, req: &accesskit::ActionRequest) -> Vec<UiEvent> {
-        crate::a11y::handle_action(self, req)
+        crate::ui::a11y::handle_action(self, req)
     }
 }
 
@@ -962,7 +962,7 @@ mod tests {
         s.high_rate(&f, 0.0);
         assert!(s.needs_redraw(), "the playhead moved 20 px");
         assert_eq!(
-            crate::paint::playhead_x(&s.tree.node(2).unwrap().props, 0.0, 1.0),
+            crate::ui::paint::playhead_x(&s.tree.node(2).unwrap().props, 0.0, 1.0),
             20.0
         );
         // Stopped and silent again: the window may stop asking for frames.

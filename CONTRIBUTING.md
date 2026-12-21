@@ -203,6 +203,9 @@ they cannot avoid it, and nothing else does:
 - `dsp::{vst3, au, clap}`: exporting a processor as a VST3, Audio Unit or
   CLAP plugin, each behind its export feature; `dsp::editor`: the
   plugin window handle a host passes, which only crosses threads.
+- `ui::{hermes, window, plugin}`: the renderer's calls into the Hermes
+  shim (`src/ui/hermes/shim.cpp`), the platform window code, and the
+  plugin editor that parents a window in the host's view, behind `ui`.
 
 The hosting and realtime modules use `deny(unsafe_op_in_unsafe_fn)`. The
 three exporters are made of C callbacks whose bodies are all foreign
@@ -210,10 +213,8 @@ calls on host-owned pointers, so they allow unsafe operations inside
 unsafe functions and state their contract once, at the top of the module.
 Every unsafe block or function carries a `SAFETY:` comment stating the
 invariant it relies on, and every exported callback runs the processor
-inside a panic guard, so a panic never unwinds into the host. The
-`superb-ui` crate's unsafe is confined to its Hermes shim and
-platform window code. A pull request that adds unsafe elsewhere needs a
-very good reason.
+inside a panic guard, so a panic never unwinds into the host. A pull
+request that adds unsafe elsewhere needs a very good reason.
 
 ## Documentation
 

@@ -1,12 +1,13 @@
 //! A `@fantasycorp/superb` editor inside a plugin (VST3 `IPlugView`, Audio Unit
 //! CocoaUI, CLAP `gui`).
 //!
-//! A plugin crate enables `superb-ui` with the formats it ships
-//! (`vst3`, `au`, `clap`) and hands `export_plugin!` one factory function:
+//! A plugin crate turns on `ui` beside the export features it ships
+//! (`vst3-export`, `au-export`, `clap-export`) and hands `export_plugin!`
+//! one factory function:
 //!
 //! ```ignore
 //! pub fn editor(host: EditorHost) -> Box<dyn EditorView> {
-//!     superb_ui::plugin::editor(host, superb_ui::editor_js!(), 420, 220)
+//!     superb::ui::plugin::editor(host, superb::editor_js!(), 420, 220)
 //! }
 //! export_plugin!(Fx<Drive>, editor = editor);
 //! ```
@@ -22,16 +23,16 @@
 //! the host. `SUPERB_EDITOR_JS`, when set, names the file instead
 //! (`superb dev` sets it and opens the editor with [`dev`]).
 
-use crate::hermes::Engine;
-use crate::window::{self, Content, Input, Reply, Window};
-use crate::{HighRate, Screen, UiEvent};
+use crate::dsp::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
+use crate::dsp::wire::{PluginCommand, PluginSnapshot};
+use crate::dsp::Processor;
+use crate::ui::hermes::Engine;
+use crate::ui::window::{self, Content, Input, Reply, Window};
+use crate::ui::{HighRate, Screen, UiEvent};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::time::{Instant, SystemTime};
-use superb::dsp::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
-use superb::dsp::wire::{PluginCommand, PluginSnapshot};
-use superb::dsp::Processor;
 
 /// Wraps a host [`ParentWindow`] as a [`HasWindowHandle`] for `baseview`.
 struct RawParent(ParentWindow);
@@ -96,7 +97,7 @@ macro_rules! editor_js {
         $crate::editor_js!("ui/dist/editor.js")
     };
     ($path:literal) => {
-        $crate::plugin::Bundle {
+        $crate::ui::plugin::Bundle {
             js: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path)),
             file: if cfg!(debug_assertions) {
                 Some(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path))
@@ -467,18 +468,18 @@ pub fn dev<P: Processor + Default + 'static>(make: EditorFactory) {
     }
 }
 
-#[cfg(all(test, feature = "vst3"))]
+#[cfg(all(test, feature = "vst3-export"))]
 mod tests {
     use super::*;
+    use crate::dsp::vst3::{factory_with_editor, EditorHost, EditorView};
+    use crate::dsp::{Effect, Fx, Info, Lowpass, Param, Params, Preset};
     use std::ffi::c_void;
     use std::sync::Mutex;
-    use superb::dsp::vst3::{factory_with_editor, EditorHost, EditorView};
-    use superb::dsp::{Effect, Fx, Info, Lowpass, Param, Params, Preset};
 
     /// Drive UI's built editor, built first when it is not there (with Bun).
     fn drive_ui_bundle() -> String {
-        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/plugins/drive-ui/ui");
+        let ui =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins/drive-ui/ui");
         let built = ui.join("dist/editor.js");
         if !built.is_file() {
             let run = |args: &[&str]| {
@@ -632,10 +633,10 @@ mod tests {
             0.016,
         );
         let scene = screen.scene(420.0, 200.0, 2.0);
-        let rgba = crate::offscreen::render(&scene, 840, 400).expect("render");
+        let rgba = crate::ui::offscreen::render(&scene, 840, 400).expect("render");
         assert!(rgba.iter().any(|&b| b != 0), "rendered image is blank");
         if let Ok(out) = std::env::var("SUPERB_VST3_PNG") {
-            crate::offscreen::save_png(std::path::Path::new(&out), &rgba, 840, 400)
+            crate::ui::offscreen::save_png(std::path::Path::new(&out), &rgba, 840, 400)
                 .expect("save_png");
         }
     }

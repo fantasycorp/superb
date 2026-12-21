@@ -2,7 +2,7 @@
 //! (`vst3-export`), Audio Unit v2 (`au-export`) and CLAP (`clap-export`).
 //!
 //! Core `superb` has zero UI dependencies: an editor implementation lives in a
-//! separate crate (such as `superb-ui` for `@fantasycorp/superb`) and
+//! separate module (such as [`crate::ui`]'s plugin editor for `@fantasycorp/superb`, feature `ui`) and
 //! implements [`EditorView`] over an [`EditorHost`].
 
 use std::ffi::c_void;
@@ -31,7 +31,7 @@ unsafe impl Send for ParentWindow {}
 /// An open plugin editor embedded inside a host window (VST3 `IPlugView` or
 /// AU CocoaUI `NSView`).
 ///
-/// Implementations live outside `superb` (for example in `superb-ui`
+/// Implementations live outside this module (for example in `superb::ui`
 /// for `@fantasycorp/superb` editors) so the core SDK stays free of UI dependencies.
 pub trait EditorView: Send {
     /// Logical size `(width, height)` in pixels.

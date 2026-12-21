@@ -7,16 +7,16 @@
 //! changed.
 //!
 //! cd packages/react && bun run bundle:hermes
-//! cargo run -p superb-ui --features window,hermes \
-//!   --example react_window -- [/tmp/superb-ui/app.js] [parented] [seconds]
+//! cargo run --features ui,bridge,devices,geometry \
+//!   --example react_window -- [/tmp/superb-react/app.js] [parented] [seconds]
 
 #[path = "live/mod.rs"]
 mod live;
 
 use live::{Live, Out};
 use std::time::{Duration, Instant};
-use superb_ui::window::{self, Content, Input, Reply};
-use superb_ui::Screen;
+use superb::ui::window::{self, Content, Input, Reply};
+use superb::ui::Screen;
 
 /// Hermes is not thread-safe, but baseview only asks its window builder to
 /// be Send; the runtime is made and used on the main thread only.
@@ -36,7 +36,7 @@ fn main() -> std::result::Result<(), String> {
         .iter()
         .find(|a| a.ends_with(".js"))
         .cloned()
-        .unwrap_or_else(|| "/tmp/superb-ui/app.js".into());
+        .unwrap_or_else(|| "/tmp/superb-react/app.js".into());
     let parented = args.iter().any(|a| a == "parented");
     let close = args
         .iter()

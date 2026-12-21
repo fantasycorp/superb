@@ -82,7 +82,7 @@ impl Effect for TapeDrive {
 }
 
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb_ui::plugin::editor(host, superb_ui::editor_js!(), 420, 220)
+    superb::ui::plugin::editor(host, superb::editor_js!(), 420, 220)
 }
 
 export_plugin!(Fx<TapeDrive>, editor = editor);

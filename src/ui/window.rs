@@ -3,14 +3,14 @@
 //! child view inside another window, the way a plugin editor sits inside a
 //! DAW's window).
 //!
-//! Pointer, wheel and keyboard events become [`crate::UiEvent`]s through
+//! Pointer, wheel and keyboard events become [`crate::ui::UiEvent`]s through
 //! the screen's input rules and go to the content's [`Handler`], which
 //! answers with commits. The window draws only when something changed: a
 //! commit, a resize, scrolling, focus, the platform asking (expose), or
 //! while the handler says an animation is running. Idle, it does no work
 //! beyond a 10 Hz tick that lets the handler poll its sources.
 
-use crate::{HighRate, Mods, Screen, UiEvent};
+use crate::ui::{HighRate, Mods, Screen, UiEvent};
 pub use baseview::dpi::LogicalSize;
 pub use baseview::Window;
 use baseview::{
@@ -421,7 +421,7 @@ impl WindowHandler for View {
                 );
                 if k.state == KeyState::Down && (m.meta || m.ctrl) && key.eq_ignore_ascii_case("v")
                 {
-                    if let Some(clip) = crate::clipboard::read_text() {
+                    if let Some(clip) = crate::ui::clipboard::read_text() {
                         evs.extend(screen.paste(&clip));
                     }
                 }

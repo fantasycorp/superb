@@ -1,5 +1,5 @@
 // Browser mount for @fantasycorp/superb: mounts a React component tree onto an HTML
-// <canvas> backed by superb-ui compiled to WASM (wasm-bindgen).
+// <canvas> backed by superb's renderer compiled to WASM (feature ui-wasm, wasm-bindgen).
 //
 // Features:
 // - React runs natively in the browser's JS engine (no Hermes needed)
@@ -13,7 +13,7 @@ import type { Snapshot } from "../generated/Snapshot";
 import { createRoot, dispatch, type NativeEvent, type Op, type Root } from "./host";
 import { setSnapshot } from "./session";
 
-/** Minimal interface implemented by `superb-ui`'s wasm-bindgen `BrowserScreen`. */
+/** Minimal interface implemented by superb's wasm-bindgen `BrowserScreen`. */
 export interface WasmScreen {
   attach(ctx: CanvasRenderingContext2D): void;
   commit(opsJson: string): void;
@@ -45,7 +45,7 @@ export type BrowserHighRate = {
 };
 
 export type MountBrowserOptions = {
-  /** A constructed `BrowserScreen` from `superb-ui`'s wasm-bindgen bundle. */
+  /** A constructed `BrowserScreen` from superb's wasm-bindgen bundle. */
   screen: WasmScreen;
   /** Called whenever a component sends a bridge `Command` (Transport, Mixer, etc.). */
   onCommand?: (command: Command) => void;
