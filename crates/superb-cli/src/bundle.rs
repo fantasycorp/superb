@@ -257,6 +257,47 @@ fn build_ui(ui: &Path) -> Result<()> {
     )
 }
 
+/// Compiles `ui/dist/editor.js` to Hermes bytecode, `ui/dist/editor.hbc`,
+/// which a release build of the plugin embeds (`superb::editor_js!`).
+fn compile_ui(ui: &Path) -> Result<()> {
+    let hermesc = hermes_build()
+        .join("bin")
+        .join(format!("hermesc{}", std::env::consts::EXE_SUFFIX));
+    if !hermesc.is_file() {
+        return Err(format!(
+            "the React editor ships as Hermes bytecode, and {} is missing: run superb setup (once)",
+            hermesc.display()
+        )
+        .into());
+    }
+    let dist = ui.join("dist");
+    run_checked(
+        Command::new(&hermesc)
+            // -g1 keeps line numbers for errors; block scoping and classes
+            // as the editor's runtime compiles source in debug builds.
+            .args([
+                "-emit-binary",
+                "-O",
+                "-g1",
+                "-block-scoping",
+                "-Xes6-class",
+                "-out",
+            ])
+            .arg(dist.join("editor.hbc"))
+            .arg(dist.join("editor.js")),
+        "compiling the editor to bytecode (hermesc)",
+    )
+}
+
+/// Builds the editor, and for a release build compiles it to bytecode.
+fn build_editor(ui: &Path, release: bool) -> Result<()> {
+    build_ui(ui)?;
+    if release {
+        compile_ui(ui)?;
+    }
+    Ok(())
+}
+
 /// Writes `ui/params.gen.ts`; true when it changed.
 fn write_params(ui: &Path, info: &Info) -> Result<bool> {
     let path = ui.join("params.gen.ts");
@@ -278,7 +319,7 @@ pub fn run(opts: &Options) -> Result<Vec<Made>> {
     // The editor first: the library embeds it.
     let ui = krate.ui();
     if let Some(ui) = &ui {
-        build_ui(ui)?;
+        build_editor(ui, release)?;
     }
     let mut library = krate.library(release, universal)?;
     let mut info = Info::read(&library, &scratch)?;
@@ -286,7 +327,7 @@ pub fn run(opts: &Options) -> Result<Vec<Made>> {
         // New or renamed parameters: the editor's table changes, so the
         // editor and the library that embeds it are built again.
         if write_params(ui, &info)? {
-            build_ui(ui)?;
+            build_editor(ui, release)?;
             library = krate.library(release, universal)?;
             info = Info::read(&library, &scratch)?;
         }
@@ -318,7 +359,7 @@ pub fn run(opts: &Options) -> Result<Vec<Made>> {
         if format == "au" && !cfg!(target_os = "macos") {
             continue;
         }
-        let path = layout(&out, format, &info, &library)?;
+        let path = layout(&out, format, &info, &library, release)?;
         made.push(Made {
             format,
             path,
@@ -365,8 +406,9 @@ pub fn run(opts: &Options) -> Result<Vec<Made>> {
 }
 
 /// Lays `library` out as a bundle of `format` in `out`, replacing an
-/// older one.
-fn layout(out: &Path, format: &str, info: &Info, library: &Path) -> Result<PathBuf> {
+/// older one. A release build's editor is bytecode, so it ships with the
+/// runtime-only Hermes.
+fn layout(out: &Path, format: &str, info: &Info, library: &Path, release: bool) -> Result<PathBuf> {
     let name = &info.name;
     let extension = if format == "au" { "component" } else { format };
     let bundle = out.join(format!("{name}.{extension}"));
@@ -377,6 +419,9 @@ fn layout(out: &Path, format: &str, info: &Info, library: &Path) -> Result<PathB
             std::fs::remove_file(&bundle)?;
         }
     }
+    // Hermes travels in the bundle on macOS only.
+    #[cfg(not(target_os = "macos"))]
+    let _ = release;
     // A CLAP plugin outside macOS is the library itself.
     if format == "clap" && !cfg!(target_os = "macos") {
         std::fs::copy(library, &bundle)?;
@@ -404,7 +449,8 @@ fn layout(out: &Path, format: &str, info: &Info, library: &Path) -> Result<PathB
         #[cfg(target_os = "macos")]
         {
             let frameworks = contents.join("Frameworks");
-            hermes_beside(&binary, &[&frameworks])?;
+            let hermes = if release { Hermes::Lean } else { Hermes::Full };
+            hermes_beside(&binary, &[&frameworks], hermes)?;
         }
     }
     Ok(bundle)
@@ -529,12 +575,37 @@ fn drop_build_rpaths(binary: &Path) -> Result<()> {
     .into())
 }
 
+/// Which Hermes a bundle carries.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hermes {
+    /// `libhermesvm`, which the plugin links: compiles JavaScript source
+    /// (a debug build's editor).
+    Full,
+    /// `libhermes_lean`, the runtime-only Hermes: smaller, and runs only
+    /// bytecode (a release build's editor, `ui/dist/editor.hbc`).
+    Lean,
+}
+
+#[cfg(target_os = "macos")]
+impl Hermes {
+    /// The library's file name, and its folder in the Hermes build.
+    fn library(self) -> (&'static str, &'static str) {
+        match self {
+            Hermes::Full => ("libhermesvm.dylib", "lib"),
+            Hermes::Lean => ("libhermes_lean.dylib", "API/hermes"),
+        }
+    }
+}
+
 /// Makes `binary` self-contained: drops build-machine rpaths and its build
 /// path install name, and when it links Hermes (a React editor) copies
-/// `libhermesvm` and `libjsi` into `frameworks` (or beside it when none is
-/// given) and points its rpath there.
+/// `hermes` and `libjsi` into `frameworks` (or beside it when none is
+/// given), points the binary at them and its rpath there. The two Hermes
+/// libraries export the same API, so a binary linked against
+/// `libhermesvm` runs on `libhermes_lean`.
 #[cfg(target_os = "macos")]
-pub fn hermes_beside(binary: &Path, frameworks: &[&Path]) -> Result<()> {
+pub fn hermes_beside(binary: &Path, frameworks: &[&Path], hermes: Hermes) -> Result<()> {
     let name = binary.file_name().ok_or("no file name")?.to_string_lossy();
     drop_build_rpaths(binary)?;
     let mut tool = Command::new("install_name_tool");
@@ -551,7 +622,8 @@ pub fn hermes_beside(binary: &Path, frameworks: &[&Path]) -> Result<()> {
         };
         std::fs::create_dir_all(&dir)?;
         let build = hermes_build();
-        for (sub, lib) in [("lib", "libhermesvm.dylib"), ("jsi", "libjsi.dylib")] {
+        let (vm, vm_dir) = hermes.library();
+        for (sub, lib) in [(vm_dir, vm), ("jsi", "libjsi.dylib")] {
             let src = build.join(sub).join(lib);
             if !src.is_file() {
                 return Err(format!(
@@ -568,6 +640,11 @@ pub fn hermes_beside(binary: &Path, frameworks: &[&Path]) -> Result<()> {
             fix.arg("-id").arg(format!("@rpath/{lib}"));
             fix.arg(&dst);
             run_checked(&mut fix, "install_name_tool")?;
+        }
+        if hermes == Hermes::Lean {
+            tool.arg("-change")
+                .arg("@rpath/libhermesvm.dylib")
+                .arg(format!("@rpath/{vm}"));
         }
         if !rpaths(binary)?.iter().any(|p| p == rpath) {
             tool.arg("-add_rpath").arg(rpath);

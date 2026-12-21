@@ -186,13 +186,26 @@ In a host, a debug build (`superb install --debug`) runs the editor
 from `ui/dist/editor.js` on disk, where `editor_js!()` found it, instead of
 the copy built in. With `bun run dev` running in `ui/`, saving reloads the
 editor inside Logic or Live too. Release builds only ever use the built-in
-copy.
+copy, which is bytecode (see Shipping).
 
 ## Shipping
 
 `superb bundle` builds a release, makes each format's bundle, copies
 Hermes into it, signs it, then loads each bundle back through Superb's own
-VST3 and CLAP hosts and plays audio through it. On macOS:
+VST3 and CLAP hosts and plays audio through it.
+
+A release build ships the editor as Hermes bytecode: `superb bundle`
+compiles `ui/dist/editor.js` to `ui/dist/editor.hbc` with `hermesc` (built
+by `superb setup`), and `editor_js!()` embeds that. Nothing is parsed when
+the editor opens (Drive UI's starts in about 1.5 ms instead of 50), and the
+bundle carries the runtime-only Hermes, a megabyte smaller per
+architecture. That Hermes cannot compile JavaScript, so an editor that
+calls `eval` or `new Function` works in debug builds only. A plain
+`cargo build --release` needs `editor.hbc` there too: run `superb bundle`,
+or `hermesc -emit-binary -O -g1 -block-scoping -Xes6-class -out
+ui/dist/editor.hbc ui/dist/editor.js`.
+
+On macOS:
 
 ```sh
 superb bundle --universal --sign "Developer ID Application: Acme Audio (TEAMID)" --notarize acme

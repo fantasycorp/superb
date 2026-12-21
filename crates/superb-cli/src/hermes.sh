@@ -1,8 +1,10 @@
 #!/bin/sh
-# Fetches a pinned facebook/hermes revision and builds libhermesvm and libjsi
-# (Release) into ~/.superb/hermes, where the ui feature of superb
-# looks by default. Safe to run again: it does nothing when
-# the pinned revision is already built.
+# Fetches a pinned facebook/hermes revision and builds (Release) into
+# ~/.superb/hermes, where the ui feature of superb looks by default:
+# libhermesvm and libjsi, which superb links; hermesc, which compiles a
+# plugin editor to bytecode; and libhermes_lean, the runtime-only Hermes
+# that runs that bytecode in a shipped plugin. Safe to run again: it does
+# nothing when the pinned revision is already built.
 #
 #   superb setup           fetch and build (runs this script)
 #   superb setup --force   rebuild even if already built
@@ -29,7 +31,9 @@ for tool in git cmake ninja; do
 done
 
 if [ "${1:-}" != "--force" ] && [ -f "$DIR/REVISION" ] && [ "$(cat "$DIR/REVISION")" = "$STAMP" ] \
-   && [ -f "$BUILD/lib/libhermesvm.dylib" -o -f "$BUILD/lib/libhermesvm.so" ]; then
+   && [ -f "$BUILD/lib/libhermesvm.dylib" -o -f "$BUILD/lib/libhermesvm.so" ] \
+   && [ -f "$BUILD/API/hermes/libhermes_lean.dylib" -o -f "$BUILD/API/hermes/libhermes_lean.so" ] \
+   && [ -x "$BUILD/bin/hermesc" ]; then
   echo "Hermes $REV is already built in $DIR"
   exit 0
 fi
@@ -52,7 +56,7 @@ if [ "$(uname)" = "Darwin" ]; then
 else
   cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DHERMES_BUILD_APPLE_FRAMEWORK=OFF
 fi
-ninja -C "$BUILD" hermesvm jsi
+ninja -C "$BUILD" hermesvm hermesvmlean jsi hermesc
 echo "$STAMP" > "$DIR/REVISION"
 echo "Hermes $REV built in $DIR"
 echo "HERMES_SRC=$SRC HERMES_BUILD=$BUILD (the defaults; no need to set them)"

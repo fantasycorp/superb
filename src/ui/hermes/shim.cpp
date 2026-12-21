@@ -1,8 +1,9 @@
 // A C ABI over Hermes's JSI for superb::ui: make a runtime, give JS
 // host functions (__superbCommit for reconciler ops, __superbLog for console
 // output, __superbSend for bridge commands, __superbTake for what the host
-// queued, __superbFrame to ask for an animation frame), evaluate a bundle,
-// call into it, drain microtasks.
+// queued, __superbFrame to ask for an animation frame), evaluate a bundle
+// (source, or bytecode from hermesc: Hermes tells them apart), call into it,
+// drain microtasks.
 
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>

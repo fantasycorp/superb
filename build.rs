@@ -38,6 +38,8 @@ fn hermes() {
         println!("cargo:rustc-link-search=native={build}/{dir}");
         println!("cargo:rustc-link-arg=-Wl,-rpath,{build}/{dir}");
     }
+    // For tests that compile JavaScript with this build's hermesc.
+    println!("cargo:rustc-env=SUPERB_HERMES_BUILD={build}");
     println!("cargo:rustc-link-lib=dylib=hermesvm");
     println!("cargo:rustc-link-lib=dylib=jsi");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {

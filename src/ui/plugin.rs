@@ -16,12 +16,16 @@
 //! [`PluginCommand`] out; `usePlugin`, `useParam`, `<Knob param>`,
 //! `<Presets>`, `<Meter>` in React).
 //!
-//! [`editor_js!`](crate::editor_js) builds the editor's JavaScript into the
-//! plugin. A debug build also remembers where that file is, and runs the
-//! file instead whenever it exists, reloading it each time it changes: with
-//! `bun run dev` rebuilding it in `ui/`, saving reloads the editor inside
-//! the host. `SUPERB_EDITOR_JS`, when set, names the file instead
-//! (`superb dev` sets it and opens the editor with [`dev`]).
+//! [`editor_js!`](crate::editor_js) builds the editor into the plugin. A
+//! release build embeds it as Hermes bytecode (`ui/dist/editor.hbc`, which
+//! `superb bundle` compiles from `ui/dist/editor.js`): nothing is parsed
+//! when the editor opens, and `superb bundle` ships the runtime-only
+//! Hermes, which is smaller and cannot run source. A debug build embeds the
+//! JavaScript, remembers where that file is, and runs the file instead
+//! whenever it exists, reloading it each time it changes: with `bun run dev`
+//! rebuilding it in `ui/`, saving reloads the editor inside the host.
+//! `SUPERB_EDITOR_JS`, when set, names the file instead (`superb dev` sets
+//! it and opens the editor with [`dev`]).
 
 use crate::dsp::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
 use crate::dsp::wire::{PluginCommand, PluginSnapshot};
@@ -70,56 +74,87 @@ impl<T> MainThread<T> {
     }
 }
 
-/// A built editor: its JavaScript, and in a debug build the file it came
-/// from, to reload. Made by [`editor_js!`](crate::editor_js), or from a
-/// string for an editor that never reloads.
+/// A built editor: its code, and in a debug build the file it came from,
+/// to reload. Made by [`editor_js!`](crate::editor_js), or from a string of
+/// JavaScript for an editor that never reloads.
 #[derive(Clone, Copy, Debug)]
 pub struct Bundle {
-    /// The JavaScript, built in.
-    pub js: &'static str,
-    /// The file it was built from, read instead while it exists. `None`
-    /// in release builds.
+    /// The editor, built in.
+    pub code: Code,
+    /// The JavaScript file it was built from, read instead while it exists.
+    /// `None` in release builds.
     pub file: Option<&'static str>,
+}
+
+/// An editor's code, as built into the plugin.
+#[derive(Clone, Copy, Debug)]
+pub enum Code {
+    /// JavaScript, compiled by Hermes when the editor opens. Needs the full
+    /// Hermes (`libhermesvm`).
+    Source(&'static str),
+    /// Hermes bytecode from `hermesc -emit-binary`, compiled by the Hermes
+    /// revision the plugin links. Runs on either Hermes, the runtime-only
+    /// one (`libhermes_lean`) included.
+    Bytecode(&'static [u8]),
 }
 
 impl From<&'static str> for Bundle {
     fn from(js: &'static str) -> Self {
-        Bundle { js, file: None }
+        Bundle {
+            code: Code::Source(js),
+            file: None,
+        }
     }
 }
 
-/// The plugin crate's built editor, `ui/dist/editor.js` (or the path
-/// given, from the crate's folder), as a [`Bundle`]: built into the plugin,
-/// and in a debug build reloaded from the file whenever it changes.
+/// The plugin crate's built editor as a [`Bundle`], from `ui/dist` (or the
+/// folder given, from the crate's folder). A release build embeds the
+/// bytecode `editor.hbc`, which `superb bundle` compiles from `editor.js`
+/// (a plain `cargo build --release` needs it there too). A debug build
+/// embeds `editor.js` and reloads it from the file whenever it changes.
 #[macro_export]
 macro_rules! editor_js {
     () => {
-        $crate::editor_js!("ui/dist/editor.js")
+        $crate::editor_js!("ui/dist")
     };
-    ($path:literal) => {
-        $crate::ui::plugin::Bundle {
-            js: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path)),
-            file: if cfg!(debug_assertions) {
-                Some(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path))
-            } else {
-                None
-            },
-        }
-    };
+    ($dir:literal) => {{
+        #[cfg(debug_assertions)]
+        let bundle = $crate::ui::plugin::Bundle {
+            code: $crate::ui::plugin::Code::Source(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/",
+                $dir,
+                "/editor.js"
+            ))),
+            file: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/", $dir, "/editor.js")),
+        };
+        #[cfg(not(debug_assertions))]
+        let bundle = $crate::ui::plugin::Bundle {
+            code: $crate::ui::plugin::Code::Bytecode(include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/",
+                $dir,
+                "/editor.hbc"
+            ))),
+            file: None,
+        };
+        bundle
+    }};
 }
 
-/// Where an editor's JavaScript comes from.
+/// Where an editor's code comes from.
 #[derive(Clone)]
 enum Source {
     /// Built into the plugin.
-    Embedded(&'static str),
-    /// A file, read again whenever it changes (debug builds, `superb dev`).
+    Embedded(Code),
+    /// A JavaScript file, read again whenever it changes (debug builds,
+    /// `superb dev`).
     File(PathBuf),
 }
 
 impl Source {
     /// In a debug build, the file `SUPERB_EDITOR_JS` names, else the
-    /// bundle's own file while it exists; else the built-in JavaScript.
+    /// bundle's own file while it exists; else the built-in code.
     fn pick(bundle: Bundle) -> Self {
         if cfg!(debug_assertions) {
             if let Some(path) = std::env::var_os("SUPERB_EDITOR_JS") {
@@ -129,14 +164,18 @@ impl Source {
                 return Source::File(file.into());
             }
         }
-        Source::Embedded(bundle.js)
+        Source::Embedded(bundle.code)
     }
 
-    fn read(&self) -> Result<String, String> {
+    /// Runs the code in `js`.
+    fn run(&self, js: &mut Engine) -> Result<(), String> {
         match self {
-            Source::Embedded(js) => Ok((*js).to_string()),
+            Source::Embedded(Code::Source(source)) => js.eval(source, "editor.js"),
+            Source::Embedded(Code::Bytecode(bytecode)) => js.eval_bytecode(bytecode, "editor.hbc"),
             Source::File(path) => {
-                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+                let source = std::fs::read_to_string(path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                js.eval(&source, "editor.js")
             }
         }
     }
@@ -181,7 +220,7 @@ impl Runtime {
     /// A fresh engine running the source, handed the plugin as it is now.
     fn load(host: &EditorHost, source: &Source) -> Result<Engine, String> {
         let mut js = Engine::new();
-        js.eval(&source.read()?, "editor.js")?;
+        source.run(&mut js)?;
         js.call("__superbPlugin", &snapshot_json(host))?;
         js.call("__superbTick", "0")?;
         Ok(js)
@@ -498,6 +537,49 @@ mod tests {
         std::fs::read_to_string(&built).expect("the built editor")
     }
 
+    /// Drive UI's built editor compiled to bytecode, as `superb bundle`
+    /// compiles it.
+    fn drive_ui_bytecode() -> Vec<u8> {
+        drive_ui_bundle();
+        let ui =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins/drive-ui/ui");
+        let out = std::env::temp_dir().join(format!("superb-drive-ui-{}.hbc", std::process::id()));
+        let ok = std::process::Command::new(
+            std::path::Path::new(env!("SUPERB_HERMES_BUILD")).join("bin/hermesc"),
+        )
+        .args([
+            "-emit-binary",
+            "-O",
+            "-g1",
+            "-block-scoping",
+            "-Xes6-class",
+            "-out",
+        ])
+        .arg(&out)
+        .arg(ui.join("dist/editor.js"))
+        .status()
+        .expect("hermesc (superb setup builds it)")
+        .success();
+        assert!(ok, "hermesc failed");
+        let code = std::fs::read(&out).expect("the bytecode");
+        std::fs::remove_file(&out).ok();
+        code
+    }
+
+    #[test]
+    fn the_editor_runs_from_bytecode() {
+        let code: &'static [u8] = Box::leak(drive_ui_bytecode().into_boxed_slice());
+        let host = EditorHost::preview::<Fx<TestDrive>>();
+        let (_rt, commits) =
+            Runtime::start(host, Source::Embedded(Code::Bytecode(code))).expect("Runtime::start");
+        let mut screen = Screen::default();
+        screen.resize(420.0, 200.0, 2.0);
+        for c in &commits {
+            screen.commit(c).expect("commit");
+        }
+        assert!(screen.tree.len() >= 10, "got {} nodes", screen.tree.len());
+    }
+
     #[derive(Default)]
     struct TestDrive {
         tone: [Lowpass; 2],
@@ -582,7 +664,7 @@ mod tests {
 
         // Load the real Drive UI React editor bundle into Hermes.
         let bundle = drive_ui_bundle();
-        let source = Source::Embedded(Box::leak(bundle.into_boxed_str()));
+        let source = Source::Embedded(Code::Source(Box::leak(bundle.into_boxed_str())));
         let (mut rt, commits) = Runtime::start(host.clone(), source).expect("Runtime::start");
         let mut screen = Screen::default();
         screen.resize(420.0, 200.0, 2.0);

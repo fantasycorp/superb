@@ -54,7 +54,7 @@ impl Info {
         let probe = scratch.join(library.file_name().ok_or("no file name")?);
         std::fs::copy(library, &probe)?;
         #[cfg(target_os = "macos")]
-        crate::bundle::hermes_beside(&probe, &[])?;
+        crate::bundle::hermes_beside(&probe, &[], crate::bundle::Hermes::Full)?;
         // SAFETY: loading a plugin library runs its initialisers, which a
         // Superb plugin does not have; the symbol returns a static string.
         let json = unsafe {

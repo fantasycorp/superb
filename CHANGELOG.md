@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Plugin editors ship as Hermes bytecode. `superb bundle` compiles
+  `ui/dist/editor.js` to `ui/dist/editor.hbc` with `hermesc`, a release
+  build's `editor_js!()` embeds it, and the bundle carries the
+  runtime-only Hermes (`libhermes_lean`) instead of `libhermesvm`: the
+  editor opens without parsing (Drive UI: about 1.5 ms instead of 50) and
+  a universal bundle is 3 MB smaller. Debug builds and `superb dev` still
+  run the JavaScript and reload it. `superb setup` builds `hermesc` and
+  the runtime-only Hermes too; run it again once.
+  `ui::hermes::Engine::eval_bytecode` runs bytecode, and
+  `ui::plugin::Bundle` holds a `Code` (`Source` or `Bytecode`).
+
 ### Changed
 
 - The React renderer is part of `superb`: the `superb-ui` crate is now the
@@ -17,7 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dependency and adds `"ui"` to `superb`'s features;
   `superb_ui::plugin::editor(host, superb_ui::editor_js!(), ..)` becomes
   `superb::ui::plugin::editor(host, superb::editor_js!(), ..)`.
-  `superb plugin new` writes the new form. The renderer's examples are
+  `superb plugin new` writes the new form. `editor_js!("dir")` names the
+  folder holding `editor.js` and `editor.hbc` (`ui/dist` by default)
+  rather than a file. The renderer's examples are
   `ui_offscreen`, `ui_effects`, `ui_window`, `react` and `react_window`,
   and the browser build is `superb.wasm` (`./pkg/superb.js`).
 

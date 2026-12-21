@@ -131,11 +131,25 @@ impl Engine {
 
     /// Runs a script (a bundle), then its microtasks.
     pub fn eval(&mut self, source: &str, url: &str) -> Result<(), String> {
+        self.run(source.as_bytes(), url)
+    }
+
+    /// Runs a script compiled ahead of time with `hermesc -emit-binary`
+    /// (by the same Hermes revision), then its microtasks. Nothing is
+    /// parsed or compiled, so it starts sooner than [`Engine::eval`], and
+    /// it also runs on the runtime-only Hermes (`libhermes_lean`), which
+    /// cannot compile source.
+    pub fn eval_bytecode(&mut self, bytecode: &[u8], url: &str) -> Result<(), String> {
+        self.run(bytecode, url)
+    }
+
+    /// Source or bytecode: Hermes tells them apart by the bytecode's magic
+    /// number.
+    fn run(&mut self, code: &[u8], url: &str) -> Result<(), String> {
         let url = std::ffi::CString::new(url).map_err(|e| e.to_string())?;
         // SAFETY: pointers and lengths describe live buffers for the call.
-        let s = unsafe {
-            superb_hermes_eval(self.raw, source.as_ptr().cast(), source.len(), url.as_ptr())
-        };
+        let s =
+            unsafe { superb_hermes_eval(self.raw, code.as_ptr().cast(), code.len(), url.as_ptr()) };
         self.check(s)
     }
 
@@ -212,5 +226,43 @@ mod tests {
             .eval("throw new Error('boom')", "bad.js")
             .unwrap_err()
             .contains("boom"));
+    }
+
+    /// The Hermes compiler of the build this crate links.
+    fn hermesc() -> std::path::PathBuf {
+        std::path::Path::new(env!("SUPERB_HERMES_BUILD")).join("bin/hermesc")
+    }
+
+    #[test]
+    fn bytecode_runs_like_its_source() {
+        let dir = std::env::temp_dir().join(format!("superb-hbc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (js, hbc) = (dir.join("t.js"), dir.join("t.hbc"));
+        std::fs::write(
+            &js,
+            "class A { n() { return 2; } }\n\
+             for (let i = 0; i < 1; i++) __superbLog('bytecode ' + new A().n());",
+        )
+        .unwrap();
+        let ok = std::process::Command::new(hermesc())
+            .args([
+                "-emit-binary",
+                "-O",
+                "-g1",
+                "-block-scoping",
+                "-Xes6-class",
+                "-out",
+            ])
+            .arg(&hbc)
+            .arg(&js)
+            .status()
+            .expect("hermesc (superb setup builds it)")
+            .success();
+        assert!(ok, "hermesc failed");
+        let code = std::fs::read(&hbc).unwrap();
+        let mut e = Engine::new();
+        e.eval_bytecode(&code, "t.hbc").unwrap();
+        assert_eq!(e.take().logs, ["bytecode 2"]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
