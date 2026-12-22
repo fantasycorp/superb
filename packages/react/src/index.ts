@@ -2,8 +2,9 @@
 // DAW's screens over the session state superb::bridge sends, and a
 // plugin's editor over the plugin it is the editor of.
 
+export { createRoot } from "./root";
+export { tauriLink, type Link, type RootOptions } from "./link";
 export {
-  createRoot,
   dispatch,
   flatten,
   sync,

@@ -31,10 +31,8 @@ See the [plugin guide](https://github.com/fantasycorp/superb/blob/main/docs/reac
 ## Quick start
 
 ```tsx
-import "@fantasycorp/superb/install"; // must be first in a Hermes bundle
 import {
   Arrangement,
-  connect,
   createRoot,
   DeviceChain,
   Mixer,
@@ -44,8 +42,6 @@ import {
   useSelection,
   View,
 } from "@fantasycorp/superb";
-
-connect();
 
 function App() {
   const { track } = useSelection();
@@ -65,6 +61,14 @@ function App() {
 
 createRoot().render(<App />);
 ```
+
+The same file runs natively (`superb-editor build app.tsx`, then
+`superb::ui::app` in Rust), in a Tauri app (`superb-editor build
+app.tsx --web` and
+[`tauri-plugin-superb`](https://github.com/fantasycorp/superb/tree/main/crates/tauri-plugin-superb)),
+or in a browser (the same `--web` build, with `createRoot({ link })`).
+`createRoot` sees where it runs and connects itself. See the
+[quick start](https://github.com/fantasycorp/superb/blob/main/docs/react/index.md#quick-start).
 
 ## Theming & Tailwind `className`
 
@@ -102,29 +106,9 @@ bun run bundle:hermes   # builds /tmp/superb-react/app.js
 
 ## Browser (WASM + HTML `<canvas>`)
 
-The same `@fantasycorp/superb` component tree runs in the browser with no Hermes
-engine: React runs natively in the browser's JS engine and calls into
-`superb::ui` compiled to `wasm32-unknown-unknown` (`ui-wasm` feature) for
-Taffy flexbox layout, hit-testing, high-rate meters/playhead, and HiDPI
-Canvas 2D painting.
-
-```tsx
-import init, { BrowserScreen } from "./pkg/superb.js";
-import { mountBrowser } from "@fantasycorp/superb/browser";
-
-await init();
-const canvas = document.getElementById("superb") as HTMLCanvasElement;
-mountBrowser(<App />, canvas, {
-  screen: new BrowserScreen(),
-  snapshot,
-  onCommand,
-  highRate,
-});
-```
-
-Build the standalone browser DAW demo (`packages/react/demo/browser.tsx`):
-
-```bash
-cd packages/react
-bun run build:browser   # outputs /tmp/superb-browser/{index.html,app.js,pkg/}
-```
+In a browser or a webview, React runs in the page's own JavaScript engine
+and draws through Superb's renderer compiled to WebAssembly, which ships in
+this package (`pkg/`). Bundlers pick the browser build by themselves (the
+`browser` export condition); `createRoot()` then draws on a canvas filling
+the page and, inside Tauri, connects to the session through
+tauri-plugin-superb.

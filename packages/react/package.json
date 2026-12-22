@@ -22,7 +22,10 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "exports": {
-    ".": "./src/index.ts",
+    ".": {
+      "browser": "./src/index.browser.ts",
+      "default": "./src/index.ts"
+    },
     "./install": "./src/install.ts",
     "./browser": "./src/browser.ts",
     "./tailwind": "./src/tailwind.ts",
@@ -36,6 +39,7 @@
     "src",
     "generated",
     "bin",
+    "pkg",
     "README.md",
     "LICENSE-APACHE",
     "LICENSE-MIT"
@@ -47,9 +51,11 @@
   ],
   "scripts": {
     "types:check": "tsc --noEmit",
+    "build:wasm": "bun scripts/build-wasm.ts",
     "bundle:hermes": "bun bin/superb-editor.ts build demo/hermes.tsx --out ${OUT:-/tmp/superb-react/app.js}",
     "test": "bun test",
-    "build:browser": "mkdir -p /tmp/superb-browser/pkg && cargo rustc --manifest-path ../../Cargo.toml -p superb --lib --crate-type cdylib --target wasm32-unknown-unknown --no-default-features --features ui-wasm --release && wasm-bindgen --target web --out-dir /tmp/superb-browser/pkg ../../target/wasm32-unknown-unknown/release/superb.wasm && bun bin/superb-editor.ts build demo/browser.tsx --out /tmp/superb-browser/app.js --format esm --external ./pkg/superb.js && cp demo/index.html /tmp/superb-browser/index.html"
+    "build:browser": "bun bin/superb-editor.ts build demo/browser.tsx --web --out /tmp/superb-browser/app.js && cp demo/index.html /tmp/superb-browser/index.html",
+    "prepublishOnly": "bun run build:wasm && tsc --noEmit && bun test"
   },
   "peerDependencies": {
     "react": "^19.3.0"

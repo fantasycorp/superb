@@ -4,6 +4,7 @@
   "description": "The JavaScript side of the repository: @fantasycorp/superb and the example plugin editors, installed together so they share one React.",
   "workspaces": [
     "packages/*",
-    "examples/plugins/*/ui"
+    "examples/plugins/*/ui",
+    "examples/tauri/ui"
   ]
 }

@@ -1,6 +1,6 @@
 //! A Superb session behind superb::bridge with the React bundle from
-//! packages/react running in Hermes: shared by the `react` and
-//! `react_window` examples and the `react_bundle` test.
+//! packages/react running in Hermes, driven by hand: shared by the
+//! offscreen `react` example and the `ui_react_bundle` test.
 //!
 //! Input goes to React as events (`__superbEvents`); the bridge commands
 //! React sends (`__superbSend`) are applied to the session; the session's

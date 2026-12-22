@@ -31,6 +31,42 @@ struct Gpu {
     renderer: Renderer,
 }
 
+/// A value made, used and dropped on the thread that runs the window: a
+/// plugin editor's (the host's UI thread) or [`standalone`]'s caller. It
+/// lets a [`Handler`] hold what cannot move between threads, such as the
+/// Hermes engine. (Used by the app runner and the plugin editor.)
+#[cfg_attr(
+    not(any(
+        feature = "bridge",
+        feature = "vst3-export",
+        feature = "au-export",
+        feature = "clap-export"
+    )),
+    allow(dead_code)
+)]
+pub(crate) struct UiThread<T>(pub(crate) T);
+
+// SAFETY: baseview calls a window's handler on the thread that runs the
+// window, and that is where these values are made and dropped too: the
+// host's UI thread for an editor, the calling thread for `standalone`.
+unsafe impl<T> Send for UiThread<T> {}
+
+#[cfg_attr(
+    not(any(
+        feature = "bridge",
+        feature = "vst3-export",
+        feature = "au-export",
+        feature = "clap-export"
+    )),
+    allow(dead_code)
+)]
+impl<T> UiThread<T> {
+    /// The value.
+    pub(crate) fn get(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
 /// What the handler is told.
 pub enum Input<'a> {
     /// Input events, in order.

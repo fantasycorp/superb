@@ -1,13 +1,19 @@
 #!/usr/bin/env bun
-// superb-editor: builds a plugin editor (or any @fantasycorp/superb screen) into
-// the one JavaScript file Superb's native renderer runs.
+// superb-editor: builds a plugin editor or an app (any @fantasycorp/superb
+// screen) into the one JavaScript file Superb's native renderer runs, or
+// with --web into a module for a web page or a Tauri window.
 //
 //   superb-editor build editor.tsx [--out dist/editor.js]   minified, for shipping
 //   superb-editor dev editor.tsx [--out dist/editor.js]     rebuilt on every save
 //
 // Options: --css FILE (your Tailwind CSS: @theme, @utility; default
-// tailwind.css beside the entry when there is one), --format iife|esm
-// (default iife, what Hermes runs), --external NAME (repeatable).
+// tailwind.css beside the entry when there is one), --web (an ES module
+// for a <script type="module">: @fantasycorp/superb's browser build, which
+// draws on a canvas with the renderer compiled to WebAssembly),
+// --external NAME (repeatable).
+//
+// A native build starts with the timers Hermes lacks (React's scheduler
+// takes them when it loads), so an entry imports nothing for them.
 //
 // Every import of react and react-reconciler resolves to the copy
 // @fantasycorp/superb itself uses, so an editor never ends up with two Reacts
@@ -21,20 +27,20 @@ import { prepend, tailwind } from "../src/build";
 
 const args = Bun.argv.slice(2);
 const command = args[0];
-const valued = new Set(["--out", "--css", "--format", "--external"]);
+const valued = new Set(["--out", "--css", "--external"]);
 const option = (name: string) => {
   const at = args.indexOf(name);
   return at >= 0 ? args[at + 1] : undefined;
 };
 const entry = resolve(args.find((a, i) => i > 0 && !a.startsWith("--") && !valued.has(args[i - 1] ?? "")) ?? "editor.tsx");
 const out = resolve(option("--out") ?? "dist/editor.js");
-const format = option("--format") === "esm" ? "esm" : "iife";
+const web = args.includes("--web");
 const external = args.flatMap((a, i) => (a === "--external" && args[i + 1] ? [args[i + 1]!] : []));
 const besideEntry = resolve(dirname(entry), "tailwind.css");
 const cssFile = option("--css") ? resolve(option("--css")!) : existsSync(besideEntry) ? besideEntry : undefined;
 
 if (command !== "build" && command !== "dev") {
-  console.error("usage: superb-editor build|dev ENTRY [--out FILE] [--css FILE] [--format iife|esm] [--external NAME]");
+  console.error("usage: superb-editor build|dev ENTRY [--out FILE] [--css FILE] [--web] [--external NAME]");
   process.exit(2);
 }
 
@@ -54,14 +60,33 @@ const oneReact: Bun.BunPlugin = {
   },
 };
 
+// Natively, @fantasycorp/superb is its Hermes build, though the bundle
+// targets "browser" (no Node built-ins) and so would pick the web one.
+const nativeSuperb: Bun.BunPlugin = {
+  name: "native-superb",
+  setup(build) {
+    build.onResolve({ filter: /^@fantasycorp\/superb$/ }, () => ({ path: resolve(packageDir, "src/index.ts") }));
+  },
+};
+
+// The timers, built once, to run before the bundle (src/install.ts).
+let timers: string | null = null;
+async function timersJs(minify: boolean): Promise<string> {
+  if (timers !== null) return timers;
+  const result = await Bun.build({ entrypoints: [resolve(packageDir, "src/install.ts")], target: "browser", format: "iife", minify });
+  if (!result.success || !result.outputs[0]) throw new Error("could not build the timers (src/install.ts)");
+  timers = await result.outputs[0].text();
+  return timers;
+}
+
 async function build(): Promise<boolean> {
   const started = performance.now();
   const result = await Bun.build({
     entrypoints: [entry],
     target: "browser",
-    format,
+    format: web ? "esm" : "iife",
     external,
-    plugins: [oneReact],
+    plugins: web ? [oneReact] : [oneReact, nativeSuperb],
     // Names stay readable in Hermes stack traces.
     minify: production ? { whitespace: true, syntax: true, identifiers: false } : false,
     define: { "process.env.NODE_ENV": JSON.stringify(production ? "production" : "development") },
@@ -79,7 +104,8 @@ async function build(): Promise<boolean> {
     console.error(`superb-editor: Tailwind: ${(e as Error).message}`);
     return false;
   }
-  await Bun.write(out, prepend(js, sheet));
+  const before = web ? "" : await timersJs(production);
+  await Bun.write(out, before + prepend(js, sheet));
   const ms = Math.round(performance.now() - started);
   const classes = Object.keys(sheet.classes).length;
   console.log(`superb-editor: ${relative(process.cwd(), out)} (${classes} Tailwind classes, ${ms} ms)`);

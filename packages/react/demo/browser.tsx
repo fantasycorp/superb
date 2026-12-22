@@ -1,14 +1,15 @@
-// Step 8 browser demo: mounts @fantasycorp/superb's themed DAW components onto an
-// HTML <canvas> backed by superb's renderer compiled to WASM (feature ui-wasm, wasm-bindgen).
+// The browser demo: @fantasycorp/superb's DAW components on a <canvas>,
+// drawn by Superb's renderer compiled to WebAssembly, over a session made up
+// in the page. `bun run build:wasm && bun run build:browser`, then serve
+// /tmp/superb-browser.
 
 import { useState } from "react";
 import {
   Arrangement,
   Button,
+  createRoot,
   DeviceChain,
   Mixer,
-  mountBrowser,
-  setSnapshot,
   Text,
   ThemeProvider,
   themes,
@@ -18,9 +19,10 @@ import {
   useTrack,
   View,
   type Command,
+  type Event,
+  type Link,
   type Snapshot,
-  type WasmScreen,
-} from "../src";
+} from "../src/index.browser";
 
 const initialSnapshot: Snapshot = {
   revision: 1,
@@ -100,8 +102,11 @@ function App() {
   );
 }
 
+// A session made up in the page, behind the same Link a Tauri app's is.
 let state: Snapshot = initialSnapshot;
 let beats = state.transport.beats;
+let changed = false;
+const begun = performance.now();
 
 function handleCommand(cmd: Command) {
   const next = { ...state, revision: state.revision + 1 };
@@ -112,36 +117,34 @@ function handleCommand(cmd: Command) {
   else if (cmd.type === "solo") next.tracks = state.tracks.map((t) => (t.id === cmd.track ? { ...t, solo: cmd.on } : t));
   else if (cmd.type === "arm") next.tracks = state.tracks.map((t) => (t.id === cmd.track ? { ...t, arm: cmd.on } : t));
   state = next;
-  setSnapshot(state);
+  changed = true;
 }
 
-async function main() {
-  const wasmUrl = new URL("./pkg/superb.js", import.meta.url).href;
-  const wasm = (await import(wasmUrl)) as { default: () => Promise<void>; BrowserScreen: new () => WasmScreen };
-  await wasm.default();
-  const canvas = document.getElementById("superb") as HTMLCanvasElement;
-  const start = performance.now();
-  mountBrowser(<App />, canvas, {
-    screen: new wasm.BrowserScreen(),
-    snapshot: state,
-    onCommand: handleCommand,
-    highRate: () => {
-      const t = (performance.now() - start) / 1000;
-      if (state.transport.playing) beats = (3.5 + t * (state.transport.tempo / 60)) % 16;
-      const p = state.transport.playing ? 1 : 0;
-      return {
+const demo: Link = {
+  snapshot: async () => state,
+  send: handleCommand,
+  pull: async () => {
+    const events: Event[] = changed ? [{ type: "snapshot", snapshot: state }] : [];
+    changed = false;
+    const t = (performance.now() - begun) / 1000;
+    if (state.transport.playing) beats = (3.5 + t * (state.transport.tempo / 60)) % 16;
+    const p = state.transport.playing ? 1 : 0;
+    const meter = (track: number, left: number, right: number) => ({ track, left: p * left, right: p * right });
+    return {
+      events,
+      frame: {
         playing: state.transport.playing,
+        recording: false,
         beats,
         meters: [
-          [1, p * (0.45 + 0.35 * Math.abs(Math.sin(t * 4.2))), p * (0.42 + 0.32 * Math.abs(Math.cos(t * 3.8)))],
-          [2, p * (0.35 + 0.25 * Math.abs(Math.sin(t * 2.1))), p * (0.33 + 0.24 * Math.abs(Math.sin(t * 2.3)))],
-          [3, p * (0.28 + 0.22 * Math.abs(Math.cos(t * 1.7))), p * (0.30 + 0.25 * Math.abs(Math.sin(t * 1.9)))],
-          [4, p * (0.20 + 0.18 * Math.abs(Math.sin(t * 3.1))), p * (0.18 + 0.16 * Math.abs(Math.cos(t * 2.9)))],
+          meter(1, 0.45 + 0.35 * Math.abs(Math.sin(t * 4.2)), 0.42 + 0.32 * Math.abs(Math.cos(t * 3.8))),
+          meter(2, 0.35 + 0.25 * Math.abs(Math.sin(t * 2.1)), 0.33 + 0.24 * Math.abs(Math.sin(t * 2.3))),
+          meter(3, 0.28 + 0.22 * Math.abs(Math.cos(t * 1.7)), 0.3 + 0.25 * Math.abs(Math.sin(t * 1.9))),
+          meter(4, 0.2 + 0.18 * Math.abs(Math.sin(t * 3.1)), 0.18 + 0.16 * Math.abs(Math.cos(t * 2.9))),
         ],
-      };
-    },
-  });
-  (window as any).__superbBrowserReady = true;
-}
+      },
+    };
+  },
+};
 
-main();
+createRoot({ canvas: document.getElementById("superb") as HTMLCanvasElement, link: demo }).render(<App />);

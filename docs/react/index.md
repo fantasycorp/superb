@@ -39,52 +39,34 @@ Rust Session ──► superb::bridge ──┬── JSON Snapshot / Diffs ─�
 
 ## Quick start
 
-### 1. Write the React screen
+One React file runs three ways: in a native window, in a Tauri app, and
+in a browser. `createRoot` sees where it is and sets itself up.
 
-`install` must be the **first import** of a Hermes bundle so timers are
-installed before React's scheduler loads.
+### 1. Write the screen
 
 ```tsx
-import "../src/install";
+// ui/app.tsx
 import { useState } from "react";
 import {
-  Arrangement,
-  Button,
-  connect,
-  createRoot,
-  DeviceChain,
-  Mixer,
-  Text,
-  ThemeProvider,
-  themes,
-  Transport,
-  useSelection,
-  useTrack,
-  View,
+  Arrangement, Button, createRoot, DeviceChain, Mixer,
+  ThemeProvider, themes, Transport, useSelection, View,
 } from "@fantasycorp/superb";
-
-connect();
 
 function App() {
   const [mode, setMode] = useState<"hardware" | "dark">("hardware");
   const { track } = useSelection();
-  const selected = useTrack(track ?? -1);
-
   return (
     <ThemeProvider theme={themes[mode]}>
       <View className="flex-1 gap-2.5 p-3 bg-background">
         <Transport>
           <View className="flex-1" />
-          <Button
-            label={mode === "hardware" ? "Dark" : "Hardware"}
-            variant="outline"
-            onPress={() => setMode((m) => (m === "hardware" ? "dark" : "hardware"))}
-          />
+          <Button label={mode === "hardware" ? "Dark" : "Hardware"} variant="outline"
+                  onPress={() => setMode((m) => (m === "hardware" ? "dark" : "hardware"))} />
         </Transport>
         <Arrangement className="flex-1" />
         <View className="flex-row gap-3">
           <Mixer height={110} />
-          {selected ? <DeviceChain track={selected.id} /> : <Text className="text-muted-foreground">Select a track</Text>}
+          {track !== null ? <DeviceChain track={track} /> : null}
         </View>
       </View>
     </ThemeProvider>
@@ -94,39 +76,72 @@ function App() {
 createRoot().render(<App />);
 ```
 
-### 2. Connect a Rust `Session`
+### 2a. Run it in a native window
 
-On the Rust side, enable the `bridge` feature on `superb` and attach a
-`Bridge` to your `Session`:
-
-```rust,no_run
-use superb::bridge;
-use superb::prelude::*;
-
-let mut set = session::new()?;
-let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?;
-clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1")?;
-
-let mut link = bridge::attach(&mut set);
-let first_snapshot = link.snapshot(&mut set)?;
-// Send `first_snapshot` to JS (__superbSnapshot), apply incoming commands
-// with `link.apply(&mut set, cmd)`, poll diffs with `link.events(&mut set)`,
-// and read live meters/playhead with `link.frame(&set)`.
-# Ok::<(), SuperbError>(())
-```
-
-### 3. Bundle and run the native window
+Build it for Hermes, then hand it and a session to `superb::ui::app`
+(features `ui` and `bridge`; Hermes comes from `superb setup`):
 
 ```sh
-# Build the Hermes bundle
-cd packages/react
-bun install
-bun run bundle:hermes
-
-# Launch the native window (requires Hermes, built once with `superb setup`)
-cd ../..
-cargo run --release --features ui,bridge,devices,geometry --example react_window
+cd ui && bunx superb-editor build app.tsx --out dist/app.js
 ```
+
+```rust,ignore
+use superb::prelude::*;
+
+fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let mut session = session::new()?;
+    devices::output(&mut session, None)?;
+    let mut session = superb::ui::app(superb::app_js!())
+        .title("My DAW")
+        .size(1100, 720)
+        .run(session)?;
+    session::save(&mut session)?;
+    Ok(())
+}
+```
+
+`run` opens the window, starts the app, gives it the session and keeps the
+two in step: the app's controls change the session (with undo), the
+session's changes reach the app, and meters and the playhead are drawn by
+Rust every frame without React. It returns the session when the window
+closes. When the app or the window cannot start, the error says why and
+holds the session: `error.into_session()` gives it back to save. `app_js!()` builds `ui/dist/app.js` into the program; a debug build
+reads the file instead and reloads the window when it changes, so keep
+`bunx superb-editor dev app.tsx --out dist/app.js` running beside
+`cargo run`. Try it: `cargo run --features ui,bridge,devices,geometry
+--example react_window`.
+
+### 2b. Run it in a Tauri app
+
+Add [`tauri-plugin-superb`](../../crates/tauri-plugin-superb) and give it
+the session:
+
+```rust,ignore
+tauri::Builder::default()
+    .plugin(tauri_plugin_superb::init(session))
+    .run(tauri::generate_context!())?;
+```
+
+allow it in `capabilities/default.json` (`"permissions": ["superb:default"]`),
+and build the page for the web:
+
+```sh
+cd ui && bunx superb-editor build app.tsx --web --out dist/app.js
+```
+
+with an `index.html` that loads `app.js` as a module. In the webview,
+`createRoot` finds the plugin, draws on a canvas filling the page with
+Superb's renderer (WebAssembly, shipped in the package) and keeps the page
+and the session in step. `examples/tauri` is a whole app.
+
+### 2c. Run it in a browser
+
+The same `--web` build, served from any page. Outside Tauri there is no
+session to find: pass one with `createRoot({ link })`, where a `Link` is
+three functions (`snapshot`, `send`, `pull`) over whatever reaches your
+engine, a WebSocket for instance. `createRoot({ canvas })` draws on a
+canvas of yours instead of one filling the page. See
+`packages/react/demo/browser.tsx`.
 
 ## Guides
 
@@ -139,29 +154,20 @@ cargo run --release --features ui,bridge,devices,geometry --example react_window
 
 ## Browser (WASM + HTML `<canvas>`)
 
-The same `@fantasycorp/superb` component tree runs in the browser with no Hermes
-engine: React runs natively in the browser's JS engine and calls into
-`superb::ui` compiled to `wasm32-unknown-unknown` (`ui-wasm` feature) for
-Taffy flexbox layout, hit-testing, high-rate meters/playhead, and HiDPI
-Canvas 2D painting.
+In a browser or a webview, React runs in the page's own JavaScript engine
+and draws through `superb::ui` compiled to WebAssembly (the `ui-wasm`
+feature): Taffy flexbox layout, hit-testing, the high-rate meters and
+playhead, and HiDPI Canvas 2D painting. The package ships that renderer
+(`pkg/`, built by `bun run build:wasm`), and bundlers pick the browser
+build of `@fantasycorp/superb` by themselves (the `browser` export
+condition). `mountBrowser` from `@fantasycorp/superb/browser` is the
+lower-level piece `createRoot` uses, for a page that brings its own
+renderer instance.
 
-```tsx
-import init, { BrowserScreen } from "./pkg/superb.js";
-import { mountBrowser } from "@fantasycorp/superb/browser";
-
-await init();
-const canvas = document.getElementById("superb") as HTMLCanvasElement;
-mountBrowser(<App />, canvas, {
-  screen: new BrowserScreen(),
-  snapshot,
-  onCommand,
-  highRate,
-});
-```
-
-Build the standalone browser DAW demo (`packages/react/demo/browser.tsx`):
+Build the standalone browser demo (`packages/react/demo/browser.tsx`):
 
 ```bash
 cd packages/react
-bun run build:browser   # outputs /tmp/superb-browser/{index.html,app.js,pkg/}
+bun run build:wasm      # once, and after the renderer changes
+bun run build:browser   # outputs /tmp/superb-browser/{index.html,app.js}
 ```

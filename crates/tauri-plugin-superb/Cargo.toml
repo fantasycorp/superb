@@ -1,0 +1,28 @@
+[package]
+name = "tauri-plugin-superb"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.95"
+description = "A Superb session in a Tauri app: the @fantasycorp/superb React components in the webview, connected to the session by themselves."
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/fantasycorp/superb"
+keywords = ["audio", "daw", "tauri", "tauri-plugin", "react"]
+categories = ["multimedia::audio", "gui"]
+links = "tauri-plugin-superb"
+
+# Not a workspace member: Tauri's dependency tree carries MPL-2.0 crates,
+# which the superb workspace keeps out of its own builds (CONTRIBUTING.md).
+
+[dependencies]
+superb = { version = "0.3.0", path = "../..", default-features = false, features = ["bridge"] }
+tauri = "2"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+# Its own workspace: kept out of superb's (see the root Cargo.toml).
+[workspace]

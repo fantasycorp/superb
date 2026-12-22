@@ -11,7 +11,7 @@ keywords = ["audio", "daw", "realtime", "midi"]
 categories = ["multimedia::audio"]
 autoexamples = false
 # The website, docs source and internal notes are not part of the crate.
-exclude = ["/.github", "/.cargo", "/rust-toolchain.toml", "/www", "/docs", "/scripts", "/crates", "/packages", "/package.json", "/bun.lock", "/examples/daw/ui.tsx", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
+exclude = ["/.github", "/.cargo", "/rust-toolchain.toml", "/www", "/docs", "/scripts", "/crates", "/packages", "/package.json", "/bun.lock", "/examples/daw/ui.tsx", "/examples/tauri", "/CLAUDE.md", "/DESIGN.md", "/ARA2_DESIGN.md"]
 
 # The SDK is the root package; cargo test, clippy and doc here still mean
 # superb alone. The superb CLI is a separate crate beside it
@@ -19,7 +19,7 @@ exclude = ["/.github", "/.cargo", "/rust-toolchain.toml", "/www", "/docs", "/scr
 # fixture keep their own workspaces.
 [workspace]
 members = [".", "crates/superb-cli"]
-exclude = ["examples/plugins/subtractive", "examples/plugins/drive", "examples/plugins/drive-ui", "tests/fixtures/vst3-test-plugin"]
+exclude = ["crates/tauri-plugin-superb", "examples/tauri", "examples/plugins/subtractive", "examples/plugins/drive", "examples/plugins/drive-ui", "tests/fixtures/vst3-test-plugin"]
 
 [features]
 default = ["clap"]

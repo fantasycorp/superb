@@ -172,7 +172,9 @@ fn lib_rs(ty: &str, title: &str, vendor: &str, lib: &str, instrument: bool) -> S
 /// The React editor in `ui/`, built by `superb bundle` (and rebuilt
 /// on save by `superb dev`).
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb::ui::plugin::editor(host, superb::editor_js!(), 420, 220)
+    superb::ui::plugin::editor(superb::editor_js!())
+        .size(420, 220)
+        .view(host)
 }
 "#;
     if instrument {
@@ -331,7 +333,6 @@ fn editor_tsx(instrument: bool) -> String {
     format!(
         r#"// The plugin's editor: React, styled with Tailwind classes, drawn natively
 // inside the DAW's window. `superb dev` reloads it on save.
-import "@fantasycorp/superb/install";
 import {{ createRoot, Knob, Meter, PluginError, Presets, Text, ThemeProvider, themes, usePlugin, View }} from "@fantasycorp/superb";
 import {{ params }} from "./params.gen";
 

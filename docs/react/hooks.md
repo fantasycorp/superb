@@ -7,9 +7,9 @@ plumbing.
 
 ## Session hooks
 
-Call `connect()` once at startup to wire `__superbSnapshot` and `__superbTick`
-to React's external store. Every hook below re-renders only when the session
-snapshot changes.
+`createRoot` connects the hooks to the session by itself (natively, in
+Tauri, or through the `Link` you pass in a browser). Every hook below
+re-renders only when the session snapshot changes.
 
 ### `useSnapshot()`
 

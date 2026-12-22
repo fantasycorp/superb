@@ -30,6 +30,10 @@ pub mod paint;
 pub mod screen;
 pub mod tree;
 
+#[cfg(all(feature = "ui", feature = "bridge"))]
+mod app;
+#[cfg(feature = "ui")]
+mod bundle;
 #[cfg(feature = "ui")]
 #[allow(unsafe_code)]
 pub mod hermes;
@@ -49,6 +53,10 @@ pub mod wasm;
 #[allow(unsafe_code)]
 pub mod window;
 
+#[cfg(all(feature = "ui", feature = "bridge"))]
+pub use app::{app, App, AppError, AppFailure};
+#[cfg(feature = "ui")]
+pub use bundle::{Bundle, Code};
 pub use layout::{Laid, Text};
 pub use paint::{Color, Painter, VelloPainter};
 pub use screen::{HighRate, Mods, Screen, Target, UiEvent};

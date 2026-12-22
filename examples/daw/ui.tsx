@@ -2,12 +2,10 @@
 // mixer with 60 fps meters, and the selected track's devices.
 
 import {
-  Arrangement, Button, connect, createRoot, DeviceChain, Mixer,
+  Arrangement, Button, createRoot, DeviceChain, Mixer,
   ThemeProvider, themes, Transport, useSelection, View,
 } from "@fantasycorp/superb";
 import { useState } from "react";
-
-connect();
 
 function Daw() {
   const [mode, setMode] = useState<"hardware" | "dark">("hardware");

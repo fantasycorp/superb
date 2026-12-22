@@ -7,7 +7,9 @@
 //!
 //! ```ignore
 //! pub fn editor(host: EditorHost) -> Box<dyn EditorView> {
-//!     superb::ui::plugin::editor(host, superb::editor_js!(), 420, 220)
+//!     superb::ui::plugin::editor(superb::editor_js!())
+//!         .size(420, 220)
+//!         .view(host)
 //! }
 //! export_plugin!(Fx<Drive>, editor = editor);
 //! ```
@@ -30,11 +32,11 @@
 use crate::dsp::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
 use crate::dsp::wire::{PluginCommand, PluginSnapshot};
 use crate::dsp::Processor;
+use crate::ui::bundle::Source;
 use crate::ui::hermes::Engine;
-use crate::ui::window::{self, Content, Input, Reply, Window};
-use crate::ui::{HighRate, Screen, UiEvent};
+use crate::ui::window::{self, Content, Input, Reply, UiThread, Window};
+use crate::ui::{Bundle, HighRate, Screen, UiEvent};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
-use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::time::{Instant, SystemTime};
 
@@ -62,51 +64,6 @@ impl HasWindowHandle for RawParent {
     }
 }
 
-/// Hermes is single-threaded; VST3 `IPlugView` methods and baseview callbacks
-/// always run on the host's main UI thread.
-struct MainThread<T>(T);
-// SAFETY: constructed, used and dropped only on the host's UI thread.
-unsafe impl<T> Send for MainThread<T> {}
-
-impl<T> MainThread<T> {
-    fn get(&mut self) -> &mut T {
-        &mut self.0
-    }
-}
-
-/// A built editor: its code, and in a debug build the file it came from,
-/// to reload. Made by [`editor_js!`](crate::editor_js), or from a string of
-/// JavaScript for an editor that never reloads.
-#[derive(Clone, Copy, Debug)]
-pub struct Bundle {
-    /// The editor, built in.
-    pub code: Code,
-    /// The JavaScript file it was built from, read instead while it exists.
-    /// `None` in release builds.
-    pub file: Option<&'static str>,
-}
-
-/// An editor's code, as built into the plugin.
-#[derive(Clone, Copy, Debug)]
-pub enum Code {
-    /// JavaScript, compiled by Hermes when the editor opens. Needs the full
-    /// Hermes (`libhermesvm`).
-    Source(&'static str),
-    /// Hermes bytecode from `hermesc -emit-binary`, compiled by the Hermes
-    /// revision the plugin links. Runs on either Hermes, the runtime-only
-    /// one (`libhermes_lean`) included.
-    Bytecode(&'static [u8]),
-}
-
-impl From<&'static str> for Bundle {
-    fn from(js: &'static str) -> Self {
-        Bundle {
-            code: Code::Source(js),
-            file: None,
-        }
-    }
-}
-
 /// The plugin crate's built editor as a [`Bundle`], from `ui/dist` (or the
 /// folder given, from the crate's folder). A release build embeds the
 /// bytecode `editor.hbc`, which `superb bundle` compiles from `editor.js`
@@ -119,8 +76,8 @@ macro_rules! editor_js {
     };
     ($dir:literal) => {{
         #[cfg(debug_assertions)]
-        let bundle = $crate::ui::plugin::Bundle {
-            code: $crate::ui::plugin::Code::Source(include_str!(concat!(
+        let bundle = $crate::ui::Bundle {
+            code: $crate::ui::Code::Source(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/",
                 $dir,
@@ -129,8 +86,8 @@ macro_rules! editor_js {
             file: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/", $dir, "/editor.js")),
         };
         #[cfg(not(debug_assertions))]
-        let bundle = $crate::ui::plugin::Bundle {
-            code: $crate::ui::plugin::Code::Bytecode(include_bytes!(concat!(
+        let bundle = $crate::ui::Bundle {
+            code: $crate::ui::Code::Bytecode(include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/",
                 $dir,
@@ -140,53 +97,6 @@ macro_rules! editor_js {
         };
         bundle
     }};
-}
-
-/// Where an editor's code comes from.
-#[derive(Clone)]
-enum Source {
-    /// Built into the plugin.
-    Embedded(Code),
-    /// A JavaScript file, read again whenever it changes (debug builds,
-    /// `superb dev`).
-    File(PathBuf),
-}
-
-impl Source {
-    /// In a debug build, the file `SUPERB_EDITOR_JS` names, else the
-    /// bundle's own file while it exists; else the built-in code.
-    fn pick(bundle: Bundle) -> Self {
-        if cfg!(debug_assertions) {
-            if let Some(path) = std::env::var_os("SUPERB_EDITOR_JS") {
-                return Source::File(path.into());
-            }
-            if let Some(file) = bundle.file.filter(|f| std::path::Path::new(f).is_file()) {
-                return Source::File(file.into());
-            }
-        }
-        Source::Embedded(bundle.code)
-    }
-
-    /// Runs the code in `js`.
-    fn run(&self, js: &mut Engine) -> Result<(), String> {
-        match self {
-            Source::Embedded(Code::Source(source)) => js.eval(source, "editor.js"),
-            Source::Embedded(Code::Bytecode(bytecode)) => js.eval_bytecode(bytecode, "editor.hbc"),
-            Source::File(path) => {
-                let source = std::fs::read_to_string(path)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                js.eval(&source, "editor.js")
-            }
-        }
-    }
-
-    /// When the file last changed.
-    fn stamp(&self) -> Option<SystemTime> {
-        match self {
-            Source::Embedded(_) => None,
-            Source::File(path) => std::fs::metadata(path).and_then(|m| m.modified()).ok(),
-        }
-    }
 }
 
 /// Live Hermes + [`EditorHost`] bridge for one open plugin editor window.
@@ -220,7 +130,7 @@ impl Runtime {
     /// A fresh engine running the source, handed the plugin as it is now.
     fn load(host: &EditorHost, source: &Source) -> Result<Engine, String> {
         let mut js = Engine::new();
-        source.run(&mut js)?;
+        source.run(&mut js, "editor")?;
         js.call("__superbPlugin", &snapshot_json(host))?;
         js.call("__superbTick", "0")?;
         Ok(js)
@@ -366,7 +276,7 @@ pub struct ReactEditor {
     size: (u32, u32),
     resizable: bool,
     bounds: ((u32, u32), (u32, u32)),
-    window: Option<MainThread<Window>>,
+    window: Option<UiThread<Window>>,
 }
 
 impl EditorView for ReactEditor {
@@ -392,19 +302,19 @@ impl EditorView for ReactEditor {
             self.resizable,
             content,
         )?;
-        self.window = Some(MainThread(win));
+        self.window = Some(UiThread(win));
         Ok(())
     }
 
     fn detach(&mut self) {
-        if let Some(MainThread(win)) = self.window.take() {
+        if let Some(UiThread(win)) = self.window.take() {
             win.close();
         }
     }
 
     fn resize(&mut self, width: u32, height: u32) {
         self.size = (width, height);
-        if let Some(MainThread(win)) = self.window.as_ref() {
+        if let Some(UiThread(win)) = self.window.as_ref() {
             let _ = win.resize(window::LogicalSize::new(
                 f64::from(width),
                 f64::from(height),
@@ -432,7 +342,7 @@ impl ReactEditor {
         for c in &commits {
             screen.commit(c)?;
         }
-        let mut rt = MainThread(rt);
+        let mut rt = UiThread(rt);
         let handler: window::Handler = Box::new(move |input| {
             let rt = rt.get();
             match input {
@@ -454,42 +364,62 @@ impl Drop for ReactEditor {
     }
 }
 
-/// A fixed-size `@fantasycorp/superb` editor running `bundle`
-/// ([`editor_js!`](crate::editor_js), or the JavaScript as a string).
-pub fn editor(
-    host: EditorHost,
-    bundle: impl Into<Bundle>,
-    width: u32,
-    height: u32,
-) -> Box<dyn EditorView> {
-    Box::new(ReactEditor {
-        host,
-        source: Source::pick(bundle.into()),
-        size: (width, height),
-        resizable: false,
-        bounds: ((width, height), (width, height)),
-        window: None,
-    })
+/// A plugin editor running `js` ([`editor_js!`](crate::editor_js), or the
+/// JavaScript as a string): set what differs from the defaults, then
+/// [`Editor::view`] it for the host.
+///
+/// ```ignore
+/// pub fn editor(host: EditorHost) -> Box<dyn EditorView> {
+///     superb::ui::plugin::editor(superb::editor_js!())
+///         .size(420, 220)
+///         .resizable((320, 180), (840, 440))
+///         .view(host)
+/// }
+/// ```
+pub fn editor(js: impl Into<Bundle>) -> Editor {
+    Editor {
+        bundle: js.into(),
+        size: (420, 220),
+        bounds: None,
+    }
 }
 
-/// A resizable `@fantasycorp/superb` editor, between `min` and `max` logical
-/// pixels.
-pub fn editor_resizable(
-    host: EditorHost,
-    bundle: impl Into<Bundle>,
-    width: u32,
-    height: u32,
-    min: (u32, u32),
-    max: (u32, u32),
-) -> Box<dyn EditorView> {
-    Box::new(ReactEditor {
-        host,
-        source: Source::pick(bundle.into()),
-        size: (width, height),
-        resizable: true,
-        bounds: (min, max),
-        window: None,
-    })
+/// A plugin editor to be, from [`editor`].
+#[derive(Clone, Debug)]
+#[must_use = "an Editor does nothing until its view is handed to the host"]
+pub struct Editor {
+    bundle: Bundle,
+    size: (u32, u32),
+    bounds: Option<((u32, u32), (u32, u32))>,
+}
+
+impl Editor {
+    /// The size the editor opens at, in logical pixels. 420 by 220 unless
+    /// set.
+    pub fn size(mut self, width: u32, height: u32) -> Self {
+        self.size = (width, height);
+        self
+    }
+
+    /// Lets the host resize the editor, between `min` and `max` (width and
+    /// height in logical pixels). A fixed size unless set.
+    pub fn resizable(mut self, min: (u32, u32), max: (u32, u32)) -> Self {
+        self.bounds = Some((min, max));
+        self
+    }
+
+    /// The view the plugin's editor factory returns: it runs the editor on
+    /// `host` once the host attaches it to a window.
+    pub fn view(self, host: EditorHost) -> Box<dyn EditorView> {
+        Box::new(ReactEditor {
+            host,
+            source: Source::pick(self.bundle, "SUPERB_EDITOR_JS"),
+            size: self.size,
+            resizable: self.bounds.is_some(),
+            bounds: self.bounds.unwrap_or((self.size, self.size)),
+            window: None,
+        })
+    }
 }
 
 /// `superb dev`: plugin `P`'s editor in a window of its own, with a
@@ -512,6 +442,7 @@ mod tests {
     use super::*;
     use crate::dsp::vst3::{factory_with_editor, EditorHost, EditorView};
     use crate::dsp::{Effect, Fx, Info, Lowpass, Param, Params, Preset};
+    use crate::ui::Code;
     use std::ffi::c_void;
     use std::sync::Mutex;
 
@@ -578,6 +509,20 @@ mod tests {
             screen.commit(c).expect("commit");
         }
         assert!(screen.tree.len() >= 10, "got {} nodes", screen.tree.len());
+    }
+
+    #[test]
+    fn an_editor_is_a_fixed_size_unless_it_is_resizable() {
+        let host = EditorHost::preview::<Fx<TestDrive>>();
+        let fixed = editor("").size(300, 100).view(host.clone());
+        assert_eq!(fixed.size(), (300, 100));
+        assert!(!fixed.resizable());
+        assert_eq!(fixed.size_bounds(), ((300, 100), (300, 100)));
+        let (min, max) = ((200, 80), (600, 200));
+        let free = editor("").resizable(min, max).view(host);
+        assert_eq!(free.size(), (420, 220));
+        assert!(free.resizable());
+        assert_eq!(free.size_bounds(), (min, max));
     }
 
     #[derive(Default)]

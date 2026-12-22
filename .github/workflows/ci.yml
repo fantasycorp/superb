@@ -68,8 +68,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup toolchain install && rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      # The version in Cargo.lock: wasm-bindgen's CLI and crate must match.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.128
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      # The browser renderer the package ships (pkg/), which the browser
+      # build imports.
+      - name: Renderer (WebAssembly)
+        working-directory: packages/react
+        run: bun run build:wasm
       - name: Types
         working-directory: packages/react
         run: bunx tsc --noEmit
@@ -124,6 +136,10 @@ jobs:
         run: superb bundle examples/plugins/drive-ui --universal
       - name: Editor renders
         run: cargo test --features ui,vst3-export,au-export,clap-export --lib ui::plugin
+      - name: App runs (superb::ui::app on the React demo)
+        run: |
+          (cd packages/react && bun run bundle:hermes)
+          cargo test --features ui,bridge --lib ui::app
       - name: pluginval (VST3)
         run: |
           curl -sSLo pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
@@ -135,3 +151,32 @@ jobs:
         run: |
           superb install examples/plugins/drive --format au --no-check
           superb install examples/plugins/subtractive --format au --no-check
+
+  tauri:
+    name: Tauri (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup toolchain install && rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            crates/tauri-plugin-superb
+            examples/tauri
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.128
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: tauri-plugin-superb
+        working-directory: crates/tauri-plugin-superb
+        run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+      - name: The example's page
+        run: |
+          (cd packages/react && bun run build:wasm)
+          cd examples/tauri/ui && bunx tsc --noEmit && bun run build
+      - name: The example app
+        working-directory: examples/tauri
+        run: cargo fmt --check && cargo clippy -- -D warnings

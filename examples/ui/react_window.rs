@@ -1,82 +1,46 @@
-//! The React app in a real window: a Superb session behind superb::bridge
-//! (playing through the default output), the bundle from packages/react in
-//! Hermes, pointer, wheel and keyboard input routed through the screen's
-//! hit test and focus to React's handlers, the commands React sends applied
-//! to the session (a fader drag is one gesture, one undo step), and the
-//! session's changes sent back. The window draws only when something
-//! changed.
+//! A DAW in a window: a session with three tracks, the React demo app from
+//! packages/react, and `superb::ui::app` between them. React draws the
+//! session and its controls change it (a fader drag is one undo step);
+//! meters and the playhead are drawn from the audio thread every frame. In
+//! a debug build, rebuilding the app reloads the window.
 //!
 //! cd packages/react && bun run bundle:hermes
 //! cargo run --features ui,bridge,devices,geometry \
-//!   --example react_window -- [/tmp/superb-react/app.js] [parented] [seconds]
+//!   --example react_window -- [/tmp/superb-react/app.js]
 
-#[path = "live/mod.rs"]
-mod live;
+use superb::prelude::*;
+use superb::ui::{Bundle, Code};
 
-use live::{Live, Out};
-use std::time::{Duration, Instant};
-use superb::ui::window::{self, Content, Input, Reply};
-use superb::ui::Screen;
-
-/// Hermes is not thread-safe, but baseview only asks its window builder to
-/// be Send; the runtime is made and used on the main thread only.
-struct MainThread(Live);
-// SAFETY: never accessed from another thread (see above).
-unsafe impl Send for MainThread {}
-
-impl MainThread {
-    fn get(&mut self) -> &mut Live {
-        &mut self.0
-    }
-}
-
-fn main() -> std::result::Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let bundle = args
-        .iter()
-        .find(|a| a.ends_with(".js"))
-        .cloned()
+fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::args()
+        .nth(1)
         .unwrap_or_else(|| "/tmp/superb-react/app.js".into());
-    let parented = args.iter().any(|a| a == "parented");
-    let close = args
-        .iter()
-        .find_map(|a| a.parse::<f64>().ok())
-        .map(Duration::from_secs_f64);
-
-    let (mut live, first) = Live::new(&bundle, true)?;
-    live.verbose = true;
-    let mut screen = Screen::default();
-    for c in &first.commits {
-        screen.commit(c)?;
-    }
-    eprintln!("react: {} nodes after the first commits", screen.tree.len());
-
-    let mut live = MainThread(live);
-    let mut last_frame = Instant::now();
-    let reply = |o: Out| Reply {
-        commits: o.commits,
-        animate: o.animate,
-        high_rate: o.high_rate,
+    let js = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{path}: {e} (cd packages/react && bun run bundle:hermes)"))?;
+    // A file read at run time: what app_js!() embeds at build time.
+    let app = Bundle {
+        code: Code::Source(Box::leak(js.into_boxed_str())),
+        file: Some(Box::leak(path.into_boxed_str())),
     };
-    let handler: window::Handler = Box::new(move |input| {
-        let live = live.get();
-        match input {
-            Input::Events(events) => reply(live.events(events)),
-            Input::Tick => reply(live.tick(100)),
-            Input::Frame => {
-                let ms = last_frame.elapsed().as_millis().min(100) as u32;
-                last_frame = Instant::now();
-                reply(live.frame(ms))
-            }
-        }
-    });
-    let content = Content {
-        screen,
-        handler: Some(handler),
-    };
-    if parented {
-        window::parented("Superb host (React editor)", 1100.0, 720.0, content, close)
-    } else {
-        window::standalone("Superb React", 1100.0, 720.0, content, close)
+
+    let mut session = session::new()?;
+    for (name, notes, db) in [
+        ("Bass", "C2 . C2 Eb2 . G2 . Bb1", 0.0),
+        ("Keys", "C4+Eb4+G4 - - - Bb3+D4+F4 - - -", -6.0),
+        ("Pad", "G4+Bb4 - - - - - - -", -12.0),
+    ] {
+        let t = track::add(&mut session, name, TrackKind::Midi)?;
+        track::instrument(&mut session, t, Instrument::Subtractive)?;
+        clip::write(&mut session, t, notes)?;
+        track::volume(&mut session, t, db)?;
     }
+    if let Err(e) = devices::output(&mut session, None) {
+        eprintln!("no audio output ({e}); the transport still runs");
+    }
+    transport::looping(&mut session, true)?;
+
+    let session = superb::ui::app(app).size(1100, 720).run(session)?;
+    println!("closed with {} tracks", session.memory.track_count());
+    std::fs::remove_dir_all(&session.folder).ok();
+    Ok(())
 }

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Superb Tauri",
+  "identifier": "com.fantasycorp.superb.tauri-example",
+  "build": {
+    "frontendDist": "ui/dist"
+  },
+  "app": {
+    "windows": [{ "title": "Superb in Tauri", "width": 1100, "height": 720 }]
+  }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "superb-tauri-example"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "A DAW in a Tauri window: a Superb session, and the @fantasycorp/superb React components in the webview."
+license = "Apache-2.0 OR MIT"
+
+[dependencies]
+superb = { path = "../..", features = ["devices"] }
+tauri-plugin-superb = { path = "../../crates/tauri-plugin-superb" }
+tauri = "2"
+
+[build-dependencies]
+tauri-build = "2"
+
+# Its own workspace: kept out of superb's (see the root Cargo.toml).
+[workspace]

@@ -1,0 +1,18 @@
+{
+  "name": "superb-tauri-example-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "superb-editor build app.tsx --web --out dist/app.js && cp index.html dist/index.html",
+    "dev": "superb-editor dev app.tsx --web --out dist/app.js",
+    "types:check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fantasycorp/superb": "workspace:*",
+    "react": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "typescript": "^5.9.0"
+  }
+}

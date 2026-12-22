@@ -3,11 +3,8 @@
 // semantic tokens. Starts on the light "hardware" preset with a toggle to
 // switch live between "hardware" and "dark".
 
-import "../src/install";
 import { useState } from "react";
-import { Arrangement, Button, connect, createRoot, DeviceChain, Mixer, Text, ThemeProvider, themes, Transport, useSelection, useSnapshot, useTrack, View } from "../src";
-
-connect();
+import { Arrangement, Button, createRoot, DeviceChain, Mixer, Text, ThemeProvider, themes, Transport, useSelection, useSnapshot, useTrack, View } from "../src";
 
 function Devices() {
   const { track } = useSelection();

@@ -268,7 +268,7 @@ export function mountBrowser(
   }
 
   const prevCommit = g.__superbCommit;
-  const prevCommand = g.__superbCommand;
+  const prevSend = g.__superbSend;
   const prevClipWrite = g.__superbClipboardWrite;
   g.__superbCommit = (opsJson: string) => {
     screen.commit(opsJson);
@@ -276,7 +276,7 @@ export function mountBrowser(
     scheduleFrame();
   };
   if (onCommand) {
-    g.__superbCommand = (cmdJson: string) => {
+    g.__superbSend = (cmdJson: string) => {
       onCommand(JSON.parse(cmdJson) as Command);
     };
   }
@@ -438,7 +438,7 @@ export function mountBrowser(
       a11yContainer?.parentElement?.remove();
       root.unmount();
       g.__superbCommit = prevCommit;
-      g.__superbCommand = prevCommand;
+      g.__superbSend = prevSend;
       g.__superbClipboardWrite = prevClipWrite;
     },
   };

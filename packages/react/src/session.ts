@@ -57,9 +57,11 @@ export const getSnapshot = () => current;
 
 /** Hooks the bundle to the host: the first snapshot through
  * __superbSnapshot, then the events the host queues, taken on each
- * __superbTick. Call once, after installTimers(). */
+ * __superbTick. createRoot calls it; calling it again does nothing. */
 export function connect(): void {
   const g = globalThis as Record<string, any>;
+  if (g.__superbConnected) return;
+  g.__superbConnected = true;
   g.__superbSnapshot = (json: string) => setSnapshot(JSON.parse(json) as Snapshot);
   const tick = g.__superbTick as ((ms?: number) => void) | undefined;
   g.__superbTick = (ms = 0) => {

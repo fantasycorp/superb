@@ -16,11 +16,22 @@
         "typescript": "^5.9.0",
       },
     },
+    "examples/tauri/ui": {
+      "name": "superb-tauri-example-ui",
+      "dependencies": {
+        "@fantasycorp/superb": "workspace:*",
+        "react": "^19.3.0",
+      },
+      "devDependencies": {
+        "@types/react": "^19.2.0",
+        "typescript": "^5.9.0",
+      },
+    },
     "packages/react": {
       "name": "@fantasycorp/superb",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "bin": {
-        "superb-editor": "./bin/superb-editor.ts",
+        "superb-editor": "bin/superb-editor.ts",
       },
       "dependencies": {
         "react-reconciler": "^0.34.0",
@@ -60,6 +71,8 @@
     "react-reconciler": ["react-reconciler@0.34.0", "", { "dependencies": { "scheduler": "^0.28.0" }, "peerDependencies": { "react": "^19.3.0" } }, "sha512-eVibvB1fc9j5Qf1KRkiM3GzRPBdjg2P6G6QV2f3P6Eb3OGMxRBhdg2rrUwjbV5JrQaJj8nOa8uajmmJA5tJWjQ=="],
 
     "scheduler": ["scheduler@0.28.0", "", {}, "sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw=="],
+
+    "superb-tauri-example-ui": ["superb-tauri-example-ui@workspace:examples/tauri/ui"],
 
     "tailwindcss": ["tailwindcss@4.3.5", "", {}, "sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ=="],
 

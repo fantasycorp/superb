@@ -83,7 +83,9 @@ impl Effect for TapeDrive {
 }
 
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb::ui::plugin::editor(host, superb::editor_js!(), 420, 220)
+    superb::ui::plugin::editor(superb::editor_js!())
+        .size(420, 220)
+        .view(host)
 }
 
 export_plugin!(Fx<TapeDrive>, editor = editor);
@@ -110,7 +112,6 @@ export_plugin!(Fx<TapeDrive>, editor = editor);
 ## The editor: `ui/editor.tsx`
 
 ```tsx
-import "@fantasycorp/superb/install";
 import { createRoot, Knob, Meter, ParamControl, Presets, Text, ThemeProvider, themes, usePlugin, View } from "@fantasycorp/superb";
 import { params } from "./params.gen";
 

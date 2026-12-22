@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `superb::ui::app(app_js!()).title("My DAW").size(1100, 720).run(session)`:
+  a session in a native window drawn by a React app. It runs the app in
+  Hermes, connects it to the session through `superb::bridge`, draws the
+  meters and the playhead from the audio thread every frame, reloads the
+  app in a debug build when its file changes, and returns the session when
+  the window closes; an `AppError` says what failed and holds the session
+  (`into_session`). `app_js!()` builds `ui/dist/app.js` into the program
+  (features `ui` and `bridge`). The `react_window` example is now a few
+  lines over it.
+
+- Tauri: the new `tauri-plugin-superb` crate (outside the workspace, as
+  Tauri's tree carries MPL-2.0 crates) serves a session to the webview,
+  and `@fantasycorp/superb` connects to it by itself. `examples/tauri` is
+  a whole app.
+
+- `@fantasycorp/superb` in a browser or a webview: the package ships
+  Superb's renderer compiled to WebAssembly (`pkg/`), bundlers pick its
+  browser build through the `browser` export condition, and there
+  `createRoot()` draws on a canvas filling the page (or
+  `createRoot({ canvas })`) and shows the session of the Tauri app it runs
+  in, or the one a `Link` reaches (`createRoot({ link })`).
+  `superb-editor build --web` builds such a page.
+
 - `superb dev --ableton` (macOS): installs a debug build, opens Ableton
   Live, reloads the editor inside Live on every save in `ui/`, and builds
   and installs again when the Rust changes. `superb dev` now writes
@@ -23,9 +46,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run the JavaScript and reload it. `superb setup` builds `hermesc` and
   the runtime-only Hermes too; run it again once.
   `ui::hermes::Engine::eval_bytecode` runs bytecode, and
-  `ui::plugin::Bundle` holds a `Code` (`Source` or `Bytecode`).
+  `ui::Bundle` holds a `Code` (`Source` or `Bytecode`).
 
 ### Changed
+
+- `ui::plugin::editor` is a builder:
+  `editor(host, editor_js!(), 420, 220)` becomes
+  `editor(editor_js!()).size(420, 220).view(host)`, and
+  `editor_resizable` becomes `.resizable(min, max)`.
+
+- `createRoot()` connects the hooks to the session by itself, and
+  `superb-editor` puts the timers Hermes lacks in front of every native
+  bundle: an app or an editor no longer imports
+  `@fantasycorp/superb/install` or calls `connect()` (both still work, and
+  do nothing more). `createRoot` takes options (`canvas`, `link`, `send`);
+  a function still means `send`. `superb-editor --format` is gone:
+  `--web` builds an ES module for a page.
 
 - The React renderer is part of `superb`: the `superb-ui` crate is now the
   `superb::ui` module behind three features. `ui-render` is the renderer
@@ -34,12 +70,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ui-wasm` draws on an HTML canvas. A plugin crate drops its `superb-ui`
   dependency and adds `"ui"` to `superb`'s features;
   `superb_ui::plugin::editor(host, superb_ui::editor_js!(), ..)` becomes
-  `superb::ui::plugin::editor(host, superb::editor_js!(), ..)`.
+  `superb::ui::plugin::editor(superb::editor_js!()).size(..).view(host)`.
   `superb plugin new` writes the new form. `editor_js!("dir")` names the
   folder holding `editor.js` and `editor.hbc` (`ui/dist` by default)
   rather than a file. The renderer's examples are
   `ui_offscreen`, `ui_effects`, `ui_window`, `react` and `react_window`,
   and the browser build is `superb.wasm` (`./pkg/superb.js`).
+
+### Fixed
+
+- In the browser, React's commands (a Transport press, a fader drag) went
+  nowhere: `mountBrowser` listened on `__superbCommand` while the
+  components send on `__superbSend`.
 
 ## [0.3.0] - 2026-12-20
 
