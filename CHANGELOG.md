@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `superb dev --ableton` (macOS): installs a debug build, opens Ableton
+  Live, reloads the editor inside Live on every save in `ui/`, and builds
+  and installs again when the Rust changes. `superb dev` now writes
+  `params.gen.ts` from the plugin before it opens the window.
+
 - Plugin editors ship as Hermes bytecode. `superb bundle` compiles
   `ui/dist/editor.js` to `ui/dist/editor.hbc` with `hermesc`, a release
   build's `editor_js!()` embeds it, and the bundle carries the

@@ -23,6 +23,7 @@ for both Apple silicon and Intel.
 superb plugin new "Tape Drive" --vendor "Acme Audio"
 cd tape-drive
 superb dev       # the editor in a window, reloaded on every save
+superb dev --ableton   # the same, inside Ableton Live (macOS)
 superb bundle    # Tape Drive.vst3, .component and .clap in target/bundles
 superb install   # copies them where hosts look, then runs auval
 ```
@@ -182,7 +183,17 @@ playing through the plugin: a tone through an effect, an arpeggio through
 an instrument. Each rebuild reloads the editor in place; Rust changes need
 the command run again.
 
-In a host, a debug build (`superb install --debug`) runs the editor
+`superb dev` also writes `params.gen.ts` from the plugin first, so a
+parameter added in Rust is in the editor's table when the window opens.
+
+`superb dev --ableton` does the same inside Ableton Live: it installs a
+debug build into your plugin folders and opens Live. Add the plugin to a
+track and open its editor; each save in `ui/` reloads it in place. A
+change to the Rust is built and installed again by itself, but Live keeps
+the build it loaded until you remove the plugin from the track and add it
+again (or reopen Live): no DAW swaps a loaded plugin's code.
+
+In any other host, a debug build (`superb install --debug`) runs the editor
 from `ui/dist/editor.js` on disk, where `editor_js!()` found it, instead of
 the copy built in. With `bun run dev` running in `ui/`, saving reloads the
 editor inside Logic or Live too. Release builds only ever use the built-in

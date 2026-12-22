@@ -779,21 +779,26 @@ pub fn install(made: &[Made]) -> Result<()> {
     Ok(())
 }
 
-/// `superb dev`: builds the editor, keeps rebuilding it as files in
-/// `ui/` change, and runs the crate's `dev` example (a window around the
-/// editor) with `SUPERB_EDITOR_JS` pointing at the build, which the editor
-/// reloads whenever it changes.
+/// `superb dev`: writes the editor's parameter table from the plugin as
+/// it is now, builds the editor, keeps rebuilding it as files in `ui/`
+/// change, and runs the crate's `dev` example (a window around the editor)
+/// with `SUPERB_EDITOR_JS` pointing at the build, which the editor reloads
+/// whenever it changes. With `--ableton`, [`dev_in_ableton`] instead.
 pub fn dev(opts: &Options) -> Result<()> {
+    if opts.flag("--ableton") {
+        return dev_in_ableton(opts);
+    }
     let krate = Crate::at(&opts.dir())?;
     let ui = krate
         .ui()
         .ok_or("superb dev needs a React editor in ui/ (superb plugin new NAME makes one)")?;
+    let info = Info::read(
+        &krate.library(false, false)?,
+        &krate.target_dir.join("superb-probe"),
+    )?;
+    write_params(&ui, &info)?;
     build_ui(&ui)?;
-    let mut watch = Command::new("bun")
-        .args(["run", "dev"])
-        .current_dir(&ui)
-        .spawn()
-        .map_err(|e| format!("bun run dev: {e}"))?;
+    let mut watch = watch_ui(&ui)?;
     let js = ui.join("dist/editor.js").canonicalize()?;
     // The dev window links Hermes from where `superb setup` built it.
     let build = hermes_build();
@@ -823,9 +828,135 @@ pub fn dev(opts: &Options) -> Result<()> {
     }
 }
 
+/// `bun run dev` in `ui/`: rebuilds `ui/dist/editor.js` on every save.
+fn watch_ui(ui: &Path) -> Result<std::process::Child> {
+    Command::new("bun")
+        .args(["run", "dev"])
+        .current_dir(ui)
+        .spawn()
+        .map_err(|e| format!("bun run dev: {e}").into())
+}
+
+/// Ableton Live's bundle id, the same for every edition and version.
+const LIVE: &str = "com.ableton.live";
+
+/// `superb dev --ableton`: builds a debug plugin, installs it into this
+/// user's plugin folders and opens Ableton Live, then keeps the editor
+/// rebuilding as files in `ui/` change. A debug build's editor runs from
+/// `ui/dist/editor.js` on disk and reloads it, inside Live too. When the
+/// Rust changes, it builds and installs again; Live keeps the build it
+/// loaded until the plugin is added to a track again. Runs until stopped.
+fn dev_in_ableton(opts: &Options) -> Result<()> {
+    if !cfg!(target_os = "macos") {
+        return Err(
+            "--ableton opens Live on macOS; elsewhere run superb install --debug, then open Live"
+                .into(),
+        );
+    }
+    let debug = opts.with_flag("--debug");
+    let krate = Crate::at(&opts.dir())?;
+    let made = run(&debug)?;
+    install(&made)?;
+    let info = &made.first().ok_or("no bundle was made")?.info;
+    let (name, vendor) = (info.name.clone(), info.vendor.clone());
+
+    let running = Command::new("pgrep")
+        .args(["-x", "Live"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    let opened = Command::new("open")
+        .args(["-b", LIVE])
+        .status()
+        .is_ok_and(|s| s.success());
+    if !opened {
+        return Err(format!(
+            "{name} is installed, but Ableton Live would not open (bundle id {LIVE}): is it installed?"
+        )
+        .into());
+    }
+    if running {
+        println!(
+            "Live was already open: Settings > Plug-Ins > Rescan finds {name}, and a copy \
+             already on a track keeps its old build until you add it again."
+        );
+    } else {
+        println!("Opening Live: add {name} from Plug-Ins > {vendor} to a track.");
+    }
+
+    let _watch = match krate.ui() {
+        Some(ui) => {
+            println!("Saving a file in ui/ reloads the editor inside Live.");
+            Some(Killed(watch_ui(&ui)?))
+        }
+        None => None,
+    };
+    println!("Changing the Rust builds and installs {name} again. Ctrl-C stops.");
+    let mut stamp = rust_stamp(krate.dir());
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        if rust_stamp(krate.dir()) == stamp {
+            continue;
+        }
+        println!("The Rust changed: building {name} again");
+        match run(&debug).and_then(|made| install(&made)) {
+            Ok(()) => println!(
+                "{name} is installed. Live keeps the build it loaded: remove {name} from \
+                 the track and add it again (or reopen Live)."
+            ),
+            Err(e) => eprintln!("superb dev: {e}"),
+        }
+        // Changes made while building are in this build.
+        stamp = rust_stamp(krate.dir());
+    }
+}
+
+/// A child process stopped when this is dropped.
+struct Killed(std::process::Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// When the crate's Rust last changed: the newest of `Cargo.toml`,
+/// `build.rs` and everything under `src/`.
+fn rust_stamp(dir: &Path) -> Option<std::time::SystemTime> {
+    fn newest(path: &Path, best: &mut Option<std::time::SystemTime>) {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return;
+        };
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+                newest(&entry.path(), best);
+            }
+        } else if let Ok(time) = meta.modified() {
+            *best = (*best).max(Some(time));
+        }
+    }
+    let mut best = None;
+    for part in ["Cargo.toml", "build.rs", "src"] {
+        newest(&dir.join(part), &mut best);
+    }
+    best
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_under_src_moves_the_rust_stamp() {
+        let dir = std::env::temp_dir().join(format!("superb-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src/deep")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        let before = rust_stamp(&dir);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("src/deep/lib.rs"), "// new").unwrap();
+        assert!(rust_stamp(&dir) > before);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     /// A universal library lists its rpath once per architecture, and the
     /// linker can record one path twice: every copy must go.

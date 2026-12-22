@@ -7,7 +7,7 @@
 //! superb bundle [DIR]                         build, bundle, sign, check
 //! superb install [DIR]                        ... and copy into the plugin folders
 //! superb validate [BUNDLE...]                 load and play, then any validators on PATH
-//! superb dev [DIR]                            the editor in a window, reloading on save
+//! superb dev [DIR] [--ableton]                the editor in a window (or in Live), reloading on save
 //! superb setup                                build Hermes for React editors (once)
 //! ```
 //!
@@ -32,7 +32,7 @@ USAGE
   superb bundle [DIR] [OPTIONS]
   superb install [DIR] [OPTIONS]
   superb validate BUNDLE...
-  superb dev [DIR]
+  superb dev [DIR] [--ableton]
   superb setup [--force]
 
 BUNDLE AND INSTALL OPTIONS
@@ -46,6 +46,15 @@ BUNDLE AND INSTALL OPTIONS
   --out DIR            where bundles go (default: bundles/ in the crate's
                        build folder, usually <DIR>/target/bundles)
   --no-check           skip loading each bundle back and playing it
+
+DEV
+  superb dev opens the editor in a window of its own, with a test signal
+  through the plugin, and reloads it whenever a file in ui/ changes.
+  --ableton            macOS: install a debug build into the plugin folders
+                       and open Ableton Live instead. Saving a file in ui/
+                       reloads the editor inside Live; a Rust change is
+                       built and installed again, and Live picks it up once
+                       the plugin is added to a track again.
 
 PLUGIN NEW OPTIONS
   --instrument         a synth that plays MIDI notes (default: an effect)
@@ -129,7 +138,7 @@ fn run(args: Vec<String>) -> Result<()> {
 
 /// The command line after the command: positional arguments, flags, and
 /// `--name value` options.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Options {
     pub(crate) positional: Vec<String>,
     flags: Vec<String>,
@@ -175,6 +184,13 @@ impl Options {
             .rev()
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.as_str())
+    }
+
+    /// The same options with `flag` turned on.
+    pub(crate) fn with_flag(&self, flag: &str) -> Self {
+        let mut opts = self.clone();
+        opts.flags.push(flag.into());
+        opts
     }
 
     /// The plugin crate: the first positional argument, or here.
