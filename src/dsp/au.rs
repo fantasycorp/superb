@@ -2070,16 +2070,20 @@ mod macos {
             notes.release_all(0);
         }
         eng.was_bypassed = eng.bypass;
-        if eng.bypass && inst.note_effect {
+        if eng.bypass {
+            // Nothing is processed, but the parameters still move: the
+            // plugin comes back with the values the host shows.
             for event in events {
                 if let Event::Param { id, value, .. } = *event {
                     shared.guard((), || {
                         processor.set_param(id, value);
                     });
-                } else {
+                } else if inst.note_effect {
                     notes.send(*event);
                 }
             }
+        }
+        if eng.bypass && inst.note_effect {
             for plane in [p0, p1].into_iter().flatten() {
                 plane.fill(0.0);
             }
@@ -2767,6 +2771,95 @@ mod macos {
             assert_eq!(au_close::<Unit>(raw), NO_ERR);
         }
 
+        /// The effect's input: every sample 1.
+        unsafe extern "C" fn ones(
+            _user_data: *mut c_void,
+            _flags: *mut u32,
+            _time: *const AudioTimeStamp,
+            _bus: u32,
+            frames: u32,
+            data: *mut AudioBufferList,
+        ) -> OSStatus {
+            let buffers = (*data).buffers.as_mut_ptr();
+            for i in 0..(*data).number_buffers as usize {
+                let plane = (*buffers.add(i)).data.cast::<f32>();
+                slice::from_raw_parts_mut(plane, frames as usize).fill(1.0);
+            }
+            NO_ERR
+        }
+
+        /// Renders 64 frames in stereo and returns the last one, on the left.
+        unsafe fn render_last<P: Processor>(raw: *mut c_void) -> f32 {
+            #[repr(C)]
+            struct Stereo {
+                number_buffers: u32,
+                buffers: [AudioBuffer; 2],
+            }
+            let mut planes = [[0.0f32; 64]; 2];
+            let buffers = planes.each_mut().map(|plane| AudioBuffer {
+                number_channels: 1,
+                data_byte_size: size_of::<[f32; 64]>() as u32,
+                data: plane.as_mut_ptr().cast(),
+            });
+            let mut list = Stereo {
+                number_buffers: 2,
+                buffers,
+            };
+            let time: AudioTimeStamp = std::mem::zeroed();
+            let data = (&mut list as *mut Stereo).cast();
+            assert_eq!(
+                au_render::<P>(raw, ptr::null_mut(), &time, 0, 64, data),
+                NO_ERR
+            );
+            planes[0][63]
+        }
+
+        /// Turns the first parameter from 1 to a quarter while `P` is
+        /// bypassed. Returns the output before and after the bypass.
+        pub unsafe fn exercise_parameter_while_bypassed<P: Processor + Default + 'static>(
+        ) -> (f32, f32) {
+            let raw = factory::<P>(ptr::null(), None);
+            assert_eq!(au_open::<P>(raw, ptr::null_mut()), NO_ERR);
+            if (*raw.cast::<Instance<P>>()).effect {
+                let input = AURenderCallbackStruct {
+                    input_proc: Some(ones),
+                    input_proc_ref_con: ptr::null_mut(),
+                };
+                let size = size_of::<AURenderCallbackStruct>() as u32;
+                let input: *const AURenderCallbackStruct = &input;
+                let id = PROP_SET_RENDER_CALLBACK;
+                assert_eq!(
+                    au_set_property::<P>(raw, id, SCOPE_INPUT, 0, input.cast(), size),
+                    NO_ERR
+                );
+            }
+            let bypass = |on: u32| {
+                let id = PROP_BYPASS_EFFECT;
+                let on: *const u32 = &on;
+                assert_eq!(
+                    au_set_property::<P>(raw, id, SCOPE_GLOBAL, 0, on.cast(), 4),
+                    NO_ERR
+                );
+            };
+            assert_eq!(au_initialize::<P>(raw), NO_ERR);
+            assert_eq!(au_midi_event::<P>(raw, 0x90, 60, 127, 0), NO_ERR);
+            let before = render_last::<P>(raw);
+
+            bypass(1);
+            let id = P::default().params()[0].host_id();
+            assert_eq!(
+                au_set_parameter::<P>(raw, id, SCOPE_GLOBAL, 0, 0.25, 0),
+                NO_ERR
+            );
+            render_last::<P>(raw);
+            bypass(0);
+            let after = render_last::<P>(raw);
+
+            assert_eq!(au_uninitialize::<P>(raw), NO_ERR);
+            assert_eq!(au_close::<P>(raw), NO_ERR);
+            (before, after)
+        }
+
         pub unsafe fn exercise_full_lifecycle<P: Processor + Default + 'static>(
             editor: Option<EditorFactory>,
         ) {
@@ -2988,6 +3081,42 @@ mod tests {
     fn a_note_effect_sends_its_notes_to_the_midi_output_callback() {
         // SAFETY: the unit is driven as a host drives it.
         unsafe { macos::test_helpers::exercise_note_output() }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_parameter_changed_while_bypassed_is_heard_after() {
+        use crate::dsp::{Effect, Fx, Note, Param, Params, Poly, Voice};
+
+        #[derive(Default)]
+        struct Gain;
+        impl Effect for Gain {
+            const PARAMS: &'static [Param] = &[Param::new("Gain", 0.0, 1.0, 1.0)];
+            fn process(&mut self, planes: &mut [&mut [f32]], p: &Params) {
+                for x in planes.iter_mut().flat_map(|plane| plane.iter_mut()) {
+                    *x *= p[0];
+                }
+            }
+        }
+
+        #[derive(Default)]
+        struct Level;
+        impl Voice for Level {
+            const PARAMS: &'static [Param] = &[Param::new("Level", 0.0, 1.0, 1.0)];
+            fn next(&mut self, _: &Note, p: &Params) -> Option<f32> {
+                Some(p[0])
+            }
+        }
+
+        // SAFETY: the units are driven as a host drives them.
+        let (effect, instrument) = unsafe {
+            (
+                macos::test_helpers::exercise_parameter_while_bypassed::<Fx<Gain>>(),
+                macos::test_helpers::exercise_parameter_while_bypassed::<Poly<Level, 1>>(),
+            )
+        };
+        // A voice plays at half its level.
+        assert_eq!((effect, instrument), ((1.0, 0.25), (0.5, 0.125)));
     }
 
     #[cfg(target_os = "macos")]
