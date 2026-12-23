@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to start letting go one frame early (a change of a few thousandths of a
   dB). Moving the de-esser's frequency no longer clears its filter.
 
+### Fixed
+
+- An Audio Unit effect or instrument keeps the parameter changes made while
+  it is bypassed. It came back with the old values while the host and the
+  editor showed the new ones.
+
 ## [0.4.0] - 2026-12-23
 
 One React app now runs in a native window, in Tauri and in a browser, and
