@@ -424,6 +424,7 @@ impl<P: Processor + Default + 'static> Plugin<P> {
         let info = processor.info();
         let params = processor.params();
         let presets = processor.presets();
+        let meters = processor.meters();
         let effect = info.kind == Kind::Effect;
         let sidechain = effect && processor.sidechain();
         check(params).ok()?;
@@ -435,7 +436,7 @@ impl<P: Processor + Default + 'static> Plugin<P> {
                 max_frames: MAX_FRAMES,
                 active: false,
             }),
-            shared: Arc::new(SharedParams::new(info, params, presets)),
+            shared: Arc::new(SharedParams::new(info, params, presets).with_meters(meters)),
             effect,
             sidechain,
             editor,
@@ -935,6 +936,7 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
                 true
             }),
         };
+        self.shared.publish(&engine.processor);
         if !ran {
             silence(data);
         }
@@ -1550,6 +1552,44 @@ mod tests {
         assert_eq!(bus.busType, BusTypes_::kAux as BusType);
         let plain = Plugin::<crate::dsp::Fx<crate::dsp::Limiter>>::new(None).unwrap();
         assert_eq!(unsafe { plain.getBusCount(audio, input) }, 1);
+    }
+
+    /// The editor and the audio thread share what a plugin publishes.
+    #[test]
+    fn a_plugins_meters_reach_its_editor() {
+        let plugin = Plugin::<crate::dsp::Fx<crate::dsp::Compressor>>::new(None).unwrap();
+        let editor = EditorHost::new(Arc::clone(&plugin.shared));
+        assert_eq!(editor.meters(), ["reduction"]);
+        unsafe {
+            let mut setup = ProcessSetup {
+                processMode: 0,
+                symbolicSampleSize: 0,
+                maxSamplesPerBlock: 4_800,
+                sampleRate: 48_000.0,
+            };
+            assert_eq!(plugin.setupProcessing(&mut setup), kResultOk);
+            assert_eq!(plugin.setActive(1), kResultOk);
+        }
+        let (mut out, mut input) = (vec![0.0f32; 4_800], vec![1.0f32; 4_800]);
+        let mut out_channels = [out.as_mut_ptr()];
+        let mut in_channels = [input.as_mut_ptr()];
+        let mut out_bus: AudioBusBuffers = unsafe { std::mem::zeroed() };
+        out_bus.numChannels = 1;
+        out_bus.__field0.channelBuffers32 = out_channels.as_mut_ptr();
+        let mut in_bus: AudioBusBuffers = unsafe { std::mem::zeroed() };
+        in_bus.numChannels = 1;
+        in_bus.__field0.channelBuffers32 = in_channels.as_mut_ptr();
+        let mut data: ProcessData = unsafe { std::mem::zeroed() };
+        data.numSamples = 4_800;
+        data.numInputs = 1;
+        data.numOutputs = 1;
+        data.inputs = &mut in_bus;
+        data.outputs = &mut out_bus;
+        assert_eq!(editor.meter(0), 0.0);
+        assert_eq!(unsafe { plugin.process(&mut data) }, kResultOk);
+        // 18 dB over a 4:1 threshold.
+        assert!((editor.meter(0) - 13.5).abs() < 0.01);
+        assert_eq!(editor.meter(1), 0.0, "it has only one");
     }
 
     #[derive(Default)]

@@ -125,6 +125,7 @@ In a plugin's own editor (see [Build and Ship a Plugin](plugins.md)):
 | `ParamControls` | `className`, `style` | every parameter in a row |
 | `Presets` | `className`, `style` | the plugin's presets, ‹ name › |
 | `Meter` | `className`, `style` | the plugin's output level (`track` defaults to 0, the plugin) |
+| `Meter` | `meter`, `min?`, `max`, `from?: "top" \| "bottom" \| "left" \| "right"`, `color?`, `className`, `style` | one of the plugin's own meters (`meters.reduction` from `params.gen.ts`), as one bar |
 | `PluginError` | `className`, `style` | nothing while the plugin runs; a notice once its processor panicked |
 
 ## Device components (a DAW)

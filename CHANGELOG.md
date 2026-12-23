@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A plugin's own meters: an `Effect` (or `Processor`) names values in
+  `METERS` and answers `meter(index)` after each block, `superb` writes
+  them to `params.gen.ts`, and `<Meter meter={meters.reduction} max={20}
+  from="top" />` draws one in the editor. Superb's own dynamics publish
+  their gain reduction this way. `EditorHost::{meters, meter}` read them
+  in Rust, and `ui::HighRate` has a new field, `values`, for them.
+
+- The parts dynamics processors are made of, public in `superb::dsp` for
+  writing your own compressor, limiter, gate or ducker: `Detector` (peak or
+  RMS `Level`), `GainCurve` (threshold, ratio, knee), `Ballistics` (attack,
+  release), `Lookahead`, `Highpass`, `Bandpass` and `DryWet`, with
+  `TruePeakMeter`, `db_to_linear` and `linear_to_db` beside them. Superb's
+  own dynamics are rebuilt on them. `examples/plugins/compressor` is a
+  plugin made from them.
+
 - `superb::ui::app(app_js!()).title("My DAW").size(1100, 720).run(session)`:
   a session in a native window drawn by a React app. It runs the app in
   Hermes, connects it to the session through `superb::bridge`, draws the
@@ -49,6 +64,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ui::Bundle` holds a `Code` (`Source` or `Bytecode`).
 
 ### Changed
+
+- Audio Units with a `Param::choice` or `Param::toggle` pass `auval`: they
+  claimed to turn any value into text and did not. A choice of two is now
+  a list with its names, not a checkbox.
+
+- The limiter holds a peak's full reduction until the peak is out; it used
+  to start letting go one frame early (a change of a few thousandths of a
+  dB). Moving the de-esser's frequency no longer clears its filter.
 
 - `ui::plugin::editor` is a builder:
   `editor(host, editor_js!(), 420, 220)` becomes

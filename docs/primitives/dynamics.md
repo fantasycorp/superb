@@ -40,6 +40,11 @@ the other way for a meter. `prepare` allocates whatever a node needs;
   toward a target, a few dB per second at most, within a range, holding
   still under a floor so pauses are never turned up.
 
+The parts these are made of (`Detector`, `GainCurve`, `Ballistics`,
+`Lookahead`, `Highpass`, `Bandpass`) are public in `superb::dsp`, for
+writing your own as a plugin or a node: see
+[Building a compressor or a limiter](../react/plugins.md#building-a-compressor-or-a-limiter).
+
 ## Usage
 
 ```rust
@@ -79,8 +84,8 @@ println!("compressor {:.1} dB, limiter {:.1} dB", comp.reduction_db(), lim.reduc
   six samples; it reports both as latency. With latency compensation on
   (the graph's default), a parallel dry path is delayed to match.
 * Detectors are peak (compressor, gate, de-esser) or RMS (leveler); none
-  is RMS-and-peak switchable, and none has a sidechain input from another
-  node. Both are reasonable next steps.
+  of these nodes is switchable, and none has a sidechain input from another
+  node. An effect written with the parts can do both.
 * Nothing here is wired to the memory's inserts yet: the nodes exist for
   a graph you build by hand or for the plugins flow to come. The mixer
   does not know them.

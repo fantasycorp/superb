@@ -303,7 +303,6 @@ mod macos {
     const FLAG_HAS_CF_NAME: u32 = 0x0800_0000;
     const FLAG_CF_NAME_RELEASE: u32 = 0x0000_0010;
     const FLAG_DISPLAY_LOG: u32 = 0x0040_0000;
-    const FLAG_VALUES_HAVE_STRINGS: u32 = 0x0020_0000;
 
     const UNIT_GENERIC: u32 = 0;
     const UNIT_INDEXED: u32 = 1;
@@ -848,7 +847,9 @@ mod macos {
                 })
                 .collect(),
             editor,
-            shared: Arc::new(SharedParams::new(info, params, presets)),
+            shared: Arc::new(
+                SharedParams::new(info, params, presets).with_meters(processor.meters()),
+            ),
             engine: Mutex::new(Engine {
                 processor,
                 events: Vec::with_capacity(EVENT_CAPACITY),
@@ -1225,7 +1226,13 @@ mod macos {
                 dst.clump_id = 0;
                 dst.cf_name_string = cf_str(param.name);
                 let list = param.labels.len() > 1 && param.steps as usize + 1 == param.labels.len();
-                dst.unit = if param.steps == 1 && list {
+                // A switch is a checkbox; a choice of two named things is a
+                // list like any other. Hosts ask for a list's names with
+                // `PROP_PARAMETER_VALUE_STRINGS`; the "values have strings"
+                // flag promises something else (any value as text on
+                // request), and auval fails a unit that sets it without.
+                let switch = param.labels == ["Off", "On"];
+                dst.unit = if switch {
                     UNIT_BOOLEAN
                 } else if list {
                     UNIT_INDEXED
@@ -1244,8 +1251,7 @@ mod macos {
                     | FLAG_IS_WRITABLE
                     | FLAG_HAS_CF_NAME
                     | FLAG_CF_NAME_RELEASE
-                    | if param.is_log() { FLAG_DISPLAY_LOG } else { 0 }
-                    | if list { FLAG_VALUES_HAVE_STRINGS } else { 0 };
+                    | if param.is_log() { FLAG_DISPLAY_LOG } else { 0 };
                 *io_size = size_of::<AudioUnitParameterInfo>() as u32;
                 NO_ERR
             }
@@ -1980,6 +1986,11 @@ mod macos {
             shared.record_peak(0, peak_of(left));
             shared.record_peak(1, peak_of(right));
         }
+        if eng.bypass {
+            shared.clear_meters();
+        } else {
+            shared.publish(&eng.processor);
+        }
         eng.events.clear();
         notify(flags_in | (1 << 3));
         NO_ERR
@@ -2624,6 +2635,9 @@ mod macos {
                 NO_ERR
             );
             assert!(left.iter().any(|s| s.abs() > 0.01));
+            // The block's meters were handed to the editor.
+            let inst = &*raw.cast::<Instance<P>>();
+            assert_eq!(inst.shared.blocks.load(Ordering::Relaxed), 1);
 
             assert_eq!(uninit(raw), NO_ERR);
             assert_eq!((iface.close)(raw), NO_ERR);

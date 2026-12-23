@@ -5,6 +5,17 @@
     "": {
       "name": "superb-workspace",
     },
+    "examples/plugins/compressor/ui": {
+      "name": "compressor-editor",
+      "dependencies": {
+        "@fantasycorp/superb": "workspace:*",
+        "react": "^19.3.0",
+      },
+      "devDependencies": {
+        "@types/react": "^19.2.0",
+        "typescript": "^5.9.0",
+      },
+    },
     "examples/plugins/drive-ui/ui": {
       "name": "drive-ui-editor",
       "dependencies": {
@@ -61,6 +72,8 @@
     "@types/react-reconciler": ["@types/react-reconciler@0.34.1", "", { "peerDependencies": { "@types/react": "*" } }, "sha512-XAzeH3rARrfApMETpkcFmfJQRS3rPpXsSR/XA8H3sV8WgA0bp6UE7sLNM92l1ZbCclUKmrH28Ik2fSejh9UxRg=="],
 
     "bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
+
+    "compressor-editor": ["compressor-editor@workspace:examples/plugins/compressor/ui"],
 
     "csstype": ["csstype@3.2.4", "", {}, "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ=="],
 

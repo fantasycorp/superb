@@ -169,3 +169,108 @@ fn an_effect_ducks_under_its_side_chain_without_allocating() {
         }
     });
 }
+
+/// Every dynamics part in one effect: a filtered, keyed compressor with a
+/// Dry/Wet, into a true-peak limiter.
+#[derive(Default)]
+struct Squash {
+    low: [Highpass; 2],
+    band: [Bandpass; 2],
+    detector: Detector,
+    gain: Ballistics,
+    mix: DryWet,
+    peaks: [TruePeakMeter; 2],
+    lookahead: Lookahead,
+    release: Ballistics,
+}
+
+impl Effect for Squash {
+    const PARAMS: &[Param] = &[
+        Param::db("Threshold", -30.0).id("threshold"),
+        Param::hz("Filter", 100.0).id("filter"),
+        Param::toggle("RMS", false).id("rms"),
+    ];
+    const SIDECHAIN: bool = true;
+    const METERS: &[&str] = &["reduction"];
+
+    fn meter(&self, _index: usize) -> f32 {
+        self.gain.value()
+    }
+
+    fn activate(&mut self, rate: f32, max_frames: usize) {
+        self.mix.activate(MAX_CHANNELS, 0, max_frames, rate);
+        self.lookahead
+            .activate(MAX_CHANNELS, 2.0, TruePeakMeter::lag(), rate);
+    }
+
+    fn latency(&self) -> u32 {
+        self.lookahead.latency()
+    }
+
+    fn process(&mut self, planes: &mut [&mut [f32]], p: &Params) {
+        self.process_sidechain(planes, &[], p);
+    }
+
+    fn process_sidechain(&mut self, planes: &mut [&mut [f32]], side: &[&[f32]], p: &Params) {
+        let [threshold, filter, rms] = p.values();
+        let level = if rms >= 0.5 { Level::Rms } else { Level::Peak };
+        let curve = GainCurve {
+            threshold,
+            ratio: 4.0,
+            knee: 6.0,
+        };
+        let (low, band) = (&mut self.low, &mut self.band);
+        let (detector, gain) = (&mut self.detector, &mut self.gain);
+        self.mix.process(planes, 0.7, |planes| {
+            for i in 0..planes[0].len() {
+                let filters = low.iter_mut().zip(band.iter_mut());
+                let key = side.iter().zip(filters).map(|(plane, (low, band))| {
+                    let x = low.next(plane[i], filter, p.rate);
+                    band.next(x, filter * 4.0, 1.0, p.rate)
+                });
+                let level = detector.next(key, level, 50.0, p.rate);
+                let reduction = gain.next(curve.compress(level), 5.0, 80.0, p.rate);
+                planes
+                    .iter_mut()
+                    .for_each(|plane| plane[i] *= db_to_linear(-reduction));
+            }
+        });
+        for i in 0..planes[0].len() {
+            let peaks = self.peaks.iter_mut().zip(planes.iter());
+            let peak = peaks.fold(0.0f32, |m, (meter, plane)| m.max(meter.hear(plane[i])));
+            let over = linear_to_db(peak) + 1.0;
+            let samples = planes.iter_mut().map(|plane| &mut plane[i]);
+            let ramp = self.lookahead.next(over, samples);
+            let gain = db_to_linear(-self.release.next(ramp, 0.0, 50.0, p.rate));
+            planes.iter_mut().for_each(|plane| plane[i] *= gain);
+        }
+    }
+}
+
+#[test]
+fn the_dynamics_parts_run_without_allocating() {
+    let mut fx = Fx::<Squash>::default();
+    fx.activate(48_000.0, 256).unwrap();
+    assert_eq!(fx.latency(), 96 + TruePeakMeter::lag() as u32);
+    let key: Vec<f32> = (0..256).map(|i| (i as f32 * 0.1).sin()).collect();
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+
+    assert_no_alloc(|| {
+        for i in 0..64u32 {
+            left.fill(0.9);
+            right.fill(-1.5);
+            fx.side_input(&[&key, &key]);
+            let events = [
+                Event::param(0, 1, 60.0 + 10.0 * i as f32),
+                Event::param(100, 2, (i % 2) as f32),
+            ];
+            fx.process(&mut [&mut left, &mut right], &events);
+            assert!(fx.meter(0) >= 0.0);
+            if i == 32 {
+                fx.reset();
+            }
+        }
+    });
+    assert!(right.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+    assert!(right.iter().any(|x| *x != 0.0), "it played");
+}

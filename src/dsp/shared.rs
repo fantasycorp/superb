@@ -10,7 +10,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::{Info, Param, Preset};
+use super::{Info, Param, Preset, Processor};
 
 /// Saved state, version 1: values by position. Still read.
 const STATE_V1: &[u8; 4] = b"SPB1";
@@ -50,6 +50,11 @@ pub(crate) struct SharedParams {
     pub stale: AtomicBool,
     pub revision: AtomicU64,
     pub peaks: [AtomicU32; 2],
+    pub meter_names: &'static [&'static str],
+    /// The plugin's own meters, as of its last block.
+    pub meters: Box<[AtomicU32]>,
+    /// Blocks run, wrapping.
+    pub blocks: AtomicU32,
     /// The processor panicked; it stays silent until reactivated.
     pub panicked: AtomicBool,
     preset: AtomicU32,
@@ -79,9 +84,38 @@ impl SharedParams {
                 AtomicU32::new(0.0f32.to_bits()),
                 AtomicU32::new(0.0f32.to_bits()),
             ],
+            meter_names: &[],
+            meters: Box::default(),
+            blocks: AtomicU32::new(0),
             panicked: AtomicBool::new(false),
             preset: AtomicU32::new(NO_PRESET),
             notifier: Mutex::new(None),
+        }
+    }
+
+    /// With room for the plugin's own meters.
+    pub fn with_meters(mut self, names: &'static [&'static str]) -> Self {
+        self.meter_names = names;
+        self.meters = names.iter().map(|_| AtomicU32::new(0)).collect();
+        self
+    }
+
+    /// Reads the processor's meters for an editor, after a block. No
+    /// allocation. A processor that panicked reads 0.
+    pub fn publish(&self, processor: &impl Processor) {
+        for (index, cell) in self.meters.iter().enumerate() {
+            let value = self.guard(0.0, || processor.meter(index));
+            let value = if value.is_finite() { value } else { 0.0 };
+            cell.store(value.to_bits(), Ordering::Relaxed);
+        }
+        self.blocks.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Every meter at 0: the plugin is bypassed.
+    #[cfg(any(feature = "au-export", test))]
+    pub fn clear_meters(&self) {
+        for cell in self.meters.iter() {
+            cell.store(0, Ordering::Relaxed);
         }
     }
 

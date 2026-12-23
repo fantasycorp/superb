@@ -4,7 +4,7 @@
 //! keeps its poles where they belong.
 
 /// A biquad: `y = (b0 x + b1 x⁻¹ + b2 x⁻²) / (1 + a1 y⁻¹ + a2 y⁻²)`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Biquad {
     pub(crate) b0: f64,
     pub(crate) b1: f64,
@@ -62,6 +62,23 @@ impl Biquad {
         Biquad::new([alpha, 0.0, -alpha], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
     }
 
+    /// A high-pass at `f0`, 12 dB an octave; a `q` of 1/√2 is the flattest.
+    pub(crate) fn high_pass(rate: f64, f0: f64, q: f64) -> Self {
+        let w0 = 2.0 * core::f64::consts::PI * f0 / rate;
+        let (cos, alpha) = (w0.cos(), w0.sin() / (2.0 * q));
+        let b = (1.0 + cos) / 2.0;
+        Biquad::new([b, -2.0 * b, b], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
+    }
+
+    /// Takes on `other`'s response and keeps what this one was holding.
+    pub(crate) fn retune(&mut self, other: Biquad) {
+        *self = Biquad {
+            z1: self.z1,
+            z2: self.z2,
+            ..other
+        };
+    }
+
     /// One sample in, one out.
     #[inline]
     pub(crate) fn process(&mut self, x: f64) -> f64 {
@@ -108,6 +125,15 @@ mod tests {
             }
         }
         20.0 * peak.log10()
+    }
+
+    #[test]
+    fn a_high_pass_is_3_db_down_at_its_corner_and_falls_12_db_an_octave() {
+        let hp = Biquad::high_pass(48_000.0, 200.0, core::f64::consts::FRAC_1_SQRT_2);
+        assert!((gain_db(&hp, 200.0, 48_000.0) + 3.01).abs() < 0.05);
+        assert!(gain_db(&hp, 5_000.0, 48_000.0).abs() < 0.05);
+        let octave = gain_db(&hp, 50.0, 48_000.0) - gain_db(&hp, 25.0, 48_000.0);
+        assert!((octave - 12.0).abs() < 0.2, "{octave}");
     }
 
     #[test]

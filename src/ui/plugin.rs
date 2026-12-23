@@ -99,6 +99,10 @@ macro_rules! editor_js {
     }};
 }
 
+/// How long after a plugin's last block its own meters go to rest: longer
+/// than any block a host asks for.
+const METERS_REST: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Live Hermes + [`EditorHost`] bridge for one open plugin editor window.
 struct Runtime {
     host: EditorHost,
@@ -107,6 +111,8 @@ struct Runtime {
     stamp: Option<SystemTime>,
     revision: u64,
     peaks: [f32; 2],
+    /// The plugin's block count when it last moved, and when that was.
+    blocks: (u32, Instant),
     last_frame: Instant,
 }
 
@@ -121,6 +127,7 @@ impl Runtime {
             source,
             stamp,
             peaks: [0.0, 0.0],
+            blocks: (0, Instant::now()),
             last_frame: Instant::now(),
         };
         let reply = rt.settle();
@@ -220,11 +227,23 @@ impl Runtime {
         if self.peaks[0] > 0.0 || self.peaks[1] > 0.0 {
             reply.animate = true;
         }
+        // The plugin's own meters stand where its last block left them; once
+        // the host stops running it, they rest.
+        let blocks = self.host.blocks();
+        if blocks != self.blocks.0 {
+            self.blocks = (blocks, Instant::now());
+        }
+        let running = self.blocks.1.elapsed() < METERS_REST;
+        let values: Vec<f32> = (0..self.host.meters().len())
+            .map(|i| if running { self.host.meter(i) } else { 0.0 })
+            .collect();
+        reply.animate |= values.iter().any(|v| *v != 0.0);
         // Meter 0 is the plugin's output: what `<Meter />` shows in an editor.
         reply.high_rate = Some(HighRate {
             playing: false,
             beats: 0.0,
             meters: vec![(0, self.peaks[0], self.peaks[1])],
+            values,
         });
     }
 
@@ -511,6 +530,36 @@ mod tests {
         assert!(screen.tree.len() >= 10, "got {} nodes", screen.tree.len());
     }
 
+    /// A compressor's gain reduction goes from its audio thread to the
+    /// frame the window draws, and rests when nothing runs it.
+    #[test]
+    fn a_plugins_own_meters_reach_the_screen() {
+        type Comp = Fx<crate::dsp::Compressor>;
+        let start = |host| {
+            let source =
+                Source::Embedded(Code::Source(Box::leak(drive_ui_bundle().into_boxed_str())));
+            Runtime::start(host, source).expect("Runtime::start").0
+        };
+        let mut rt = start(EditorHost::preview::<Comp>());
+        // The preview's tone is 6 dB over the threshold, at 4:1.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        let mut heard = 0.0f32;
+        while heard < 3.0 && Instant::now() < deadline {
+            let reply = rt.frame();
+            heard = reply.high_rate.expect("a frame").values[0];
+            assert!(heard == 0.0 || reply.animate);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!((3.0..5.0).contains(&heard), "{heard}");
+
+        // Left at 5 dB by a host that stopped: it rests.
+        let host = EditorHost::detached::<Comp>();
+        host.set_meter(0, 5.0);
+        let mut rt = start(host);
+        std::thread::sleep(METERS_REST);
+        assert_eq!(rt.frame().high_rate.expect("a frame").values, [0.0]);
+    }
+
     #[test]
     fn an_editor_is_a_fixed_size_unless_it_is_resizable() {
         let host = EditorHost::preview::<Fx<TestDrive>>();
@@ -656,6 +705,7 @@ mod tests {
                 playing: false,
                 beats: 0.0,
                 meters: vec![(0, 0.72, 0.58)],
+                values: Vec::new(),
             },
             0.016,
         );

@@ -337,7 +337,9 @@ unsafe fn create<P: Processor + Default + 'static>(
     }
     let effect = info.kind == Kind::Effect;
     let sidechain = effect && processor.sidechain();
-    let shared = Arc::new(SharedParams::new(info, params, processor.presets()));
+    let shared = Arc::new(
+        SharedParams::new(info, params, processor.presets()).with_meters(processor.meters()),
+    );
     let gestures = Arc::new(Mutex::new(Vec::with_capacity(GESTURE_CAPACITY)));
     shared.set_notifier(Some(Arc::new(ClapNotifier {
         host: HostPtr(host),
@@ -752,6 +754,7 @@ unsafe extern "C" fn plugin_process<P: Processor>(
     if planes[1].is_null() {
         inst.shared.record_peak(1, peak);
     }
+    inst.shared.publish(&audio.processor);
     CLAP_PROCESS_CONTINUE
 }
 
@@ -1485,6 +1488,34 @@ mod tests {
             assert_eq!(now, 880.0);
 
             ((*plugin).deactivate.unwrap())(plugin);
+            ((*plugin).destroy.unwrap())(plugin);
+        }
+    }
+
+    #[derive(Default)]
+    struct Steady;
+    impl Effect for Steady {
+        const METERS: &'static [&'static str] = &["level", "broken"];
+        fn process(&mut self, _: &mut [&mut [f32]], _: &crate::dsp::Params) {}
+        fn meter(&self, index: usize) -> f32 {
+            [3.5, f32::NAN][index]
+        }
+    }
+
+    #[test]
+    fn a_plugins_meters_reach_its_editor() {
+        static SLOT: OnceLock<Factory> = OnceLock::new();
+        let factory = factory::<Fx<Steady>>(&SLOT);
+        let host = host();
+        unsafe {
+            let plugin = (factory.create)(factory, &host);
+            let shared = Arc::clone(&instance::<Fx<Steady>>(plugin).unwrap().shared);
+            let editor = EditorHost::new(shared);
+            assert!(((*plugin).activate.unwrap())(plugin, 48_000.0, 1, 64));
+            assert_eq!(editor.meter(0), 0.0);
+            let (mut l, mut r) = (vec![0.5f32; 64], vec![0.5f32; 64]);
+            run(plugin, &mut l, &mut r, &mut Events(Vec::new()));
+            assert_eq!((editor.meter(0), editor.meter(1)), (3.5, 0.0));
             ((*plugin).destroy.unwrap())(plugin);
         }
     }

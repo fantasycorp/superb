@@ -354,6 +354,7 @@ impl Runner {
             playing: f.playing,
             beats: f.beats,
             meters: f.meters,
+            values: Vec::new(),
         });
     }
 
