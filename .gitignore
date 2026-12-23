@@ -6,4 +6,5 @@
 /.claude/
 examples/plugins/*/target/
 node_modules/
+/.next/
 examples/plugins/*/ui/dist/

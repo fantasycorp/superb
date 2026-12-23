@@ -55,7 +55,7 @@ The `midi-io` feature is **not** part of `default-features`, so the crate
 (and CI) builds without linking ALSA/CoreMIDI/WinMM. Enable it explicitly:
 
 ```toml
-superb = { version = "0.3", features = ["midi-io"] }
+superb = { version = "0.4", features = ["midi-io"] }
 ```
 
 Hardware MIDI input runs on midir's own callback thread, which is *not*

@@ -1,6 +1,6 @@
 {
   "name": "@fantasycorp/superb",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "React for Superb: DAW screens and audio plugin editors, styled with Tailwind classes and drawn natively by Superb's renderer.",
   "license": "Apache-2.0 OR MIT",
   "repository": {
@@ -61,12 +61,12 @@
     "react": "^19.3.0"
   },
   "dependencies": {
+    "@types/react-reconciler": "^0.34.1",
     "react-reconciler": "^0.34.0",
     "tailwindcss": "^4"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",
-    "@types/react-reconciler": "^0.34.1",
     "typescript": "^5.9.0",
     "@types/bun": "latest",
     "react": "^19.3.0"

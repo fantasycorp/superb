@@ -1,6 +1,7 @@
-# Deploying the `superb` crate
+# Releasing Superb
 
-How to release a version of `superb` to crates.io. Publishing is permanent:
+How to release `superb`, `superb-cli` and `tauri-plugin-superb` to
+crates.io, at one version, and `@fantasycorp/superb` to npm. Publishing is permanent:
 a version number can be yanked but never deleted or reused, so run the
 dry run and read it before the real publish.
 
@@ -48,13 +49,21 @@ below. The last release is the newest `## [x.y.z]` heading in
 [CHANGELOG.md](CHANGELOG.md), and `git tag --list 'v*'` lists them all.
 Before 1.0, a change that breaks the API raises the middle number. Then:
 
-- Set `version` in [Cargo.toml](Cargo.toml): `version = "X.Y.Z"`.
-- Set `HOST_VERSION` in
-  [src/primitives/plugins/clap/mod.rs](src/primitives/plugins/clap/mod.rs)
-  to the same number. It is what a CLAP plugin is told the host's version is.
+- Set `version = "X.Y.Z"` in [Cargo.toml](Cargo.toml),
+  [crates/superb-cli/Cargo.toml](crates/superb-cli/Cargo.toml) and
+  [crates/tauri-plugin-superb/Cargo.toml](crates/tauri-plugin-superb/Cargo.toml),
+  and the `superb` version the last two depend on.
+- When `packages/react` changed, set `version` in its
+  [package.json](packages/react/package.json), which counts on its own. When
+  the middle number goes up, `REACT` in
+  [crates/superb-cli/src/new.rs](crates/superb-cli/src/new.rs) follows (a
+  test checks it).
 - In [CHANGELOG.md](CHANGELOG.md), rename `## [Unreleased]` to
   `## [X.Y.Z] - YYYY-MM-DD` and add a fresh empty `## [Unreleased]` above it.
-- Run `cargo check` so `Cargo.lock` takes the new version.
+- Run `cargo check` so `Cargo.lock` takes the new version, and again with
+  `--manifest-path` for each crate with a lockfile of its own:
+  `crates/tauri-plugin-superb`, `examples/tauri` and the three under
+  `examples/plugins/`.
 
 ### 4. Commit and push
 
@@ -70,7 +79,16 @@ Read the file list before publishing.
 
 ```bash
 cargo package --list
-cargo publish --dry-run
+cargo publish --dry-run --workspace        # superb and superb-cli
+(cd packages/react && npm publish --dry-run)
+```
+
+`tauri-plugin-superb` needs the new `superb`, so before that is on
+crates.io its dry run is pointed at this checkout:
+
+```bash
+cd crates/tauri-plugin-superb
+cargo publish --dry-run --config 'patch.crates-io.superb.path="../.."'
 ```
 
 The list should contain `src/`, `examples/`, `tests/`, `README.md`,
@@ -79,11 +97,16 @@ The list should contain `src/`, `examples/`, `tests/`, `README.md`,
 
 ### 6. Publish
 
+In this order: a plugin made by the new CLI needs the other two.
+
 ```bash
-cargo publish
+cargo publish -p superb
+(cd packages/react && npm publish)         # builds pkg/ and runs its tests first
+cargo publish -p superb-cli
+(cd crates/tauri-plugin-superb && cargo publish)
 ```
 
-The crate appears at <https://crates.io/crates/superb> within a minute or so.
+A crate appears at <https://crates.io/crates/superb> within a minute or so.
 
 ### 7. Tag the release
 
