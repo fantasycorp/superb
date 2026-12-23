@@ -40,18 +40,18 @@
     },
     "packages/react": {
       "name": "@fantasycorp/superb",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "bin": {
         "superb-editor": "bin/superb-editor.ts",
       },
       "dependencies": {
+        "@types/react-reconciler": "^0.34.1",
         "react-reconciler": "^0.34.0",
         "tailwindcss": "^4",
       },
       "devDependencies": {
         "@types/bun": "latest",
         "@types/react": "^19.2.0",
-        "@types/react-reconciler": "^0.34.1",
         "react": "^19.3.0",
         "typescript": "^5.9.0",
       },

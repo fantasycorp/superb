@@ -25,11 +25,13 @@
 //!
 //! ```
 //! use superb::prelude::*;
+//! use superb::sequence;
 //! use superb::state::{self, Transport};
 //!
 //! let mut set = session::new()?;
-//! let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?;
-//! clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1")?;
+//! let bass = track::add(&mut set, "Bass", TrackKind::Midi)?;
+//! track::instrument(&mut set, bass, Instrument::Subtractive)?;
+//! clip::add(&mut set, bass, sequence::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5)?, TimePosition::ZERO)?;
 //!
 //! let clips = state::clips(&set);
 //! assert_eq!((clips[0].start, clips[0].end), (0.0, 4.0)); // eight eighths
@@ -83,17 +85,31 @@ impl Selection {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::primitives::session::Instrument;
-    use crate::primitives::SampleRate;
-    use crate::{clip, session, track};
+    use crate::primitives::session::{Instrument, TrackKind};
+    use crate::primitives::{SampleRate, TimePosition};
+    use crate::{clip, sequence, session, track};
 
     /// The website's DAW session: Bass and Keys, each with a clip at zero.
     pub(crate) fn daw() -> (Session, TrackId, TrackId) {
         let mut set = session::create(session::scratch("state"), SampleRate::HZ_48K, 256).unwrap();
-        let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive).unwrap();
-        clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1").unwrap();
-        let keys = track::add_instrument(&mut set, "Keys", Instrument::Subtractive).unwrap();
-        clip::write(&mut set, keys, "C4+Eb4+G4 - - - Bb3+D4+F4 - - -").unwrap();
+        let bass = track::add(&mut set, "Bass", TrackKind::Midi).unwrap();
+        track::instrument(&mut set, bass, Instrument::Subtractive).unwrap();
+        clip::add(
+            &mut set,
+            bass,
+            sequence::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5).unwrap(),
+            TimePosition::ZERO,
+        )
+        .unwrap();
+        let keys = track::add(&mut set, "Keys", TrackKind::Midi).unwrap();
+        track::instrument(&mut set, keys, Instrument::Subtractive).unwrap();
+        clip::add(
+            &mut set,
+            keys,
+            sequence::notes("C4+Eb4+G4 - - - Bb3+D4+F4 - - -", 0.5).unwrap(),
+            TimePosition::ZERO,
+        )
+        .unwrap();
         (set, bass, keys)
     }
 

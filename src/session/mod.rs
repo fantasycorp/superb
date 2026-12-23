@@ -72,7 +72,7 @@ use std::path::{Path, PathBuf};
 use crate::primitives::io::EngineCommand;
 use crate::primitives::progress;
 use crate::primitives::session::commands::{RemoveTempo, SetLoopRange, SetMeter, SetTempo};
-use crate::primitives::session::Memory;
+use crate::primitives::session::{ClipSource, Memory};
 use crate::primitives::transport::{LoopRange, TempoChange};
 use crate::primitives::undo::Command;
 use crate::primitives::AudioKey;
@@ -632,6 +632,19 @@ pub struct Imported {
     pub resampled: bool,
 }
 
+impl From<&Imported> for ClipSource {
+    /// The imported audio, played from its start.
+    fn from(imported: &Imported) -> Self {
+        (&imported.key).into()
+    }
+}
+
+impl From<Imported> for ClipSource {
+    fn from(imported: Imported) -> Self {
+        imported.key.into()
+    }
+}
+
 impl core::fmt::Display for Imported {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}: {} Hz", self.key.display(), self.source_rate.hz())?;
@@ -653,7 +666,8 @@ impl core::fmt::Display for Imported {
 /// to the session's rate when it differs; without it, a WAV already at the
 /// session's rate. The audio is written into the folder as 32-bit float at
 /// the session's rate, `audio/<name>.wav` (`<name> 2.wav` when that is
-/// taken), and kept in memory; `clip::add` places it by the returned key.
+/// taken), and kept in memory; hand what this returns to `clip::add` to
+/// place it.
 /// Not an edit: the file joins the folder and stays, placing it is the
 /// undo step.
 ///
@@ -818,12 +832,19 @@ pub(crate) fn write_state(session: &mut Session) -> Result<()> {
 pub fn new() -> Result<Session> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
-    let folder = std::env::temp_dir().join("superb").join(format!(
-        "Untitled-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    create(folder, SampleRate::HZ_48K, 256)
+    let root = std::env::temp_dir().join("superb");
+    loop {
+        let folder = root.join(format!(
+            "Untitled-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        // Process ids come round again: a sketch an earlier process with
+        // this id left behind keeps its folder, and this one takes the next.
+        if !folder.exists() {
+            return create(folder, SampleRate::HZ_48K, 256);
+        }
+    }
 }
 
 /// A fresh folder under the system temp directory for a test session.
@@ -994,12 +1015,31 @@ mod tests {
     use crate::primitives::buffers::PlanarBuffer;
     use crate::primitives::session::commands;
     use crate::primitives::session::Revisions;
-    use crate::primitives::session::{ClipSource, MidiNote, TrackKind};
+    use crate::primitives::session::{MidiNote, TrackKind};
     use crate::primitives::{TimeDuration, TimePosition};
     use crate::{clip, track};
     use core::time::Duration;
 
     const R: SampleRate = SampleRate::HZ_48K;
+
+    #[test]
+    fn a_new_session_passes_over_a_folder_left_behind() {
+        let first = new().unwrap();
+        let name = first.folder.file_name().unwrap().to_str().unwrap();
+        let (stem, n) = name.rsplit_once('-').unwrap();
+        let n: usize = n.parse().unwrap();
+        // What an earlier process with this id would have left: other tests
+        // may take numbers meanwhile, so leave a run of them.
+        let left: Vec<_> = (n + 1..n + 200)
+            .map(|k| first.folder.with_file_name(format!("{stem}-{k}")))
+            .filter(|dir| std::fs::create_dir(dir).is_ok())
+            .collect();
+        let second = new().unwrap();
+        assert!(!left.contains(&second.folder));
+        for dir in left.iter().chain([&first.folder, &second.folder]) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 
     #[test]
     fn create_edit_undo_redo() {

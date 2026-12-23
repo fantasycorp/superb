@@ -30,9 +30,7 @@ fn level(session: &mut session::Session) -> Result<f32> {
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("insert_chain.superb");
-    let _ = std::fs::remove_dir_all(&folder);
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?; // a scratch folder, 48 kHz
 
     // One track playing a second of 220 Hz at 0.8.
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
@@ -42,8 +40,7 @@ fn main() -> Result<()> {
             *s = 0.8 * (core::f32::consts::TAU * 220.0 * i as f32 / rate.hz() as f32).sin();
         }
     }
-    session.audio.insert("audio/tone.wav", tone);
-    clip::add(&mut session, vox, "audio/tone.wav", TimePosition::ZERO)?;
+    clip::add(&mut session, vox, tone, TimePosition::ZERO)?;
     let dry = level(&mut session)?;
     println!("no inserts          peak {dry:.3}");
 
@@ -85,13 +82,13 @@ fn main() -> Result<()> {
     assert_eq!(session.memory.track(vox)?.inserts().len(), 1);
 
     session::save(&mut session)?;
-    let again = session::open(&folder, 256)?;
+    let again = session::open(&session.folder, 256)?;
     let kept = &again.memory.track(vox)?.inserts()[0];
     println!(
         "reopened: {:?}, threshold {:?} dB",
         kept.effect,
         kept.param(EffectParam::Threshold.id())
     );
-    let _ = std::fs::remove_dir_all(&folder);
+    let _ = std::fs::remove_dir_all(&session.folder);
     Ok(())
 }

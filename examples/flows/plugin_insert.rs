@@ -25,9 +25,7 @@ use superb::{clip, insert, plugin, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("plugin_insert.superb");
-    let _ = std::fs::remove_dir_all(&folder);
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?; // a scratch folder, 48 kHz
 
     // One track playing a second of 220 Hz.
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
@@ -37,8 +35,7 @@ fn main() -> Result<()> {
             *s = 0.5 * (core::f32::consts::TAU * 220.0 * i as f32 / rate.hz() as f32).sin();
         }
     }
-    session.audio.insert("audio/tone.wav", tone);
-    clip::add(&mut session, vox, "audio/tone.wav", TimePosition::ZERO)?;
+    clip::add(&mut session, vox, tone, TimePosition::ZERO)?;
 
     let found = plugin::scan(None)?;
     println!("{} CLAP plugin(s) installed", found.len());
@@ -59,7 +56,7 @@ fn main() -> Result<()> {
     }
     let Some((fx, descriptor)) = placed else {
         println!("no CLAP effect to put on the track; install one and run this again");
-        let _ = std::fs::remove_dir_all(&folder);
+        let _ = std::fs::remove_dir_all(&session.folder);
         return Ok(());
     };
     println!("{} by {} is on vox", descriptor.name, descriptor.vendor);
@@ -96,6 +93,7 @@ fn main() -> Result<()> {
     let file = session::layout(&session).plugin_state(fx);
     let saved = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
     println!("saved {saved} bytes of plugin state in {}", file.display());
+    let folder = session.folder.clone();
     drop(session);
     let mut again = session::open(&folder, 256)?;
     session::steps::rebuild(&mut again)?;

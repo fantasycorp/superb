@@ -9,6 +9,7 @@
 //!   --example react_window -- [/tmp/superb-react/app.js]
 
 use superb::prelude::*;
+use superb::sequence;
 use superb::ui::{Bundle, Code};
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -31,7 +32,12 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     ] {
         let t = track::add(&mut session, name, TrackKind::Midi)?;
         track::instrument(&mut session, t, Instrument::Subtractive)?;
-        clip::write(&mut session, t, notes)?;
+        clip::add(
+            &mut session,
+            t,
+            sequence::notes(notes, 0.5)?,
+            TimePosition::ZERO,
+        )?;
         track::volume(&mut session, t, db)?;
     }
     if let Err(e) = devices::output(&mut session, None) {

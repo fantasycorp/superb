@@ -237,11 +237,14 @@ draws and which variants work.
 `superb dev` runs `superb-editor dev` (rebuilds `ui/dist/editor.js`
 on save) and opens the editor in a window of its own with a test signal
 playing through the plugin: a tone through an effect, an arpeggio through
-an instrument. Each rebuild reloads the editor in place; Rust changes need
-the command run again.
+an instrument. Each rebuild reloads the editor in place.
 
-`superb dev` also writes `params.gen.ts` from the plugin first, so a
-parameter added in Rust is in the editor's table when the window opens.
+A change to the Rust (`src/`, `examples/`, `Cargo.toml`, `build.rs`) builds
+the plugin again, writes `params.gen.ts` from its `PARAMS` and opens the
+window anew, so a parameter added in Rust is in the editor's table a few
+seconds after the save. A build that fails prints the error and leaves the
+window as it was (on Windows it closes until the next build works). Closing
+the window ends the command.
 
 `superb dev --ableton` does the same inside Ableton Live: it installs a
 debug build into your plugin folders and opens Live. Add the plugin to a

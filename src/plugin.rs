@@ -597,9 +597,10 @@ mod tests {
     fn service_reloads_a_plugin_instrument_too() {
         let mut session = session::create(session::scratch("service-instrument"), R, 64).unwrap();
         let counters = use_test_loader(&mut session);
-        let keys = track::add_instrument(
+        let keys = track::add(&mut session, "keys", TrackKind::Midi).unwrap();
+        track::instrument(
             &mut session,
-            "keys",
+            keys,
             crate::primitives::session::Instrument::Plugin(gain_ref()),
         )
         .unwrap();

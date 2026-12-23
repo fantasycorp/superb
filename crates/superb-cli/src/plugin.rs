@@ -3,6 +3,7 @@
 
 use std::ffi::{c_char, CStr};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Deserialize;
 
@@ -50,11 +51,15 @@ pub struct AuCodes {
 
 impl Info {
     /// Reads the description out of `library`, loaded from a scratch copy
-    /// beside the Hermes libraries it may link.
+    /// beside the Hermes libraries it may link. The copy has a path of its
+    /// own each time: macOS answers a second load of one path with the
+    /// library it already has, however the file changed since.
     pub fn read(library: &Path, scratch: &Path) -> Result<Self> {
+        static READS: AtomicUsize = AtomicUsize::new(0);
         let _ = std::fs::remove_dir_all(scratch);
-        std::fs::create_dir_all(scratch)?;
-        let probe = scratch.join(library.file_name().ok_or("no file name")?);
+        let folder = scratch.join(READS.fetch_add(1, Ordering::Relaxed).to_string());
+        std::fs::create_dir_all(&folder)?;
+        let probe = folder.join(library.file_name().ok_or("no file name")?);
         std::fs::copy(library, &probe)?;
         #[cfg(target_os = "macos")]
         crate::bundle::hermes_beside(&probe, &[], crate::bundle::Hermes::Full)?;

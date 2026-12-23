@@ -12,17 +12,14 @@ use superb::{clip, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("tracks");
-    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?;   // a scratch folder, 48 kHz
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let keys = track::add(&mut session, "keys", TrackKind::Midi)?;
     let room = track::add(&mut session, "room", TrackKind::Bus)?;
 
     let mut tone = PlanarBuffer::new(2, rate.hz() as usize);
     tone.fill(0.25);
-    session.audio.insert("audio/tone.wav", tone);
-    clip::add(&mut session, vox, "audio/tone.wav", TimePosition::ZERO)?;
+    clip::add(&mut session, vox, tone, TimePosition::ZERO)?;
 
     for db in [-2.0, -4.0, -6.0] {
         track::volume(&mut session, vox, db)?;     // one undo step: moves within half a second merge
@@ -71,7 +68,6 @@ fn main() -> Result<()> {
 | `monitor(session, track, on)` | MIDI track: a synth so incoming notes become audio; audio track: the audio input | state |
 | `input(session, track, Option<Input>)` | `Input::Mono(ch)`, `Input::Stereo(l, r)`, or `None` for everything captured | state |
 | `instrument(session, track, Option<Instrument>)` | MIDI track: what plays its notes (`Instrument::Subtractive`, the built-in synth, or `Instrument::Plugin`, a hosted VST3 / CLAP instrument, loaded here and refused if it does not load); without one, the simple sine synth. A different instrument starts at its defaults; the one replaced is kept, state and all, in the undo step. The same instrument again changes nothing | one |
-| `add_instrument(session, name, Instrument) -> TrackId` | a MIDI track with its instrument: `add` then `instrument` (two undo steps) | |
 | `instrument_params(session, track) -> &[Param]` | the built-in instrument's parameters (name, range, unit, default), for a device panel | |
 | `instrument_plugin_params(&mut session, track) -> Vec<ParamInfo>` | a plugin instrument's parameters (id, name, plain range, default) | |
 | `instrument_param(session, track, n, value)` | parameter `n` (its place in the list; a plugin's parameter id) in plain units, clamped; heard at the next block, saved with the session | drag |

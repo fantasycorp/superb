@@ -12,6 +12,7 @@
 
 use superb::bridge::{self, Bridge, Command, Event, Frame, Gesture};
 use superb::prelude::*;
+use superb::sequence;
 use superb::ui::hermes::Engine;
 use superb::ui::{HighRate, Kind, Screen, UiEvent};
 
@@ -40,14 +41,35 @@ impl Live {
     pub fn new(bundle: &str, output: bool) -> std::result::Result<(Live, Out), String> {
         let e = |e: SuperbError| e.to_string();
         let mut set = session::new().map_err(e)?;
-        let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive).map_err(e)?;
-        clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1").map_err(e)?;
+        let bass = track::add(&mut set, "Bass", TrackKind::Midi).map_err(e)?;
+        track::instrument(&mut set, bass, Instrument::Subtractive).map_err(e)?;
+        clip::add(
+            &mut set,
+            bass,
+            sequence::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5).map_err(e)?,
+            TimePosition::ZERO,
+        )
+        .map_err(e)?;
         insert::add(&mut set, bass, Effect::Compressor).map_err(e)?;
-        let keys = track::add_instrument(&mut set, "Keys", Instrument::Subtractive).map_err(e)?;
-        clip::write(&mut set, keys, "C4+Eb4+G4 - - - Bb3+D4+F4 - - -").map_err(e)?;
+        let keys = track::add(&mut set, "Keys", TrackKind::Midi).map_err(e)?;
+        track::instrument(&mut set, keys, Instrument::Subtractive).map_err(e)?;
+        clip::add(
+            &mut set,
+            keys,
+            sequence::notes("C4+Eb4+G4 - - - Bb3+D4+F4 - - -", 0.5).map_err(e)?,
+            TimePosition::ZERO,
+        )
+        .map_err(e)?;
         track::volume(&mut set, keys, -6.0).map_err(e)?;
-        let pad = track::add_instrument(&mut set, "Pad", Instrument::Subtractive).map_err(e)?;
-        clip::write(&mut set, pad, "G4+Bb4 - - - - - - -").map_err(e)?;
+        let pad = track::add(&mut set, "Pad", TrackKind::Midi).map_err(e)?;
+        track::instrument(&mut set, pad, Instrument::Subtractive).map_err(e)?;
+        clip::add(
+            &mut set,
+            pad,
+            sequence::notes("G4+Bb4 - - - - - - -", 0.5).map_err(e)?,
+            TimePosition::ZERO,
+        )
+        .map_err(e)?;
         track::volume(&mut set, pad, -12.0).map_err(e)?;
         if output {
             match devices::output(&mut set, None) {

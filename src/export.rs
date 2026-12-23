@@ -27,11 +27,10 @@
 //! let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 //! let mut tone = PlanarBuffer::new(2, 1_000);
 //! tone.fill(0.5);
-//! session.audio.insert("audio/tone.wav", tone);
 //! clip::add(
 //!     &mut session,
 //!     vox,
-//!     "audio/tone.wav",
+//!     tone,
 //!     TimePosition::from_samples(500),
 //! )?;
 //! let whole = export::bounce(&mut session, folder.join("session.wav"), export::Bounce::default())?;

@@ -36,6 +36,21 @@ pub struct MidiNote {
     pub channel: u8,
 }
 
+impl MidiNote {
+    /// A note `length` beats long, `beat` beats from the clip start, at
+    /// velocity 100 on channel 0. Set the others by hand:
+    /// `MidiNote { velocity: 80, ..MidiNote::new(0.0, 1.0, 60) }`.
+    pub const fn new(beat: f64, length: f64, note: u8) -> Self {
+        Self {
+            beat,
+            length,
+            note,
+            velocity: 100,
+            channel: 0,
+        }
+    }
+}
+
 /// Where a clip's content comes from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ClipSource {

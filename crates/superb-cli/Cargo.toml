@@ -1,6 +1,6 @@
 [package]
 name = "superb-cli"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.95"
 description = "The `superb` command (also `cargo superb`): create, build, bundle, sign, install and check Superb audio plugins (VST3, Audio Unit, CLAP)"
@@ -25,4 +25,4 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.7"
 # Loading a bundle back and playing it through Superb's own VST3 and CLAP hosts.
-superb = { version = "0.3.0", path = "../..", default-features = false, features = ["clap", "vst3"] }
+superb = { version = "0.4.0", path = "../..", default-features = false, features = ["clap", "vst3"] }

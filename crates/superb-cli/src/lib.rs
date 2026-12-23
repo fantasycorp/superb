@@ -49,7 +49,9 @@ BUNDLE AND INSTALL OPTIONS
 
 DEV
   superb dev opens the editor in a window of its own, with a test signal
-  through the plugin, and reloads it whenever a file in ui/ changes.
+  through the plugin, and reloads it whenever a file in ui/ changes. A
+  Rust change builds the plugin again, writes params.gen.ts from its
+  PARAMS and opens the window anew.
   --ableton            macOS: install a debug build into the plugin folders
                        and open Ableton Live instead. Saving a file in ui/
                        reloads the editor inside Live; a Rust change is
@@ -193,6 +195,16 @@ impl Options {
         opts
     }
 
+    /// The options as a command line again, without `flag`.
+    pub(crate) fn args_without(&self, flag: &str) -> Vec<String> {
+        let mut args = self.positional.clone();
+        args.extend(self.flags.iter().filter(|f| *f != flag).cloned());
+        for (name, value) in &self.values {
+            args.push(format!("{name}={value}"));
+        }
+        args
+    }
+
     /// The plugin crate: the first positional argument, or here.
     pub(crate) fn dir(&self) -> PathBuf {
         self.positional
@@ -266,5 +278,12 @@ mod tests {
         assert_eq!(opts.value("--format"), Some("vst3,clap"));
         assert_eq!(opts.value("--sign"), Some("Dev"));
         assert!(Options::parse(&["--out".to_string()]).is_err());
+
+        let again = opts.args_without("--debug");
+        assert_eq!(again, ["plug", "--format=vst3,clap", "--sign=Dev"]);
+        let again = Options::parse(&again).unwrap();
+        assert_eq!(again.dir(), opts.dir());
+        assert_eq!(again.value("--sign"), Some("Dev"));
+        assert!(!again.flag("--debug"));
     }
 }

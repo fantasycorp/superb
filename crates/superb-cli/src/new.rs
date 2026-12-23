@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 
 use crate::{Options, Result};
 
+/// The `@fantasycorp/superb` releases a new editor takes from npm: the one
+/// this CLI was released with, and its fixes.
+const REACT: &str = "^0.2.0";
+
 /// Where `superb` comes from in a new crate.
 enum Source {
     /// A checkout of the repository (`--superb-path`).
@@ -31,7 +35,7 @@ impl Source {
                     .to_string()
                     .replace('\\', "/")
             ),
-            Source::Registry => "^0.1.0".into(),
+            Source::Registry => REACT.into(),
         }
     }
 }
@@ -408,5 +412,21 @@ mod tests {
         let rs = lib_rs("Drive", "Drive", "Acme Audio", "drive", false);
         assert!(rs.contains("export_plugin!(Drive, editor = editor);"));
         assert!(rs.contains("\"com.acmeaudio.drive\""));
+    }
+
+    #[test]
+    fn a_new_editor_takes_the_npm_package_in_this_repository() {
+        let manifest = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/react/package.json"
+        );
+        // Not in the published crate, which has no packages/ beside it.
+        let Ok(text) = std::fs::read_to_string(manifest) else {
+            return;
+        };
+        let package: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let version = package["version"].as_str().unwrap();
+        let minor = version.rsplit_once('.').unwrap().0;
+        assert_eq!(REACT, format!("^{minor}.0"));
     }
 }

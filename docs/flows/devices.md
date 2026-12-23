@@ -13,9 +13,7 @@ use superb::{devices, record, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("live");
-    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?;   // a scratch folder, 48 kHz
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 
     for d in devices::outputs()? {

@@ -13,6 +13,8 @@
 //!   can call those yourself when the flow is not quite what you want.
 //! * **[`dsp`]** is for writing an instrument once: a [`dsp::Voice`], played by
 //!   [`dsp::Poly`], in a session or (later) exported as a VST3 plugin.
+//! * **[`sequence`]** is for writing notes: text patterns that become the
+//!   notes of a MIDI clip. It knows no session, and no flow needs it.
 //! * **[`primitives`]** are the engine: sample-accurate time, buffers, the
 //!   real-time graph, the mixer, MIDI, automation, the memory with undo,
 //!   plugin hosting and device / file I/O. They know nothing
@@ -37,25 +39,23 @@
 //! ```
 //! use superb::primitives::buffers::PlanarBuffer;
 //! use superb::primitives::session::TrackKind;
-//! use superb::primitives::{SuperbError, SampleRate, TimePosition};
+//! use superb::primitives::{SuperbError, TimePosition};
 //! use superb::{clip, session, track, transport};
 //!
-//! let folder = std::env::temp_dir().join("demo.superb");   // a session is a folder
-//! let _ = std::fs::remove_dir_all(&folder);                 // create never overwrites one
-//! let mut session = session::create(&folder, SampleRate::HZ_48K, 256)?;
+//! let mut session = session::new()?;   // a scratch folder; session::create names one
 //! let lead = track::add(&mut session, "lead", TrackKind::Audio)?;
 //!
-//! // Clips name audio held in memory: a decoded file, or a buffer you made.
+//! // A clip plays samples you made, an imported file, or notes.
 //! let mut tone = PlanarBuffer::new(2, 4_800);
 //! tone.fill(0.25);
-//! session.audio.insert("audio/tone.wav", tone);
-//! clip::add(&mut session, lead, "audio/tone.wav", TimePosition::ZERO)?;   // as long as the audio
+//! clip::add(&mut session, lead, tone, TimePosition::ZERO)?;   // as long as the audio
 //! track::volume(&mut session, lead, -6.0)?;
 //!
 //! transport::start(&mut session)?;                    // builds the mixer, starts playing
 //! let audio = session::steps::render_blocks(&mut session, 4)?;   // renders 4 blocks of 256 frames
 //! assert_eq!(audio.frames(), 1_024);
 //! assert!(audio.peak() > 0.05);
+//! # let _ = std::fs::remove_dir_all(&session.folder);
 //! # Ok::<(), SuperbError>(())
 //! ```
 //!
@@ -100,6 +100,7 @@ pub mod prelude;
 pub mod primitives;
 pub mod record;
 pub mod send;
+pub mod sequence;
 pub mod session;
 pub mod state;
 pub mod track;

@@ -24,6 +24,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own dynamics are rebuilt on them. `examples/plugins/compressor` is a
   plugin made from them.
 
+### Changed
+
+- Audio Units with a `Param::choice` or `Param::toggle` pass `auval`: they
+  claimed to turn any value into text and did not. A choice of two is now
+  a list with its names, not a checkbox.
+
+- The limiter holds a peak's full reduction until the peak is out; it used
+  to start letting go one frame early (a change of a few thousandths of a
+  dB). Moving the de-esser's frequency no longer clears its filter.
+
+## [0.4.0] - 2026-12-23
+
+One React app now runs in a native window, in Tauri and in a browser, and
+plugin editors ship precompiled. `superb`, `superb-cli` and the new
+`tauri-plugin-superb` are 0.4.0; `@fantasycorp/superb` is 0.2.0.
+
+Upgrading from 0.3 takes changes to code that uses:
+
+- `clip::notes`, `clip::write` or `track::add_instrument` (Removed, below);
+- the `superb-ui` crate, now the `ui` feature of `superb`. `superb-ui`
+  stays at 0.3.0 and works with `superb` 0.3 only;
+- `ui::plugin::editor` or `editor_resizable`, now one builder;
+- `superb-editor --format`, now `--web` for an ES module.
+
+Reinstall the CLI (`cargo install superb-cli`) and run `superb setup` once
+more, for the Hermes compiler release builds use.
+
+### Added
+
+- `superb::sequence`, a module beside the flows for writing notes:
+  `sequence::notes("C2 . Eb2+G2 - Bb1", 0.5)` returns the `MidiNote`s
+  `clip::add` takes. It knows no session, and the prelude leaves it out.
+- `clip::add` takes samples: a `PlanarBuffer` made in code, or what
+  `export::bounce` returned (bounce in place). The session keeps them as
+  `audio/<track name>.wav`, written by `session::save`. It also takes what
+  `session::import_audio` returned (`&take`), without `.key`.
+  `clip::Content` is the type behind it.
+- `MidiNote::new(beat, length, note)`: velocity 100, channel 0. The prelude
+  has `PlanarBuffer`.
+- `superb dev` follows the Rust too: a change builds the plugin again,
+  writes `params.gen.ts` from its `PARAMS` and opens the window anew. A
+  build that fails leaves the window as it was.
 - `superb::ui::app(app_js!()).title("My DAW").size(1100, 720).run(session)`:
   a session in a native window drawn by a React app. It runs the app in
   Hermes, connects it to the session through `superb::bridge`, draws the
@@ -33,12 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`into_session`). `app_js!()` builds `ui/dist/app.js` into the program
   (features `ui` and `bridge`). The `react_window` example is now a few
   lines over it.
-
 - Tauri: the new `tauri-plugin-superb` crate (outside the workspace, as
   Tauri's tree carries MPL-2.0 crates) serves a session to the webview,
   and `@fantasycorp/superb` connects to it by itself. `examples/tauri` is
   a whole app.
-
 - `@fantasycorp/superb` in a browser or a webview: the package ships
   Superb's renderer compiled to WebAssembly (`pkg/`), bundlers pick its
   browser build through the `browser` export condition, and there
@@ -46,12 +86,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `createRoot({ canvas })`) and shows the session of the Tauri app it runs
   in, or the one a `Link` reaches (`createRoot({ link })`).
   `superb-editor build --web` builds such a page.
-
 - `superb dev --ableton` (macOS): installs a debug build, opens Ableton
   Live, reloads the editor inside Live on every save in `ui/`, and builds
   and installs again when the Rust changes. `superb dev` now writes
   `params.gen.ts` from the plugin before it opens the window.
-
 - Plugin editors ship as Hermes bytecode. `superb bundle` compiles
   `ui/dist/editor.js` to `ui/dist/editor.hbc` with `hermesc`, a release
   build's `editor_js!()` embeds it, and the bundle carries the
@@ -63,21 +101,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ui::hermes::Engine::eval_bytecode` runs bytecode, and
   `ui::Bundle` holds a `Code` (`Source` or `Bytecode`).
 
+### Removed
+
+- `clip::notes` and `clip::write`. Notes as text are `sequence::notes`:
+  `clip::write(&mut s, bass, "C2 . G2")` becomes `clip::add(&mut s, bass,
+  sequence::notes("C2 . G2", 0.5)?, TimePosition::ZERO)`.
+- `track::add_instrument`: `track::add(&mut s, "Bass", TrackKind::Midi)`,
+  then `track::instrument(&mut s, bass, Instrument::Subtractive)`.
+
 ### Changed
 
-- Audio Units with a `Param::choice` or `Param::toggle` pass `auval`: they
-  claimed to turn any value into text and did not. A choice of two is now
-  a list with its names, not a checkbox.
-
-- The limiter holds a peak's full reduction until the peak is out; it used
-  to start letting go one frame early (a change of a few thousandths of a
-  dB). Moving the de-esser's frequency no longer clears its filter.
-
+- `clip::add` is generic over `Into<clip::Content>` instead of
+  `Into<ClipSource>`. Everything that converted before still does.
 - `ui::plugin::editor` is a builder:
   `editor(host, editor_js!(), 420, 220)` becomes
   `editor(editor_js!()).size(420, 220).view(host)`, and
   `editor_resizable` becomes `.resizable(min, max)`.
-
 - `createRoot()` connects the hooks to the session by itself, and
   `superb-editor` puts the timers Hermes lacks in front of every native
   bundle: an app or an editor no longer imports
@@ -85,7 +124,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   do nothing more). `createRoot` takes options (`canvas`, `link`, `send`);
   a function still means `send`. `superb-editor --format` is gone:
   `--web` builds an ES module for a page.
-
 - The React renderer is part of `superb`: the `superb-ui` crate is now the
   `superb::ui` module behind three features. `ui-render` is the renderer
   alone (tree, layout, paint, input, offscreen PNG); `ui` adds the window,
@@ -102,6 +140,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `session::new` no longer fails when an earlier process with the same id
+  left its scratch folder behind; it takes the next free one.
+- The editor watcher `superb dev` starts (`bun run dev`) ends with it. It
+  used to stay running after the window closed.
+- `tsc` passes in a plugin's `ui/`: `@fantasycorp/superb` ships TypeScript
+  source and now brings the `react-reconciler` types it needs.
 - In the browser, React's commands (a Transport press, a fader drag) went
   nowhere: `mountBrowser` listened on `__superbCommand` while the
   components send on `__superbSend`.

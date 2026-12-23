@@ -18,7 +18,7 @@ fn main() -> Result<()> {
 
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let vocal = session::import_audio(&mut session, "/music/vocal.wav", None)?;   // audio/vocal.wav
-    clip::add(&mut session, vox, vocal.key, TimePosition::ZERO)?;
+    clip::add(&mut session, vox, &vocal, TimePosition::ZERO)?;
 
     session::tempo(&mut session, 100.0)?;
     session::tempo_change(&mut session, BeatPosition::new(16.0), Some(TempoChange::Step(120.0)))?;   // faster from bar 5
@@ -56,7 +56,7 @@ Run `cargo run --example new_session` for the same thing without a file on disk.
 | `open(folder, block_size) -> Session` | read it back, audio and plugin state included | — |
 | `save(session)` | write `memory.json`, any audio not on disk yet, and each plugin's state | — |
 | `layout(session) -> Layout` | paths in the folder: `memory()`, `state()`, `audio()`, `plugin_state(insert)`, `bounce(name)`, `stem_set(name)` | — |
-| `import_audio(session, file, Option<&Progress>) -> Imported` | decode a file into `audio/<name>.wav`; `clip::add` takes `.key`. A `Progress` counts its two steps and can cancel it | — |
+| `import_audio(session, file, Option<&Progress>) -> Imported` | decode a file into `audio/<name>.wav`; hand it to `clip::add`. A `Progress` counts its two steps and can cancel it | — |
 | `warnings(session) -> Vec<Warning>` | what to tell a person since last asked, oldest first: a missing audio file, unfinished recordings, a plugin that did not load, state that will not be saved | — |
 | `state_file(session, Option<path>)` | where mute, solo, arm and the playhead are kept; unset, they are not saved | — |
 | `tempo(session, bpm)` | the tempo at the start | drag |
@@ -102,8 +102,8 @@ Every signature, argument, error and undo step: [session reference](session.ref.
   ramp; `tempo` then moves where it begins. The click, MIDI clips and
   the grid follow; audio stays where it is.
 * The audio a session holds (`session.audio`) is keyed by `AudioKey`, a
-  path relative to the folder such as `audio/vocal.wav`. `import_audio`
-  and recordings hand keys back, `clip::add` takes one, and `&str`,
+  path relative to the folder such as `audio/vocal.wav`. `clip::add`
+  takes one, or what `import_audio` returned, or samples; and `&str`,
   `String` and `PathBuf` convert into one. `memory.json` saves it as the
   plain path it always was.
 * `import_audio` resamples to the session's rate on the way in. With the

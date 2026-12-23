@@ -120,16 +120,13 @@ use superb::primitives::{Result, SampleRate, TimePosition};
 use superb::{clip, session, track, transport};
 
 fn main() -> Result<()> {
-    let folder = std::env::temp_dir().join("demo");                    // a session is a folder
-    let _ = std::fs::remove_dir_all(&folder);                          // create never overwrites one
-    let mut session = session::create(&folder, SampleRate::HZ_48K, 256)?;
+    let mut session = session::new()?;                                 // a scratch folder; session::create names one
     let lead = track::add(&mut session, "lead", TrackKind::Audio)?;
 
-    // Audio lives in memory: a decoded file, or a buffer you made.
+    // A clip plays samples you made, an imported file, or notes.
     let mut tone = PlanarBuffer::new(2, 48_000);
     tone.fill(0.25);
-    session.audio.insert("audio/tone.wav", tone);
-    clip::add(&mut session, lead, "audio/tone.wav", TimePosition::ZERO)?;   // as long as the audio
+    clip::add(&mut session, lead, tone, TimePosition::ZERO)?;   // as long as the audio
     track::volume(&mut session, lead, -6.0)?;
 
     transport::start(&mut session)?;                                   // builds the mixer, starts playing

@@ -5,6 +5,7 @@
 //! cd examples/tauri/ui && bun run build && cd .. && cargo run
 
 use superb::prelude::*;
+use superb::sequence;
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut session = session::new()?;
@@ -15,7 +16,12 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     ] {
         let t = track::add(&mut session, name, TrackKind::Midi)?;
         track::instrument(&mut session, t, Instrument::Subtractive)?;
-        clip::write(&mut session, t, notes)?;
+        clip::add(
+            &mut session,
+            t,
+            sequence::notes(notes, 0.5)?,
+            TimePosition::ZERO,
+        )?;
         track::volume(&mut session, t, db)?;
     }
     if let Err(e) = devices::output(&mut session, None) {

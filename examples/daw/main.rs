@@ -5,16 +5,22 @@
 //! cargo run --example daw --features devices
 
 use superb::prelude::*;
+use superb::sequence;
 
 fn main() -> Result<()> {
     let mut set = session::new()?;
-    let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?;
-    clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1")?; // a MIDI clip the synth plays
+    let bass = track::add(&mut set, "Bass", TrackKind::Midi)?;
+    track::instrument(&mut set, bass, Instrument::Subtractive)?;
+    let riff = sequence::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5)?; // eighth notes
+    clip::add(&mut set, bass, riff, TimePosition::ZERO)?;
     insert::add(&mut set, bass, Effect::Compressor)?;
-    let keys = track::add_instrument(&mut set, "Keys", Instrument::Subtractive)?;
-    clip::write(&mut set, keys, "C4+Eb4+G4 - - - Bb3+D4+F4 - - -")?;
-    devices::output(&mut set, None)?; // the default sound card
 
+    let keys = track::add(&mut set, "Keys", TrackKind::Midi)?;
+    track::instrument(&mut set, keys, Instrument::Subtractive)?;
+    let chords = sequence::notes("C4+Eb4+G4 - - - Bb3+D4+F4 - - -", 0.5)?;
+    clip::add(&mut set, keys, chords, TimePosition::ZERO)?;
+
+    devices::output(&mut set, None)?; // the default sound card
     transport::looping(&mut set, true)?;
     transport::start(&mut set)?;
     println!("Playing. Press Enter to stop.");

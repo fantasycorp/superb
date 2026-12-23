@@ -259,10 +259,11 @@ pub(crate) fn write_audio(
     })
 }
 
-/// Writes every buffer a clip refers to that is not yet a file in `folder`.
 /// `audio/<stem>.wav`, or `audio/<stem> 2.wav` and on, that nothing uses
-/// yet in memory or on disk.
+/// yet in memory or on disk. A slash in `stem` (a track called
+/// `Kick/Snare`) becomes a dash, so the file stays directly in `audio/`.
 pub(crate) fn free_key(session: &Session, stem: &str) -> AudioKey {
+    let stem = stem.replace(['/', '\\'], "-");
     let mut n = 1;
     loop {
         let name = if n == 1 {
@@ -278,6 +279,7 @@ pub(crate) fn free_key(session: &Session, stem: &str) -> AudioKey {
     }
 }
 
+/// Writes every buffer a clip refers to that is not yet a file in `folder`.
 pub(crate) fn write_missing_audio(session: &Session, folder: &Path) -> Result<()> {
     let rate = session.memory.sample_rate();
     for track in session.memory.tracks() {
