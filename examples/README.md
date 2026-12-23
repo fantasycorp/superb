@@ -14,6 +14,7 @@ hardware is the point, and every example is registered in `Cargo.toml`, so
 | `plugins/subtractive` | `dsp`, `export_plugin!` | the website's plugin: a subtractive synth as a VST3, Audio Unit and CLAP instrument in one short file, its own `cdylib` crate | `superb bundle examples/plugins/subtractive` |
 | `plugins/drive` | `dsp::Effect`, `Fx`, `Smooth`, presets | a saturating drive written once as a `dsp::Effect` and exported in every format, its own `cdylib` crate | `superb bundle examples/plugins/drive` |
 | `plugins/compressor` | `dsp::Detector`, `GainCurve`, `Ballistics`, `Highpass`, `DryWet`, `Effect::METERS` | a bus compressor built from the dynamics parts, with a side chain, peak or RMS detection, a Mix knob, and a React editor that shows its gain reduction |
+| `plugins/arpeggiator` | `dsp::NoteEffect`, `NoteFx`, `HeldNotes`, `StepClock`, `NoteGate` | an arpeggiator that sends its notes to the host: rate, order, octaves and gate, on the song's grid, its own `cdylib` crate | `superb bundle examples/plugins/arpeggiator` |
 | `plugins/drive-ui` | `@fantasycorp/superb`, `superb::ui` | the drive with a React editor styled with Tailwind classes: knobs bound to parameters, presets, an output meter | `superb dev examples/plugins/drive-ui` |
 
 `superb` is the `crates/superb-cli` tool (`cargo install --path crates/superb-cli`); `bundle` builds, lays out, signs and loads each bundle back through Superb's VST3 and CLAP hosts, playing a chord or a tone through it.

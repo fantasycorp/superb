@@ -40,7 +40,14 @@ impl Source {
     }
 }
 
-/// `superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]`.
+/// What the new plugin is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Template {
+    Effect,
+    Instrument,
+    NoteEffect,
+}
+
 /// A display name as a crate name: lower case, words joined by `-`. None
 /// when it has no letters or starts with something else.
 fn package_name(shown: &str) -> Option<String> {
@@ -60,6 +67,8 @@ fn package_name(shown: &str) -> Option<String> {
         .then_some(out)
 }
 
+/// `superb plugin new NAME [--instrument | --note-effect] [--vendor NAME]
+/// [--superb-path PATH]`.
 pub fn run(opts: &Options) -> Result<()> {
     let name = opts
         .positional
@@ -84,7 +93,12 @@ pub fn run(opts: &Options) -> Result<()> {
         Some(path) => Source::Path(Path::new(path).canonicalize()?),
         None => Source::Registry,
     };
-    let instrument = opts.flag("--instrument");
+    let template = match (opts.flag("--instrument"), opts.flag("--note-effect")) {
+        (true, true) => return Err("--instrument or --note-effect, not both".into()),
+        (true, false) => Template::Instrument,
+        (false, true) => Template::NoteEffect,
+        (false, false) => Template::Effect,
+    };
     let vendor = opts.value("--vendor").unwrap_or("Your Company");
     let title = if shown == package {
         title_case(&package)
@@ -98,24 +112,24 @@ pub fn run(opts: &Options) -> Result<()> {
     std::fs::write(dir.join("Cargo.toml"), cargo_toml(&package, &source))?;
     std::fs::write(
         dir.join("src/lib.rs"),
-        lib_rs(&ty, &title, vendor, &lib, instrument),
+        lib_rs(&ty, &title, vendor, &lib, template),
     )?;
     std::fs::write(dir.join(".gitignore"), "/target\nnode_modules/\nui/dist/\n")?;
     // Every plugin gets a React editor in ui/.
     std::fs::create_dir_all(dir.join("ui"))?;
     std::fs::create_dir_all(dir.join("examples"))?;
-    std::fs::write(dir.join("examples/dev.rs"), dev_rs(&ty, &lib, instrument))?;
+    std::fs::write(dir.join("examples/dev.rs"), dev_rs(&ty, &lib))?;
     std::fs::write(dir.join("ui/package.json"), package_json(&package, &source))?;
     std::fs::write(dir.join("ui/tsconfig.json"), TSCONFIG)?;
-    std::fs::write(dir.join("ui/editor.tsx"), editor_tsx(instrument))?;
-    std::fs::write(dir.join("ui/params.gen.ts"), params_ts(instrument))?;
+    std::fs::write(dir.join("ui/editor.tsx"), editor_tsx(template))?;
+    std::fs::write(dir.join("ui/params.gen.ts"), params_ts(template))?;
     println!(
         "Made {} ({}).",
         dir.display(),
-        if instrument {
-            "an instrument"
-        } else {
-            "an effect"
+        match template {
+            Template::Effect => "an effect",
+            Template::Instrument => "an instrument",
+            Template::NoteEffect => "a note effect",
         }
     );
     println!("  cd {} && superb bundle", dir.display());
@@ -165,7 +179,7 @@ lto = "thin"
     )
 }
 
-fn lib_rs(ty: &str, title: &str, vendor: &str, lib: &str, instrument: bool) -> String {
+fn lib_rs(ty: &str, title: &str, vendor: &str, lib: &str, template: Template) -> String {
     let id = format!(
         "com.{}.{lib}",
         vendor
@@ -181,8 +195,8 @@ pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
         .view(host)
 }
 "#;
-    if instrument {
-        format!(
+    match template {
+        Template::Instrument => format!(
             r#"//! {title}: a synth. `superb bundle` builds VST3, Audio Unit and
 //! CLAP bundles; `superb install` puts them where DAWs look.
 
@@ -226,9 +240,71 @@ pub type {ty} = Poly<Voice1, 8>;
 export_plugin!({ty}, editor = editor);
 "#
         )
-        .replace("Voice1", &format!("{ty}Voice"))
-    } else {
-        format!(
+        .replace("Voice1", &format!("{ty}Voice")),
+        Template::NoteEffect => format!(
+            r#"//! {title}: a note effect. `superb bundle` builds VST3, Audio Unit and
+//! CLAP bundles; `superb install` puts them where DAWs look.
+
+use superb::dsp::*;
+
+/// Plays the keys that are down one at a time, low to high, in step with the
+/// host.
+#[derive(Default)]
+pub struct {ty}Notes {{
+    held: HeldNotes,
+    clock: StepClock,
+    gate: NoteGate,
+    position: usize,
+}}
+
+impl NoteEffect for {ty}Notes {{
+    const PARAMS: &'static [Param] = &[
+        Param::choice("Rate", &["1/4", "1/8", "1/16"], 2).id("rate"),
+        Param::new("Gate", 0.05, 1.0, 0.5).id("gate"),
+    ];
+    const PRESETS: &'static [Preset] = &[
+        Preset::new("Slow", &[("rate", 0.0), ("gate", 0.9)]),
+        Preset::new("Short", &[("gate", 0.2)]),
+    ];
+
+    fn info() -> Info {{
+        // Before you ship, give it Audio Unit codes nobody else uses (Logic
+        // knows it by them), say .au(*b"Acme", *b"tdrv").
+        Info::note_effect("{title}", "{id}").vendor("{vendor}")
+    }}
+
+    fn event(&mut self, event: Event, _: &Params, out: &mut NoteOutput) {{
+        let first = self.held.is_empty();
+        if !self.held.hear(&event) {{
+            out.send(event); // not a key: the mod wheel, pitch bend
+        }} else if first {{
+            self.position = 0;
+            self.clock.restart();
+        }}
+    }}
+
+    fn process(&mut self, frames: usize, p: &Params, out: &mut NoteOutput) {{
+        let [rate, gate] = p.values();
+        let beats = [1.0, 0.5, 0.25][rate as usize];
+        for step in self.clock.steps(beats, frames, p) {{
+            let keys = self.held.sorted();
+            if !keys.is_empty() {{
+                let note = keys[self.position % keys.len()];
+                self.gate.play(step.frame, note, step.frames * gate, out);
+                self.position += 1;
+            }}
+        }}
+        self.gate.run(frames, out);
+    }}
+}}
+
+/// The note effect as a plugin.
+pub type {ty} = NoteFx<{ty}Notes>;
+{editor}
+export_plugin!({ty}, editor = editor);
+"#
+        ),
+        Template::Effect => format!(
             r#"//! {title}: an effect. `superb bundle` builds VST3, Audio Unit and
 //! CLAP bundles; `superb install` puts them where DAWs look.
 
@@ -274,11 +350,11 @@ pub type {ty} = Fx<{ty}Effect>;
 {editor}
 export_plugin!({ty}, editor = editor);
 "#
-        )
+        ),
     }
 }
 
-fn dev_rs(ty: &str, lib: &str, _instrument: bool) -> String {
+fn dev_rs(ty: &str, lib: &str) -> String {
     format!(
         r#"//! `superb dev`: the editor in its own window, playing nothing,
 //! reloading whenever `superb dev` rebuilds `ui/dist/editor.js`.
@@ -328,16 +404,27 @@ const TSCONFIG: &str = r#"{
 }
 "#;
 
-fn editor_tsx(instrument: bool) -> String {
-    let knobs = if instrument {
-        "<Knob param={params.cutoff} />\n            <Knob param={params.release} />"
-    } else {
-        "<Knob param={params.drive} />\n            <Knob param={params.output} />"
+fn editor_tsx(template: Template) -> String {
+    let knobs = match template {
+        Template::Instrument => {
+            "<Knob param={params.cutoff} />\n            <Knob param={params.release} />"
+        }
+        Template::NoteEffect => {
+            "<ParamControl param={params.rate} />\n            <Knob param={params.gate} />"
+        }
+        Template::Effect => {
+            "<Knob param={params.drive} />\n            <Knob param={params.output} />"
+        }
+    };
+    // A note effect makes no sound to meter.
+    let (names, meter) = match template {
+        Template::NoteEffect => ("Knob, ParamControl", ""),
+        _ => ("Knob, Meter", "\n          <Meter className=\"h-28\" />"),
     };
     format!(
         r#"// The plugin's editor: React, styled with Tailwind classes, drawn natively
 // inside the DAW's window. `superb dev` reloads it on save.
-import {{ createRoot, Knob, Meter, PluginError, Presets, Text, ThemeProvider, themes, usePlugin, View }} from "@fantasycorp/superb";
+import {{ createRoot, {names}, PluginError, Presets, Text, ThemeProvider, themes, usePlugin, View }} from "@fantasycorp/superb";
 import {{ params }} from "./params.gen";
 
 function Editor() {{
@@ -352,8 +439,7 @@ function Editor() {{
         <View className="flex-1 flex-row items-center justify-between px-2">
           <View className="flex-row gap-6">
             {knobs}
-          </View>
-          <Meter className="h-28" />
+          </View>{meter}
         </View>
         <PluginError />
       </View>
@@ -366,11 +452,17 @@ createRoot().render(<Editor />);
     )
 }
 
-fn params_ts(instrument: bool) -> String {
-    let body = if instrument {
+fn params_ts(template: Template) -> String {
+    let body = match template {
+        Template::Instrument => {
         "  cutoff: { index: 0, name: \"Cutoff\", min: 20, max: 20000, default: 1200, unit: \"Hz\", steps: 0, labels: [] },\n  release: { index: 1, name: \"Release\", min: 1, max: 5000, default: 250, unit: \"ms\", steps: 0, labels: [] },\n"
-    } else {
+        }
+        Template::NoteEffect => {
+            "  rate: { index: 0, name: \"Rate\", min: 0, max: 2, default: 2, unit: \"\", steps: 2, labels: [\"1/4\", \"1/8\", \"1/16\"] },\n  gate: { index: 1, name: \"Gate\", min: 0.05, max: 1, default: 0.5, unit: \"\", steps: 0, labels: [] },\n"
+        }
+        Template::Effect => {
         "  drive: { index: 0, name: \"Drive\", min: 0, max: 36, default: 12, unit: \"dB\", steps: 0, labels: [] },\n  output: { index: 1, name: \"Output\", min: -24, max: 6, default: -3, unit: \"dB\", steps: 0, labels: [] },\n"
+        }
     };
     format!(
         "// Generated by superb from the plugin's PARAMS. Do not edit:\n\
@@ -409,9 +501,18 @@ mod tests {
         assert!(toml.contains("\"clap-export\", \"ui\"]"));
         assert!(!toml.contains("superb-ui"));
         assert!(toml.contains("crate-type = [\"cdylib\", \"lib\"]"));
-        let rs = lib_rs("Drive", "Drive", "Acme Audio", "drive", false);
+        let rs = lib_rs("Drive", "Drive", "Acme Audio", "drive", Template::Effect);
         assert!(rs.contains("export_plugin!(Drive, editor = editor);"));
         assert!(rs.contains("\"com.acmeaudio.drive\""));
+    }
+
+    #[test]
+    fn a_new_note_effect_has_no_meter_and_exports_as_one() {
+        let rs = lib_rs("Arp", "Arp", "Acme", "arp", Template::NoteEffect);
+        assert!(rs.contains("Info::note_effect(\"Arp\", \"com.acme.arp\")"));
+        assert!(rs.contains("pub type Arp = NoteFx<ArpNotes>;"));
+        assert!(!editor_tsx(Template::NoteEffect).contains("Meter"));
+        assert!(editor_tsx(Template::Effect).contains("<Meter className"));
     }
 
     #[test]

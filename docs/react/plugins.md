@@ -28,7 +28,8 @@ superb bundle    # Tape Drive.vst3, .component and .clap in target/bundles
 superb install   # copies them where hosts look, then runs auval
 ```
 
-`--instrument` makes a synth instead of an effect. `--vendor` is the maker
+`--instrument` makes a synth instead of an effect, and `--note-effect` an
+arpeggiator that sends notes. `--vendor` is the maker
 name DAWs show and group the plugin under (and the start of its id,
 `com.acmeaudio.tape_drive`); leave it out and it is "Your Company", to
 change before you ship.
@@ -138,6 +139,60 @@ To key it from a side chain, set `Effect::SIDECHAIN` and give the detector
 the side chain's samples. `examples/plugins/compressor` is a whole plugin
 made this way, and the docs of `Lookahead` have a whole limiter.
 
+### Sending notes: an arpeggiator
+
+A note effect takes notes and sends notes. Write a `NoteEffect` and export
+it as `NoteFx<YourType>`; `Info::note_effect` names it.
+
+| part | what it does |
+|---|---|
+| `HeldNotes` | the keys that are down, in the order played (`played`) and from low to high (`sorted`) |
+| `StepClock` | the steps that fall in this stretch of the block, on the host's own grid while it plays, through tempo changes, seeks and loops; it runs on by itself while the host is stopped |
+| `NoteGate` | plays a note for a number of frames and ends it on time, however many blocks later |
+| `NoteOutput` | where the notes go: note-ons, note-offs, controllers, pitch bend and pressure, each at its frame |
+
+```rust,ignore
+impl NoteEffect for Arp {
+    // Each incoming event, at its frame.
+    fn event(&mut self, event: Event, _: &Params, out: &mut NoteOutput) {
+        if !self.held.hear(&event) {
+            out.send(event); // not a key: the mod wheel, pitch bend
+        }
+    }
+
+    // The frames up to the next event.
+    fn process(&mut self, frames: usize, p: &Params, out: &mut NoteOutput) {
+        for step in self.clock.steps(0.25, frames, p) { // sixteenths
+            let keys = self.held.sorted();
+            if !keys.is_empty() {
+                let note = keys[self.position % keys.len()];
+                self.gate.play(step.frame, note, step.frames * 0.5, out);
+                self.position += 1;
+            }
+        }
+        self.gate.run(frames, out);
+    }
+}
+```
+
+No note is left hanging. `NoteOutput` keeps track of what is sounding and
+always has room for its note-offs, and everything ends when the host resets
+the plugin, bypasses the Audio Unit, sends "all notes off", or the plugin
+panics. When the host stops, the notes sent from `process` end; those sent
+from `event` wait for their key. `examples/plugins/arpeggiator` is a whole
+plugin made this way.
+
+An instrument or an effect can send notes too: implement `Processor`'s
+`note_output` and `process_notes`.
+
+Where hosts put one:
+
+- **Audio Unit**: a MIDI effect (`aumi`), in Logic's MIDI FX slot.
+- **CLAP**: a note effect, with a note input, a note output and no audio.
+- **VST3** has no such category. It is listed as an instrument with a
+  silent audio output, on a track of its own; send that track's MIDI to the
+  instrument that should play.
+
 ### Showing gain reduction
 
 An effect names the values its editor can show as meters, and says where
@@ -237,7 +292,7 @@ draws and which variants work.
 `superb dev` runs `superb-editor dev` (rebuilds `ui/dist/editor.js`
 on save) and opens the editor in a window of its own with a test signal
 playing through the plugin: a tone through an effect, an arpeggio through
-an instrument. Each rebuild reloads the editor in place.
+an instrument or a note effect. Each rebuild reloads the editor in place.
 
 A change to the Rust (`src/`, `examples/`, `Cargo.toml`, `build.rs`) builds
 the plugin again, writes `params.gen.ts` from its `PARAMS` and opens the
@@ -263,7 +318,8 @@ copy, which is bytecode (see Shipping).
 
 `superb bundle` builds a release, makes each format's bundle, copies
 Hermes into it, signs it, then loads each bundle back through Superb's own
-VST3 and CLAP hosts and plays audio through it.
+VST3 and CLAP hosts and plays audio through it. (A note effect is run, but
+the notes it sends are not checked.)
 
 A release build ships the editor as Hermes bytecode: `superb bundle`
 compiles `ui/dist/editor.js` to `ui/dist/editor.hbc` with `hermesc` (built
@@ -305,4 +361,5 @@ under 1 MB without one.
 | CLAP | Bitwig, Reaper, Studio One | macOS, Windows, Linux |
 
 Not yet: AUv3 (needed for iOS and Logic on iPad), AAX (Pro Tools, which
-needs Avid's SDK and signing), Windows installers.
+needs Avid's SDK and signing), Windows installers. A Superb session does not
+take the notes a plugin sends yet, so a note effect has no place in one.

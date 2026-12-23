@@ -22,7 +22,7 @@ vendor: string,
  */
 version: string, 
 /**
- * `"effect"` or `"instrument"`.
+ * `"effect"`, `"instrument"` or `"note-effect"`.
  */
 kind: string, 
 /**

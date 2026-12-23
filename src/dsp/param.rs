@@ -352,6 +352,41 @@ impl Transport {
     pub fn frames_per_beat(&self, rate: f32) -> f32 {
         (f64::from(rate) * 60.0 / self.tempo.max(1.0)) as f32
     }
+
+    /// How far the song moves in one frame at `rate`, in quarter notes.
+    pub(crate) fn beats_per_frame(&self, rate: f32) -> f64 {
+        self.tempo.max(1.0) / 60.0 / f64::from(rate.max(1.0))
+    }
+
+    /// The loop's end, when playing from `beat` to `end` crosses it.
+    pub(crate) fn loop_end_within(&self, beat: f64, end: f64) -> Option<f64> {
+        let loops = self.playing && self.looping && self.loop_end > self.loop_start;
+        // A stretch longer than the whole loop would wrap twice; the second
+        // time is let go.
+        (loops && beat < self.loop_end && end >= self.loop_end).then_some(self.loop_end)
+    }
+
+    /// Where the song is `frames` later at the same tempo, around the loop
+    /// if there is one. The same place while stopped.
+    pub(crate) fn after(mut self, frames: usize, rate: f32) -> Self {
+        if !self.playing || frames == 0 {
+            return self;
+        }
+        let end = self.beat + frames as f64 * self.beats_per_frame(rate);
+        match self.loop_end_within(self.beat, end) {
+            Some(loop_end) => {
+                let length = loop_end - self.loop_start;
+                self.beat = self.loop_start + (end - loop_end);
+                self.bar_start -= length;
+            }
+            None => self.beat = end,
+        }
+        let bar = f64::from(self.numerator) * 4.0 / f64::from(self.denominator.max(1));
+        if bar > 0.0 && self.beat >= self.bar_start + bar {
+            self.bar_start += ((self.beat - self.bar_start) / bar).floor() * bar;
+        }
+        self
+    }
 }
 
 /// The last value of every MIDI controller on every channel, 0..1 (pitch

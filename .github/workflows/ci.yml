@@ -111,6 +111,7 @@ jobs:
             .
             examples/plugins/drive
             examples/plugins/compressor
+            examples/plugins/arpeggiator
             examples/plugins/subtractive
             examples/plugins/drive-ui
       - uses: oven-sh/setup-bun@v2
@@ -138,6 +139,10 @@ jobs:
           # A plugin with an editor links Hermes, as `superb dev` has it.
           export DYLD_FALLBACK_LIBRARY_PATH="$HOME/.superb/hermes/build/lib:$HOME/.superb/hermes/build/jsi"
           (cd examples/plugins/compressor && cargo test)
+      - name: Bundle arpeggiator (a note effect)
+        run: |
+          superb bundle examples/plugins/arpeggiator
+          (cd examples/plugins/arpeggiator && cargo test)
       - name: Bundle subtractive
         run: superb bundle examples/plugins/subtractive
       - name: Bundle drive-ui (React editor)
@@ -159,6 +164,7 @@ jobs:
         run: |
           superb install examples/plugins/drive --format au --no-check
           superb install examples/plugins/compressor --format au --no-check
+          superb install examples/plugins/arpeggiator --format au --no-check
           superb install examples/plugins/subtractive --format au --no-check
 
   tauri:
