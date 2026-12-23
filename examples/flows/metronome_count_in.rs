@@ -25,10 +25,8 @@ use superb::{metronome, record, session, track, transport};
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
     let block = 256;
-    let folder = std::env::temp_dir().join("metronome_count_in.superb");
-    let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
-    let mut session = session::create(&folder, rate, block)?;
-    // 120 bpm (a beat is 0.5 s). vox armed.
+    let mut session = session::new()?; // a scratch folder, 48 kHz, 256-frame blocks
+                                       // 120 bpm (a beat is 0.5 s). vox armed.
     session::tempo(&mut session, 120.0)?;
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     track::arm(&mut session, vox, true)?;

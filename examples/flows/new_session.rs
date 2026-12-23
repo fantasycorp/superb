@@ -44,12 +44,11 @@ fn main() -> Result<()> {
             *s = 0.3 * (t * 220.0 * core::f32::consts::TAU).sin();
         }
     }
-    session.audio.insert("audio/vox-1.wav", tone);
     // Clip at 0.5 s, named "vox-1".
     let clip = clip::add(
         &mut session,
         vox,
-        "audio/vox-1.wav",
+        tone,
         TimePosition::from_seconds(0.5, rate),
     )?;
 

@@ -9,12 +9,14 @@
 //!
 //! ```
 //! use superb::prelude::*;
+//! use superb::sequence;
 //! use superb::state::geometry::{Arrangement, Hit, Point};
 //! use superb::state::{Selection, Transport};
 //!
 //! let mut set = session::new()?;
-//! let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?;
-//! clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1")?;
+//! let bass = track::add(&mut set, "Bass", TrackKind::Midi)?;
+//! track::instrument(&mut set, bass, Instrument::Subtractive)?;
+//! clip::add(&mut set, bass, sequence::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5)?, TimePosition::ZERO)?;
 //!
 //! let lanes = Arrangement::default(); // 28 px a beat, 58 px a row, 170 px of headers
 //! let mut selection = Selection::default();

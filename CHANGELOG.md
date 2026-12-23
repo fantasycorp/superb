@@ -9,10 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `MidiNote::new(beat, length, note)`: velocity 100, channel 0.
+- `superb::sequence`, a module beside the flows for writing notes:
+  `sequence::notes("C2 . Eb2+G2 - Bb1", 0.5)` returns the `MidiNote`s
+  `clip::add` takes. It knows no session, and the prelude leaves it out.
+- `clip::add` takes samples: a `PlanarBuffer` made in code, or what
+  `export::bounce` returned (bounce in place). The session keeps them as
+  `audio/<track name>.wav`, written by `session::save`. It also takes what
+  `session::import_audio` returned (`&take`), without `.key`.
+  `clip::Content` is the type behind it.
+- `MidiNote::new(beat, length, note)`: velocity 100, channel 0. The prelude
+  has `PlanarBuffer`.
 - `superb dev` follows the Rust too: a change builds the plugin again,
   writes `params.gen.ts` from its `PARAMS` and opens the window anew. A
   build that fails leaves the window as it was.
+
 - `superb::ui::app(app_js!()).title("My DAW").size(1100, 720).run(session)`:
   a session in a native window drawn by a React app. It runs the app in
   Hermes, connects it to the session through `superb::bridge`, draws the
@@ -52,8 +62,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ui::hermes::Engine::eval_bytecode` runs bytecode, and
   `ui::Bundle` holds a `Code` (`Source` or `Bytecode`).
 
+### Removed
+
+- `clip::notes` and `clip::write`. Notes as text are `sequence::notes`:
+  `clip::write(&mut s, bass, "C2 . G2")` becomes `clip::add(&mut s, bass,
+  sequence::notes("C2 . G2", 0.5)?, TimePosition::ZERO)`.
+- `track::add_instrument`: `track::add(&mut s, "Bass", TrackKind::Midi)`,
+  then `track::instrument(&mut s, bass, Instrument::Subtractive)`.
+
 ### Changed
 
+- `clip::add` is generic over `Into<clip::Content>` instead of
+  `Into<ClipSource>`. Everything that converted before still does.
 - `ui::plugin::editor` is a builder:
   `editor(host, editor_js!(), 420, 220)` becomes
   `editor(editor_js!()).size(420, 220).view(host)`, and

@@ -11,7 +11,7 @@ use superb::primitives::plugins::PluginParamId;
 use superb::primitives::realtime::{assert_no_alloc, CountingAllocator};
 use superb::primitives::session::{Instrument, TrackKind};
 use superb::primitives::{SampleRate, TimePosition};
-use superb::{clip, insert, plugin, session, track, transport};
+use superb::{clip, insert, plugin, sequence, session, track, transport};
 
 #[global_allocator]
 static ALLOC: CountingAllocator = CountingAllocator::system();
@@ -111,7 +111,7 @@ fn an_instrument_of_your_own_plays_a_tracks_notes() -> superb::primitives::Resul
     clip::add(
         &mut session,
         lead,
-        clip::notes("A3 C4", 0.5)?,
+        sequence::notes("A3 C4", 0.5)?,
         TimePosition::ZERO,
     )?;
     transport::start(&mut session)?;

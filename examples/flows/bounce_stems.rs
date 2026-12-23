@@ -59,23 +59,15 @@ fn main() -> Result<()> {
     let music = track::add(&mut session, "music", TrackKind::Audio)?;
     let beds = track::add(&mut session, "beds", TrackKind::Bus)?;
     track::route(&mut session, music, Some(beds))?;
-    for (name, hz, level) in [
-        ("host", 180.0, 0.4),
-        ("guest", 240.0, 0.3),
-        ("music", 440.0, 0.2),
+    let half = TimePosition::from_seconds(0.5, rate);
+    for (track, hz, level, at) in [
+        (host, 180.0, 0.4, TimePosition::ZERO),
+        (guest, 240.0, 0.3, half),
+        (music, 440.0, 0.2, TimePosition::ZERO),
     ] {
-        let frames = rate.hz() as usize; // a second each
-        let tone = PlanarBuffer::sine(hz, level, rate, frames);
-        session.audio.insert(format!("audio/{name}.wav"), tone);
+        let tone = PlanarBuffer::sine(hz, level, rate, rate.hz() as usize); // a second each
+        clip::add(&mut session, track, tone, at)?;
     }
-    clip::add(&mut session, host, "audio/host.wav", TimePosition::ZERO)?;
-    clip::add(
-        &mut session,
-        guest,
-        "audio/guest.wav",
-        TimePosition::from_seconds(0.5, rate),
-    )?;
-    clip::add(&mut session, music, "audio/music.wav", TimePosition::ZERO)?;
 
     // Mix to bounces/rough mix.wav. Stem set "final".
     let rough = layout.bounce("rough mix");

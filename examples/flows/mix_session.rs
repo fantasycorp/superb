@@ -36,18 +36,15 @@ fn level(session: &mut Session) -> Result<f32> {
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("mix_session.superb");
-    let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
-    let mut session = session::create(&folder, rate, 128)?;
+    let mut session = session::new()?; // a scratch folder, 48 kHz
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let gtr = track::add(&mut session, "gtr", TrackKind::Audio)?;
 
     // 4 s of DC 0.25 on both tracks. Balance pan so centre is unity.
     let mut tone = PlanarBuffer::new(2, rate.hz() as usize * 4);
     tone.fill(0.25);
-    session.audio.insert("audio/tone.wav", tone);
     for t in [vox, gtr] {
-        clip::add(&mut session, t, "audio/tone.wav", TimePosition::ZERO)?;
+        clip::add(&mut session, t, tone.clone(), TimePosition::ZERO)?;
     }
     transport::start(&mut session)?;
     for (_, strip) in &session.mixer.strips {

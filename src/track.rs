@@ -25,8 +25,7 @@
 //! let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 //! let mut tone = PlanarBuffer::new(2, 4_000);
 //! tone.fill(0.5);
-//! session.audio.insert("audio/tone.wav", tone);
-//! superb::clip::add(&mut session, vox, "audio/tone.wav", TimePosition::ZERO)?;
+//! superb::clip::add(&mut session, vox, tone, TimePosition::ZERO)?;
 //! assert!(track::peak(&session, vox).is_none());
 //! transport::start(&mut session)?;
 //! session::steps::render_blocks(&mut session, 4)?;
@@ -57,24 +56,6 @@ pub fn add(session: &mut Session, name: &str, kind: TrackKind) -> Result<TrackId
     Ok(id)
 }
 
-/// Adds a MIDI track played by `source`: [`add`] then [`instrument()`].
-/// Two undo steps.
-///
-/// ```
-/// use superb::prelude::*;
-///
-/// let mut set = session::new()?;
-/// let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?;
-/// assert_eq!(set.memory.track(bass)?.instrument(), Some(&Instrument::Subtractive));
-/// let _ = std::fs::remove_dir_all(&set.folder);
-/// # Ok::<(), SuperbError>(())
-/// ```
-pub fn add_instrument(session: &mut Session, name: &str, source: Instrument) -> Result<TrackId> {
-    let id = add(session, name, TrackKind::Midi)?;
-    instrument(session, id, source)?;
-    Ok(id)
-}
-
 /// Gives a MIDI track an instrument, the source that plays its notes, or
 /// takes it away with `None`. One undo step; rebuilds the mixer.
 ///
@@ -89,19 +70,18 @@ pub fn add_instrument(session: &mut Session, name: &str, source: Instrument) -> 
 /// a track the instrument it already has changes nothing.
 ///
 /// ```
-/// use superb::primitives::session::{Instrument, MidiNote, TrackKind};
-/// use superb::primitives::{SampleRate, TimePosition};
-/// use superb::{clip, session, track, transport};
+/// use superb::primitives::session::{Instrument, TrackKind};
+/// use superb::primitives::TimePosition;
+/// use superb::{clip, sequence, session, track, transport};
 ///
-/// let folder = std::env::temp_dir().join(format!("superb-instrument-{}", std::process::id()));
-/// let mut session = session::create(&folder, SampleRate::HZ_48K, 256)?;
+/// let mut session = session::new()?;
 /// let bass = track::add(&mut session, "bass", TrackKind::Midi)?;
 /// track::instrument(&mut session, bass, Instrument::Subtractive)?;
-/// clip::add(&mut session, bass, clip::notes("A2 C3 E3", 0.5)?, TimePosition::ZERO)?;
+/// clip::add(&mut session, bass, sequence::notes("A2 C3 E3", 0.5)?, TimePosition::ZERO)?;
 /// transport::start(&mut session)?;
 /// let heard = session::steps::render_blocks(&mut session, 8)?;
 /// assert!(heard.peak() > 0.05);
-/// let _ = std::fs::remove_dir_all(&folder);
+/// let _ = std::fs::remove_dir_all(&session.folder);
 /// # Ok::<(), superb::primitives::SuperbError>(())
 /// ```
 ///
@@ -763,9 +743,9 @@ mod plugin_instrument_tests {
     use crate::primitives::plugins::vst3;
     use crate::primitives::realtime::spsc;
     use crate::primitives::session::PluginRef;
-    use crate::primitives::SampleRate;
+    use crate::primitives::{SampleRate, TimePosition};
     use crate::session::steps::render_blocks;
-    use crate::{clip, session, transport};
+    use crate::{clip, sequence, session, transport};
 
     /// The exported `Sub` synth, hosted back as a track's instrument.
     fn sub() -> PluginRef {
@@ -778,7 +758,8 @@ mod plugin_instrument_tests {
         let mut set =
             session::create(session::scratch("fx-as-synth"), SampleRate::HZ_48K, 256).unwrap();
         let gain = PluginRef::from(&vst3::descriptors(vst3::test_bundle::bundle()).unwrap()[0]);
-        let err = add_instrument(&mut set, "Gain", Instrument::Plugin(gain)).unwrap_err();
+        let track = add(&mut set, "Gain", TrackKind::Midi).unwrap();
+        let err = instrument(&mut set, track, Instrument::Plugin(gain)).unwrap_err();
         assert!(err.to_string().contains("not an instrument"), "{err}");
         let _ = std::fs::remove_dir_all(&set.folder);
     }
@@ -791,8 +772,15 @@ mod plugin_instrument_tests {
     fn the_exported_synth_plays_a_clip_as_a_hosted_instrument() {
         let folder = session::scratch("hosted-sub");
         let mut set = session::create(&folder, SampleRate::HZ_48K, 256).unwrap();
-        let keys = add_instrument(&mut set, "Sub", Instrument::Plugin(sub())).unwrap();
-        clip::write(&mut set, keys, "C4+E4+G4 - - -").unwrap();
+        let keys = add(&mut set, "Sub", TrackKind::Midi).unwrap();
+        instrument(&mut set, keys, Instrument::Plugin(sub())).unwrap();
+        clip::add(
+            &mut set,
+            keys,
+            sequence::notes("C4+E4+G4 - - -", 0.5).unwrap(),
+            TimePosition::ZERO,
+        )
+        .unwrap();
         transport::start(&mut set).unwrap();
         let heard = render_blocks(&mut set, 40).unwrap();
         assert!(heard.peak() > 0.05, "the chord sounds: {}", heard.peak());
@@ -837,7 +825,8 @@ mod plugin_instrument_tests {
     #[test]
     fn the_device_view_shows_and_sets_a_hosted_instruments_controls() {
         let mut set = session::new().unwrap();
-        let keys = add_instrument(&mut set, "Sub", Instrument::Plugin(sub())).unwrap();
+        let keys = add(&mut set, "Sub", TrackKind::Midi).unwrap();
+        instrument(&mut set, keys, Instrument::Plugin(sub())).unwrap();
         let devices = crate::state::devices(&mut set, keys).unwrap();
         let labels: Vec<&str> = devices[0]
             .controls
@@ -857,7 +846,8 @@ mod plugin_instrument_tests {
     fn a_hosted_instrument_plays_live_midi_while_its_track_monitors() {
         let folder = session::scratch("hosted-sub-live");
         let mut set = session::create(&folder, SampleRate::HZ_48K, 256).unwrap();
-        let keys = add_instrument(&mut set, "Sub", Instrument::Plugin(sub())).unwrap();
+        let keys = add(&mut set, "Sub", TrackKind::Midi).unwrap();
+        instrument(&mut set, keys, Instrument::Plugin(sub())).unwrap();
         monitor(&mut set, keys, true).unwrap();
         render_blocks(&mut set, 4).unwrap();
         let (mut tx, rx) = spsc::channel(16);
@@ -884,7 +874,8 @@ mod plugin_instrument_tests {
     fn changing_and_undoing_a_plugin_instrument_keeps_its_state() {
         let folder = session::scratch("hosted-sub-swap");
         let mut set = session::create(&folder, SampleRate::HZ_48K, 256).unwrap();
-        let keys = add_instrument(&mut set, "Sub", Instrument::Plugin(sub())).unwrap();
+        let keys = add(&mut set, "Sub", TrackKind::Midi).unwrap();
+        instrument(&mut set, keys, Instrument::Plugin(sub())).unwrap();
         render_blocks(&mut set, 2).unwrap();
         let params = instrument_plugin_params(&mut set, keys).unwrap();
         let release = id_of(&params, "Release");

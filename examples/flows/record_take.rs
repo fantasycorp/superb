@@ -26,9 +26,7 @@ use superb::{record, session, track, transport};
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
     let block = 256;
-    let folder = std::env::temp_dir().join("record_take.superb");
-    let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
-    let mut session = session::create(&folder, rate, block)?;
+    let mut session = session::new()?; // a scratch folder, 48 kHz, 256-frame blocks
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let _bed = track::add(&mut session, "bed", TrackKind::Audio)?;
 
@@ -98,7 +96,7 @@ fn main() -> Result<()> {
     println!("heard while recording: peak {monitored:.3} on the vox strip");
 
     let clips = record::stop(&mut session)?;
-    if let Ok(entries) = std::fs::read_dir(folder.join("audio")) {
+    if let Ok(entries) = std::fs::read_dir(session::layout(&session).audio()) {
         for entry in entries.flatten() {
             let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
             println!("written {} ({bytes} bytes)", entry.path().display());

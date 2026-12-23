@@ -30,9 +30,7 @@ use superb::{clip, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("export_session.superb");
-    let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?; // a scratch folder, 48 kHz
     let lead = track::add(&mut session, "lead", TrackKind::Audio)?;
     let pad = track::add(&mut session, "pad", TrackKind::Audio)?;
 
@@ -49,15 +47,8 @@ fn main() -> Result<()> {
             b.channel_mut(ch)[i] = sb;
         }
     }
-    session.audio.insert("audio/a.wav", a);
-    session.audio.insert("audio/b.wav", b);
-    clip::add(&mut session, lead, "audio/a.wav", TimePosition::ZERO)?;
-    clip::add(
-        &mut session,
-        pad,
-        "audio/b.wav",
-        TimePosition::from_seconds(0.5, rate),
-    )?;
+    clip::add(&mut session, lead, a, TimePosition::ZERO)?;
+    clip::add(&mut session, pad, b, TimePosition::from_seconds(0.5, rate))?;
     track::volume(&mut session, pad, -6.0)?;
     track::pan(&mut session, lead, 0.3)?;
 

@@ -2,25 +2,26 @@
 //!
 //! The flow modules (`session`, `track`, `clip`, ...), the types their
 //! calls take (`TrackKind`, `Effect`, `Instrument`, `SampleRate`,
-//! `TimePosition`, ...), `Result`, and `std::env::temp_dir` for a scratch
+//! `TimePosition`, `PlanarBuffer`, ...), `Result`, and `std::env::temp_dir` for a scratch
 //! session folder.
 //!
 //! ```
 //! use superb::prelude::*;
+//! use superb::sequence;
 //!
-//! let folder = temp_dir().join(format!("superb-prelude-{}", std::process::id()));
-//! let mut set = session::create(&folder, SampleRate::HZ_48K, 256)?;
+//! let mut set = session::new()?;
 //! session::tempo(&mut set, 124.0)?;
 //! let bass = track::add(&mut set, "Bass", TrackKind::Midi)?;
 //! track::instrument(&mut set, bass, Instrument::Subtractive)?;
-//! clip::add(&mut set, bass, clip::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5)?, TimePosition::ZERO)?;
+//! clip::add(&mut set, bass, sequence::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5)?, TimePosition::ZERO)?;
 //! insert::add(&mut set, bass, Effect::Compressor)?;
 //! transport::start(&mut set)?;
 //! assert!(session::steps::render_blocks(&mut set, 16)?.peak() > 0.05);
-//! # let _ = std::fs::remove_dir_all(&folder);
+//! # let _ = std::fs::remove_dir_all(&set.folder);
 //! # Ok::<(), SuperbError>(())
 //! ```
 
+pub use crate::primitives::buffers::PlanarBuffer;
 pub use crate::primitives::session::{Effect, Instrument, MidiNote, TrackKind};
 pub use crate::primitives::{
     BeatPosition, ClipId, Result, SampleRate, SuperbError, TimeDuration, TimePosition, TrackId,
@@ -36,6 +37,7 @@ pub use crate::state;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sequence;
 
     /// The website's DAW example, without the window and the sound card.
     #[test]
@@ -48,7 +50,7 @@ mod tests {
         clip::add(
             &mut set,
             bass,
-            clip::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5).unwrap(),
+            sequence::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5).unwrap(),
             TimePosition::ZERO,
         )
         .unwrap();
@@ -58,7 +60,7 @@ mod tests {
         clip::add(
             &mut set,
             keys,
-            clip::notes("C4+Eb4+G4 . Bb3+D4+F4 .", 1.0).unwrap(),
+            sequence::notes("C4+Eb4+G4 . Bb3+D4+F4 .", 1.0).unwrap(),
             TimePosition::ZERO,
         )
         .unwrap();
@@ -111,7 +113,7 @@ mod tests {
         clip::add(
             &mut set,
             keys,
-            clip::notes("C3", 64.0).unwrap(),
+            sequence::notes("C3", 64.0).unwrap(),
             TimePosition::ZERO,
         )
         .unwrap();
@@ -165,7 +167,7 @@ mod tests {
         let mut set = session::create(&folder, SampleRate::HZ_48K, 256).unwrap();
         let bass = track::add(&mut set, "Bass", TrackKind::Midi).unwrap();
         track::instrument(&mut set, bass, Instrument::Subtractive).unwrap();
-        let held = clip::notes("A2 - - - - - - -", 1.0).unwrap();
+        let held = sequence::notes("A2 - - - - - - -", 1.0).unwrap();
         clip::add(&mut set, bass, held, TimePosition::ZERO).unwrap();
         let params = track::instrument_params(&set, bass).unwrap();
         let cutoff = params.iter().position(|p| p.name == "Cutoff").unwrap() as u32;

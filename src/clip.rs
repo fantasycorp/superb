@@ -1,9 +1,9 @@
 //! Clips: put audio or MIDI on a track, move, trim and split it, shape it,
 //! archive it.
 //!
-//! A clip is a region placed on a track. It plays audio the session holds
-//! in memory, named by the key it was stored under, or MIDI notes. [`add`]
-//! works out which from what you hand it and how long the clip is: the
+//! A clip is a region placed on a track. It plays audio or MIDI notes.
+//! [`add`] works out which from what you hand it (an imported file,
+//! samples you made or bounced, notes) and how long the clip is: the
 //! length of the audio, or the end of the last note. [`move_to`], [`trim`]
 //! and [`split`] place its edges, [`gain`], [`fade_in`] and [`fade_out`]
 //! shape it, [`mute`] silences it as state. Nothing here deletes:
@@ -18,61 +18,106 @@
 //! ```
 //! use superb::primitives::buffers::PlanarBuffer;
 //! use superb::primitives::session::TrackKind;
-//! use superb::primitives::{SampleRate, TimePosition};
+//! use superb::primitives::TimePosition;
 //! use superb::{clip, session, track};
 //!
-//! let folder = std::env::temp_dir().join(format!("superb-clip-example-{}", std::process::id()));
-//! let mut session = session::create(&folder, SampleRate::HZ_48K, 64)?;
+//! let mut session = session::new()?;
 //! let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
-//! session
-//!     .audio
-//!     .insert("audio/vox 1.wav", PlanarBuffer::new(2, 480));
-//! let id = clip::add(
-//!     &mut session,
-//!     vox,
-//!     "audio/vox 1.wav",
-//!     TimePosition::from_samples(100),
-//! )?;
+//! let samples = PlanarBuffer::new(2, 480);
+//! let id = clip::add(&mut session, vox, samples, TimePosition::from_samples(100))?;
 //! let placed = session.memory.clip(id).unwrap();
-//! assert_eq!(placed.name, "vox 1");
+//! assert_eq!(placed.name, "vox");
 //! assert_eq!(placed.start().samples(), 100);
 //! assert_eq!(placed.length().samples(), 480);
 //! assert_eq!(session.memory.clip_track(id).unwrap(), vox);
 //! assert!(clip::add(&mut session, vox, "missing.wav", TimePosition::ZERO).is_err());
-//! let _ = std::fs::remove_dir_all(&folder);
+//! let _ = std::fs::remove_dir_all(&session.folder);
 //! # Ok::<(), superb::primitives::SuperbError>(())
 //! ```
 
+use crate::primitives::buffers::PlanarBuffer;
 use crate::primitives::session::commands::{
     self, AddClip, AddNote, ArchiveClip, ChangeNote, MoveClip, RemoveNote, SplitClip, TrimClip,
 };
-use crate::primitives::session::{Clip, ClipSource, MidiNote};
+use crate::primitives::session::{Clip, ClipSource, MidiNote, TrackKind};
 use crate::primitives::transport::At;
 use crate::primitives::{
-    BeatPosition, ClipId, Result, SuperbError, TimeDuration, TimePosition, TrackId,
+    AudioKey, BeatPosition, ClipId, Result, SuperbError, TimeDuration, TrackId,
 };
 use crate::session::Session;
 
-/// Places a clip on `track` starting at `at`. `content` is the name audio
-/// was stored under in [`Session::audio`] (`&str`, `String` or a path) or
-/// the notes of a MIDI clip (`Vec<MidiNote>`, beats relative to `at`). An
-/// audio clip is as long as its audio and named after the key's file stem;
-/// a MIDI clip ends with its last note and is named after the track.
+/// What [`add`] puts in a clip. You rarely name it: everything a clip can
+/// play converts into it.
 ///
-/// Fails when the audio is not in memory, when there are no notes, or when
-/// the track is a bus.
+/// * samples you made or bounced: a [`PlanarBuffer`];
+/// * an imported file: what `session::import_audio` returned, or a
+///   reference to it;
+/// * audio already in the session: its `AudioKey`, or the key as text;
+/// * notes: a `Vec<MidiNote>`.
+#[derive(Clone, Debug)]
+pub enum Content {
+    /// Audio the session already holds, or notes.
+    Source(ClipSource),
+    /// Samples the session does not hold yet, at the session's rate.
+    Samples(PlanarBuffer),
+}
+
+impl<T: Into<ClipSource>> From<T> for Content {
+    fn from(source: T) -> Self {
+        Content::Source(source.into())
+    }
+}
+
+impl From<PlanarBuffer> for Content {
+    fn from(samples: PlanarBuffer) -> Self {
+        Content::Samples(samples)
+    }
+}
+
+/// Places a clip on `track` starting at `at`. `content` is what it plays:
+/// samples ([`PlanarBuffer`]), an imported file (`&Imported`), audio the
+/// session already holds (its key), or notes (`Vec<MidiNote>`, beats
+/// relative to `at`). See [`Content`].
 ///
-/// Made of: `AudioCache::get` or `TempoMap::beat_to_samples` for the
-/// length → `Memory::allocate_clip_id` → `Clip::with_id` → `AddClip`
-/// through `session::structural`.
+/// An audio clip is as long as its audio and named after its file; a MIDI
+/// clip ends with its last note and is named after the track. Samples are
+/// taken to be at the session's rate and are kept in memory under
+/// `audio/<track name>.wav` (`<track name> 2.wav` when that is taken);
+/// `session::save` writes the file.
+///
+/// Fails when the audio is not in memory, when there are no samples or
+/// notes, or when the track is a bus.
+///
+/// ```
+/// use superb::prelude::*;
+///
+/// let mut set = session::new()?;
+/// let tone = track::add(&mut set, "Tone", TrackKind::Audio)?;
+/// let sine = PlanarBuffer::sine(220.0, 0.5, SampleRate::HZ_48K, 24_000);
+/// clip::add(&mut set, tone, sine, TimePosition::ZERO)?;
+///
+/// // Bounce in place: what the session plays, back onto a track.
+/// let mix = export::bounce(&mut set, temp_dir().join("superb-mix.wav"), Default::default())?;
+/// let bounced = track::add(&mut set, "Bounced", TrackKind::Audio)?;
+/// clip::add(&mut set, bounced, mix, TimePosition::ZERO)?;
+/// let _ = std::fs::remove_dir_all(&set.folder);
+/// # Ok::<(), SuperbError>(())
+/// ```
+///
+/// Made of: `AudioCache::insert` for samples → `AudioCache::get` or
+/// `TempoMap::beat_to_samples` for the length → `Memory::allocate_clip_id`
+/// → `Clip::with_id` → `AddClip` through `session::structural`.
 pub fn add(
     session: &mut Session,
     track: TrackId,
-    content: impl Into<ClipSource>,
+    content: impl Into<Content>,
     at: impl Into<At>,
 ) -> Result<ClipId> {
     let at = session.memory.tempo_map().position(at.into())?;
-    let source = content.into();
+    let source = match content.into() {
+        Content::Source(source) => source,
+        Content::Samples(samples) => store(session, track, samples)?.into(),
+    };
     let (name, length) = match &source {
         ClipSource::Audio { key, offset } => {
             let audio = session
@@ -115,6 +160,26 @@ pub fn add(
     let clip = Clip::with_id(id, name, at, length, source)?;
     crate::session::structural(session, AddClip::new(track, clip))?;
     Ok(id)
+}
+
+/// Keeps `samples` in the session under a free name after `track`. What
+/// [`add`] would refuse is refused here, before anything is kept.
+fn store(session: &mut Session, track: TrackId, samples: PlanarBuffer) -> Result<AudioKey> {
+    let on = session.memory.track(track)?;
+    if on.kind == TrackKind::Bus {
+        return Err(SuperbError::InvalidArgument {
+            what: "bus tracks hold no clips",
+        });
+    }
+    if samples.frames() == 0 {
+        return Err(SuperbError::InvalidArgument {
+            what: "a clip needs audio or notes to have a length",
+        });
+    }
+    let name = on.name.clone();
+    let key = crate::session::folder::free_key(session, &name);
+    session.audio.insert(key.clone(), samples);
+    Ok(key)
 }
 
 /// Moves a clip to `track`, starting at `at`. Pass the clip's own track to
@@ -258,113 +323,90 @@ pub fn change_note(
     crate::session::structural(session, ChangeNote::new(clip, from, to))
 }
 
-/// Notes written as text, for a MIDI clip: one step per word, each step
-/// `beats` long. A word is a note name with its octave (`C4` is middle C,
-/// note 60; `Eb2`, `F#3`, `Bb-1`), several joined by `+` for a chord, `.`
-/// for a rest, or `-` to hold the step before one step longer. Velocity
-/// 100, channel 0.
-///
-/// ```
-/// use superb::clip;
-///
-/// let notes = clip::notes("C2 . Eb2+G2 - Bb1", 0.5)?;
-/// assert_eq!(notes.len(), 4);
-/// assert_eq!((notes[0].note, notes[0].beat, notes[0].length), (36, 0.0, 0.5));
-/// assert_eq!((notes[1].note, notes[1].beat, notes[1].length), (39, 1.0, 1.0)); // held
-/// assert_eq!(notes[3].note, 34);
-/// assert!(clip::notes("H2", 0.5).is_err());
-/// # Ok::<(), superb::primitives::SuperbError>(())
-/// ```
-///
-/// Made of: parsing only; hand the result to [`add`].
-pub fn notes(text: &str, beats: f64) -> Result<Vec<MidiNote>> {
-    if !beats.is_finite() || beats <= 0.0 {
-        return Err(SuperbError::InvalidArgument {
-            what: "each step needs a positive length in beats",
-        });
-    }
-    let mut out: Vec<MidiNote> = Vec::new();
-    let mut last_step: Vec<usize> = Vec::new();
-    for (step, word) in text.split_whitespace().enumerate() {
-        let beat = step as f64 * beats;
-        match word {
-            "." => last_step.clear(),
-            "-" => {
-                for &i in &last_step {
-                    out[i].length += beats;
-                }
-            }
-            chord => {
-                last_step.clear();
-                for name in chord.split('+') {
-                    last_step.push(out.len());
-                    out.push(MidiNote {
-                        beat,
-                        length: beats,
-                        note: note_number(name)?,
-                        velocity: 100,
-                        channel: 0,
-                    });
-                }
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// `C4` → 60. Letters A to G, an optional `#` or `b`, an octave from -1 to 9.
-/// Writes notes as text (as [`notes`], eighth notes: half a beat per step)
-/// as a MIDI clip at the start of `track`. One undo step.
-///
-/// ```
-/// use superb::prelude::*;
-///
-/// let mut set = session::new()?;
-/// let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?;
-/// let riff = clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1")?;
-/// assert_eq!(set.memory.clip(riff).unwrap().start().samples(), 0);
-/// let _ = std::fs::remove_dir_all(&set.folder);
-/// # Ok::<(), SuperbError>(())
-/// ```
-///
-/// Made of: [`notes`] then [`add`] at `TimePosition::ZERO`.
-pub fn write(session: &mut Session, track: TrackId, text: &str) -> Result<ClipId> {
-    add(session, track, notes(text, 0.5)?, TimePosition::ZERO)
-}
-
-fn note_number(name: &str) -> Result<u8> {
-    let bad = SuperbError::InvalidArgument {
-        what: "a note is a letter A-G, an optional # or b, and an octave (C4 is 60)",
-    };
-    let mut chars = name.chars();
-    let base: i32 = match chars.next() {
-        Some('C') => 0,
-        Some('D') => 2,
-        Some('E') => 4,
-        Some('F') => 5,
-        Some('G') => 7,
-        Some('A') => 9,
-        Some('B') => 11,
-        _ => return Err(bad),
-    };
-    let rest = chars.as_str();
-    let (shift, octave) = match rest.chars().next() {
-        Some('#') => (1, &rest[1..]),
-        Some('b') => (-1, &rest[1..]),
-        _ => (0, rest),
-    };
-    let octave: i32 = octave.parse().map_err(|_| bad.clone())?;
-    let number = (octave + 1) * 12 + base + shift;
-    u8::try_from(number).ok().filter(|n| *n <= 127).ok_or(bad)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::primitives::buffers::PlanarBuffer;
     use crate::primitives::session::{Memory, MidiNote, TrackKind};
-    use crate::primitives::{SampleRate, TimeDuration};
+    use crate::primitives::{SampleRate, TimeDuration, TimePosition};
     use crate::{session, track, transport};
+
+    #[test]
+    fn samples_go_straight_onto_a_track_and_are_saved_with_the_session() {
+        let mut session = session::new().unwrap();
+        let folder = session.folder.clone();
+        let vox = track::add(&mut session, "Kick/Snare", TrackKind::Audio).unwrap();
+        let mut tone = PlanarBuffer::new(2, 480);
+        tone.fill(0.25);
+        let first = add(&mut session, vox, tone.clone(), TimePosition::ZERO).unwrap();
+        let second = add(&mut session, vox, tone, TimePosition::from_samples(480)).unwrap();
+        let clip = session.memory.clip(first).unwrap();
+        assert_eq!(
+            (clip.name.as_str(), clip.length().samples()),
+            ("Kick-Snare", 480)
+        );
+        assert_eq!(session.memory.clip(second).unwrap().name, "Kick-Snare 2");
+        assert!(!folder.join("audio/Kick-Snare.wav").exists());
+
+        // One undo step each; what redo brings back still has its audio.
+        assert!(session::undo(&mut session).unwrap());
+        assert!(session.memory.clip(second).is_err());
+        assert!(session::redo(&mut session).unwrap());
+
+        session::save(&mut session).unwrap();
+        assert!(folder.join("audio/Kick-Snare.wav").exists());
+        assert!(folder.join("audio/Kick-Snare 2.wav").exists());
+        let mut again = session::open(&folder, 256).unwrap();
+        transport::start(&mut again).unwrap();
+        let heard = session::steps::render_blocks(&mut again, 1).unwrap();
+        // A centred strip is 3 dB down.
+        let want = 0.25 * core::f32::consts::FRAC_1_SQRT_2;
+        assert!((heard.peak() - want).abs() < 1e-3, "{}", heard.peak());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn samples_that_cannot_be_placed_are_not_kept() {
+        let mut session = session::new().unwrap();
+        let vox = track::add(&mut session, "vox", TrackKind::Audio).unwrap();
+        let bus = track::add(&mut session, "bus", TrackKind::Bus).unwrap();
+        let tone = || PlanarBuffer::new(2, 480);
+        assert!(add(
+            &mut session,
+            vox,
+            PlanarBuffer::new(2, 0),
+            TimePosition::ZERO
+        )
+        .is_err());
+        assert!(add(&mut session, bus, tone(), TimePosition::ZERO).is_err());
+        assert!(add(
+            &mut session,
+            TrackId::from_raw(999),
+            tone(),
+            TimePosition::ZERO
+        )
+        .is_err());
+        assert!(session.audio.is_empty());
+        let _ = std::fs::remove_dir_all(&session.folder);
+    }
+
+    #[test]
+    fn an_import_is_clip_content() {
+        let mut session = session::new().unwrap();
+        let vox = track::add(&mut session, "vox", TrackKind::Audio).unwrap();
+        let file = session.folder.join("take.wav");
+        let format = crate::primitives::io::wav::WavFormat::Float32;
+        let audio = PlanarBuffer::new(1, 300);
+        crate::primitives::io::wav::write(&file, &audio, SampleRate::HZ_48K, format).unwrap();
+        let take = session::import_audio(&mut session, &file, None).unwrap();
+        let one = add(&mut session, vox, &take, TimePosition::ZERO).unwrap();
+        let two = add(&mut session, vox, take, TimePosition::from_samples(300)).unwrap();
+        for id in [one, two] {
+            let clip = session.memory.clip(id).unwrap();
+            assert_eq!((clip.name.as_str(), clip.length().samples()), ("take", 300));
+        }
+        let _ = std::fs::remove_dir_all(&session.folder);
+    }
 
     #[test]
     fn clips_go_by_bar_and_beat_through_the_tempo_map() {
@@ -372,7 +414,7 @@ mod tests {
             session::create(session::scratch("clip-bars"), SampleRate::HZ_48K, 64).unwrap();
         session::tempo(&mut session, 90.0).unwrap();
         let bass = track::add(&mut session, "bass", TrackKind::Midi).unwrap();
-        let notes = || notes("C2 E2", 0.5).unwrap();
+        let notes = || crate::sequence::notes("C2 E2", 0.5).unwrap();
         let bar = add(&mut session, bass, notes(), At::bar(3)).unwrap();
         let beat = add(
             &mut session,

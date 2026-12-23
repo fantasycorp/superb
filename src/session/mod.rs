@@ -72,7 +72,7 @@ use std::path::{Path, PathBuf};
 use crate::primitives::io::EngineCommand;
 use crate::primitives::progress;
 use crate::primitives::session::commands::{RemoveTempo, SetLoopRange, SetMeter, SetTempo};
-use crate::primitives::session::Memory;
+use crate::primitives::session::{ClipSource, Memory};
 use crate::primitives::transport::{LoopRange, TempoChange};
 use crate::primitives::undo::Command;
 use crate::primitives::AudioKey;
@@ -632,6 +632,19 @@ pub struct Imported {
     pub resampled: bool,
 }
 
+impl From<&Imported> for ClipSource {
+    /// The imported audio, played from its start.
+    fn from(imported: &Imported) -> Self {
+        (&imported.key).into()
+    }
+}
+
+impl From<Imported> for ClipSource {
+    fn from(imported: Imported) -> Self {
+        imported.key.into()
+    }
+}
+
 impl core::fmt::Display for Imported {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}: {} Hz", self.key.display(), self.source_rate.hz())?;
@@ -653,7 +666,8 @@ impl core::fmt::Display for Imported {
 /// to the session's rate when it differs; without it, a WAV already at the
 /// session's rate. The audio is written into the folder as 32-bit float at
 /// the session's rate, `audio/<name>.wav` (`<name> 2.wav` when that is
-/// taken), and kept in memory; `clip::add` places it by the returned key.
+/// taken), and kept in memory; hand what this returns to `clip::add` to
+/// place it.
 /// Not an edit: the file joins the folder and stays, placing it is the
 /// undo step.
 ///
@@ -1001,7 +1015,7 @@ mod tests {
     use crate::primitives::buffers::PlanarBuffer;
     use crate::primitives::session::commands;
     use crate::primitives::session::Revisions;
-    use crate::primitives::session::{ClipSource, MidiNote, TrackKind};
+    use crate::primitives::session::{MidiNote, TrackKind};
     use crate::primitives::{TimeDuration, TimePosition};
     use crate::{clip, track};
     use core::time::Duration;

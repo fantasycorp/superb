@@ -8,10 +8,12 @@
 //! ```
 //! use superb::bridge::{self, Command, Event, Gesture};
 //! use superb::prelude::*;
+//! use superb::sequence;
 //!
 //! let mut set = session::new()?;
-//! let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?;
-//! clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1")?;
+//! let bass = track::add(&mut set, "Bass", TrackKind::Midi)?;
+//! track::instrument(&mut set, bass, Instrument::Subtractive)?;
+//! clip::add(&mut set, bass, sequence::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5)?, TimePosition::ZERO)?;
 //!
 //! let mut link = bridge::attach(&mut set);
 //! // The first event is the whole state; send it to the screen as JSON.

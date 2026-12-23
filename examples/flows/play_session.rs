@@ -28,9 +28,7 @@ use superb::{clip, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("play_session.superb");
-    let _ = std::fs::remove_dir_all(&folder); // a fresh run every time
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?; // a scratch folder, 48 kHz
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 
     // 0.5 s of 330 Hz sine at 0.5, decaying e^(-6t).
@@ -42,13 +40,12 @@ fn main() -> Result<()> {
             *s = 0.5 * (-6.0 * t).exp() * (t * 330.0 * core::f32::consts::TAU).sin();
         }
     }
-    session.audio.insert("audio/pluck.wav", pluck);
     // Three clips at 0, 0.5, 1.0 s.
     for n in 0..3 {
         clip::add(
             &mut session,
             vox,
-            "audio/pluck.wav",
+            pluck.clone(),
             TimePosition::from_seconds(0.5 * n as f64, rate),
         )?;
     }

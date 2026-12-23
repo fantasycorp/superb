@@ -42,7 +42,8 @@ fn fader(events: &[UiEvent], node: u32, track: u64, (min, max): (f64, f64)) -> V
 fn a_fader_drag_is_one_gesture_and_one_undo_step() {
     let e = |e: SuperbError| e.to_string();
     let mut set = session::new().map_err(e).unwrap();
-    let bass = track::add_instrument(&mut set, "Bass", Instrument::Subtractive).unwrap();
+    let bass = track::add(&mut set, "Bass", TrackKind::Midi).unwrap();
+    track::instrument(&mut set, bass, Instrument::Subtractive).unwrap();
     let mut link = bridge::attach(&mut set);
     let id = link.snapshot(&mut set).unwrap().tracks[0].id;
 
