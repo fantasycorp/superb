@@ -15,6 +15,8 @@ for the engine, `docs/flows.md` for the flow tier, and
   struct in `src/session/mod.rs`; `session::steps` is its engine side.
   Verbs take `&mut Session`; steps take primitives; every verb doc ends
   with "Made of:".
+- `src/sequence.rs` writes notes from text; it knows no `Session`, no
+  flow uses it and the prelude leaves it out.
 - `examples/flows/`, `examples/primitives/`, registered in `Cargo.toml`.
 - `docs/primitives/<module>.md`, `docs/flows/<flow>.md` (short, by hand),
   `docs/flows/<flow>.ref.md` (generated: `python3 scripts/reference.py`,

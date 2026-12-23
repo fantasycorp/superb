@@ -21,23 +21,7 @@ program can use, and gives the reference to put on a track: `Effect::Plugin`
 session, undo.  A session stores the processor by its `Info::id`, so a saved
 session that uses one opens with it only in a program that has called this
 for the same type first; elsewhere the insert stays in the session, silent,
-as a plugin missing from disk does. Calling it again changes nothing.  ```
-use superb::dsp::{Effect, Fx, Info, Param, Params}; use
-superb::primitives::session::TrackKind; use superb::primitives::SampleRate;
-use superb::{insert, plugin, session, track};  #[derive(Default)] struct
-Half;  impl Effect for Half { const PARAMS: &[Param] =
-&[Param::new("Amount", 0.0, 1.0, 0.5).id("amount")]; fn info() -> Info {
-Info::effect("Half", "com.example.half") } fn process(&mut self, planes:
-&mut [&mut [f32]], p: &Params) { let [amount] = p.values(); for plane in
-planes.iter_mut() { for x in plane.iter_mut() { *x *= 1.0 - amount; } } } }
-let folder = std::env::temp_dir().join(format!("superb-processor-{}",
-std::process::id())); let mut session = session::create(&folder,
-SampleRate::HZ_48K, 64)?; let vox = track::add(&mut session, "vox",
-TrackKind::Audio)?; let half = insert::add(&mut session, vox,
-plugin::processor::<Fx<Half>>().into())?; assert_eq!(plugin::params(&mut
-session, half)?[0].name, "Amount"); let _ =
-std::fs::remove_dir_all(&folder); # Ok::<(),
-superb::primitives::SuperbError>(()) ```
+as a plugin missing from disk does. Calling it again changes nothing.
 
 **Returns** `crate::primitives::session::PluginRef`
 
@@ -258,4 +242,33 @@ for (insert, why) in plugin::missing(&session) {
     println!("{insert:?}: {why}");
 }
 ```
+
+### `has_editor`
+
+```rust
+pub fn has_editor(session: &mut Session, id: InsertId) -> Result<bool>
+```
+
+Whether the hosted plugin at insert `id` provides a native editor view.
+
+**Takes**
+- `session: &mut Session` — the open session, borrowed mutably
+- `id: InsertId`
+
+**Returns** `Result<bool>`
+
+### `create_editor`
+
+```rust
+pub fn create_editor(session: &mut Session, id: InsertId) -> Result<Box<dyn HostedEditor>>
+```
+
+Creates a native editor view (`HostedEditor`) for the hosted plugin at
+insert `id`.
+
+**Takes**
+- `session: &mut Session` — the open session, borrowed mutably
+- `id: InsertId`
+
+**Returns** `Result<Box<dyn HostedEditor>>`
 

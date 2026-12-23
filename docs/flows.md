@@ -26,18 +26,15 @@ the generated reference for each page.
 
 ```rust,no_run
 use superb::primitives::session::TrackKind;
-use superb::primitives::{Result, SampleRate, TimePosition};
+use superb::primitives::{Result, TimePosition};
 use superb::{clip, export, session, track, transport};
 
 fn main() -> Result<()> {
-    let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("demo");
-    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?;   // a scratch folder, 48 kHz
 
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let vocal = session::import_audio(&mut session, "/music/vocal.wav", None)?;   // into audio/vocal.wav
-    clip::add(&mut session, vox, vocal.key, TimePosition::ZERO)?;
+    clip::add(&mut session, vox, &vocal, TimePosition::ZERO)?;
     track::volume(&mut session, vox, -6.0)?;
 
     transport::start(&mut session)?;

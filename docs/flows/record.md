@@ -13,9 +13,7 @@ use superb::{devices, record, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("recording");
-    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?;   // a scratch folder, 48 kHz
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     track::arm(&mut session, vox, true)?;
     track::input(&mut session, vox, Some(Input::Mono(0)))?;   // the first input channel, mono
@@ -48,9 +46,7 @@ use superb::{record, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("offline-recording");
-    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?;   // a scratch folder, 48 kHz
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     track::arm(&mut session, vox, true)?;
     transport::start(&mut session)?;

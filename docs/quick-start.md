@@ -12,7 +12,7 @@ the words.
 | a new session | `session::create` | [session](flows/session.ref.md) |
 | open or save | `session::open`, `session::save` | [session](flows/session.ref.md) |
 | where files go | `session::layout`, `Root`, `Layout` | [session](flows/session.ref.md) |
-| bring in an audio file | `session::import_audio`, then `clip::add` with `.key` | [session](flows/session.ref.md), [clip](flows/clip.ref.md) |
+| bring in an audio file | `session::import_audio`, then `clip::add` with what it returned | [session](flows/session.ref.md), [clip](flows/clip.ref.md) |
 | keep mute, solo, arm, the playhead | `session::state_file` | [session](flows/session.ref.md) |
 | tempo, a tempo change or ramp, a meter | `session::tempo`, `tempo_change` (`TempoChange::Step` / `Ramp`), `meter_change` | [session](flows/session.ref.md) |
 | a loop range | `session::loop_range`, then `transport::looping` | [session](flows/session.ref.md), [transport](flows/transport.ref.md) |
@@ -22,6 +22,8 @@ the words.
 | volume, pan, route, a meter | `track::volume`, `pan`, `route`, `peak` | [track](flows/track.ref.md) |
 | a clip | `clip::add`, `move_to`, `split`, `trim`, `gain`, `fade_in`, `fade_out`, `mute`, `rename`, `archive`, `restore` | [clip](flows/clip.ref.md) |
 | place by bar or beat | any `at` takes `At::bar(5)`, a `BeatPosition` or a `Bbt` as well as a `TimePosition` (`clip`, `marker`, `transport::seek`) | [clip](flows/clip.ref.md) |
+| samples you made, or a bounce, on a track | `clip::add` with the `PlanarBuffer` | [clip](flows/clip.ref.md) |
+| notes from a line of text | `sequence::notes("C2 . Eb2+G2 -", 0.5)`, then `clip::add` | [clip](flows/clip.md#notes-as-text) |
 | notes in a MIDI clip | `clip::add_note`, `remove_note`, `change_note` | [clip](flows/clip.ref.md) |
 | a marker | `marker::add`, `move_to`, `rename`, `remove` | [marker](flows/marker.ref.md) |
 | play, stop, locate | `transport::start`, `stop`, `seek`, `rewind`, `looping`, `playhead`, `state` | [transport](flows/transport.ref.md) |

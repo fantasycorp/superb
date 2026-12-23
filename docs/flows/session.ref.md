@@ -145,12 +145,12 @@ AAC in MP4 or M4A, Ogg Vorbis, CAF, Matroska) and resampled to the session's
 rate when it differs; without it, a WAV already at the session's rate. The
 audio is written into the folder as 32-bit float at the session's rate,
 `audio/<name>.wav` (`<name> 2.wav` when that is taken), and kept in memory;
-`clip::add` places it by the returned key. Not an edit: the file joins the
-folder and stays, placing it is the undo step.  With a `Progress`, an import
-counts two steps (reading the file, decoded and resampled; writing it into
-the folder) and stops with `SuperbError::Cancelled` when cancelled before it
-writes. The file is written through a temporary file beside it, so the
-folder holds the whole import or nothing of it.
+hand what this returns to `clip::add` to place it. Not an edit: the file
+joins the folder and stays, placing it is the undo step.  With a `Progress`,
+an import counts two steps (reading the file, decoded and resampled; writing
+it into the folder) and stops with `SuperbError::Cancelled` when cancelled
+before it writes. The file is written through a temporary file beside it, so
+the folder holds the whole import or nothing of it.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
@@ -170,7 +170,7 @@ folder holds the whole import or nothing of it.
 ```rust
 let vox = session::import_audio(&mut session, "/music/vox.flac", None)?;
 println!("{vox}");   // audio/vox.wav: 44100 Hz, 24-bit, 2 channel(s), resampled to 48000 Hz, stored as 32-bit float
-clip::add(&mut session, vox, take.key, TimePosition::ZERO)?;
+clip::add(&mut session, vox, &take, TimePosition::ZERO)?;
 ```
 
 ### `state_file`
@@ -250,10 +250,7 @@ pub fn new() -> Result<Session>
 
 A new session in a fresh folder under the system temp directory, at 48 kHz
 with 256-frame blocks: the quickest way to start, for a sketch or an
-example. Use `create` to choose where it is saved.  ``` let mut set =
-superb::session::new()?; assert_eq!(set.memory.track_count(), 0); let _ =
-std::fs::remove_dir_all(&set.folder); # Ok::<(),
-superb::primitives::SuperbError>(()) ```
+example. Use `create` to choose where it is saved.
 
 **Returns** `Result<Session>`
 

@@ -13,18 +13,15 @@ use superb::{clip, send, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("sends");
-    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?;   // a scratch folder, 48 kHz
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let gtr = track::add(&mut session, "gtr", TrackKind::Audio)?;
     let room = track::add(&mut session, "room", TrackKind::Bus)?;   // the reverb return, minus the reverb
 
     let mut tone = PlanarBuffer::new(2, rate.hz() as usize);
     tone.fill(0.25);
-    session.audio.insert("audio/tone.wav", tone);
     for t in [vox, gtr] {
-        clip::add(&mut session, t, "audio/tone.wav", TimePosition::ZERO)?;
+        clip::add(&mut session, t, tone.clone(), TimePosition::ZERO)?;
     }
 
     let vox_room = send::add(&mut session, vox, room, -6.0, SendTap::PostFader)?;

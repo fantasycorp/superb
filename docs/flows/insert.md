@@ -12,14 +12,11 @@ use superb::{clip, insert, session, track, transport};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("inserts");
-    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?;   // a scratch folder, 48 kHz
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
     let mut tone = PlanarBuffer::new(2, rate.hz() as usize);
     tone.fill(0.5);
-    session.audio.insert("audio/tone.wav", tone);
-    clip::add(&mut session, vox, "audio/tone.wav", TimePosition::ZERO)?;
+    clip::add(&mut session, vox, tone, TimePosition::ZERO)?;
 
     let gate = insert::add(&mut session, vox, Effect::Gate)?;          // first in the chain
     let comp = insert::add(&mut session, vox, Effect::Compressor)?;    // then this, then the fader

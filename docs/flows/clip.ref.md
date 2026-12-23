@@ -10,36 +10,39 @@ Every function of the `clip` flow: what it takes, what it returns, what it refus
 ### `add`
 
 ```rust
-pub fn add( session: &mut Session, track: TrackId, content: impl Into<ClipSource>, at: impl Into<At>, ) -> Result<ClipId>
+pub fn add( session: &mut Session, track: TrackId, content: impl Into<Content>, at: impl Into<At>, ) -> Result<ClipId>
 ```
 
-Places a clip on `track` starting at `at`. `content` is the name audio was
-stored under in `Session::audio` (`&str`, `String` or a path) or the notes
-of a MIDI clip (`Vec<MidiNote>`, beats relative to `at`). An audio clip is
-as long as its audio and named after the key's file stem; a MIDI clip ends
-with its last note and is named after the track.  Fails when the audio is
-not in memory, when there are no notes, or when the track is a bus.
+Places a clip on `track` starting at `at`. `content` is what it plays:
+samples (`PlanarBuffer`), an imported file (`&Imported`), audio the session
+already holds (its key), or notes (`Vec<MidiNote>`, beats relative to `at`).
+See `Content`.  An audio clip is as long as its audio and named after its
+file; a MIDI clip ends with its last note and is named after the track.
+Samples are taken to be at the session's rate and are kept in memory under
+`audio/<track name>.wav` (`<track name> 2.wav` when that is taken);
+`session::save` writes the file.  Fails when the audio is not in memory,
+when there are no samples or notes, or when the track is a bus.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
-- `content: impl Into<ClipSource>` — audio: the `AudioKey` the audio is held under in `session.audio` (or a `&str`, `String` or `PathBuf` naming it), from `session::import_audio` or a recording; MIDI: a `Vec<MidiNote>` with beats from the clip start
+- `content: impl Into<Content>` — audio: samples as a `PlanarBuffer` at the session's rate (made in code, or what `export::bounce` returned), what `session::import_audio` returned, or the `AudioKey` of audio already in `session.audio` (or a `&str`, `String` or `PathBuf` naming it); MIDI: a `Vec<MidiNote>` with beats from the clip start
 - `at: impl Into<At>` — a position on the timeline, in samples (`TimePosition::from_seconds` converts)
 
 **Returns** `Result<ClipId>` — the new clip's id
 
-**Errors** audio not in `session.audio` under that key; no notes; a bus.
+**Errors** audio not in `session.audio` under that key; no samples or notes; a bus.
 
 **Undo** one undo step; rebuilds the mixer (at once while a device plays, otherwise at the next start).
 
-**Made of** `AudioCache::get` or `TempoMap::beat_to_samples` for the length → `Memory::allocate_clip_id` → `Clip::with_id` → `AddClip` through `session::structural`.
+**Made of** `AudioCache::insert` for samples → `AudioCache::get` or `TempoMap::beat_to_samples` for the length → `Memory::allocate_clip_id` → `Clip::with_id` → `AddClip` through `session::structural`.
 
 **Example**
 
 ```rust
 let lead = session::import_audio(&mut session, "/music/lead.wav", None)?;
-let c = clip::add(&mut session, vox, lead.key, TimePosition::from_seconds(4.0, rate))?;
-let m = clip::add(&mut session, keys, vec![MidiNote { beat: 0.0, length: 1.0, note: 60, velocity: 100, channel: 0 }], TimePosition::ZERO)?;
+let c = clip::add(&mut session, vox, &lead, TimePosition::from_seconds(4.0, rate))?;
+let m = clip::add(&mut session, keys, vec![MidiNote::new(0.0, 1.0, 60)], TimePosition::ZERO)?;
 ```
 
 ### `move_to`
@@ -357,7 +360,7 @@ quantised is the caller's business.
 **Example**
 
 ```rust
-clip::add_note(&mut session, m, MidiNote { beat: 2.0, length: 0.5, note: 64, velocity: 90, channel: 0 })?;
+clip::add_note(&mut session, m, MidiNote::new(2.0, 0.5, 64))?;
 ```
 
 ### `remove_note`
@@ -418,52 +421,16 @@ it goes undoes in one. A note that ends past the clip end extends the clip.
 clip::change_note(&mut session, m, note, MidiNote { beat: note.beat + 0.25, ..note })?;   // nudge it later
 ```
 
-### `notes`
+## Types
 
-```rust
-pub fn notes(text: &str, beats: f64) -> Result<Vec<MidiNote>>
-```
+### `Content`
 
-Notes written as text, for a MIDI clip: one step per word, each step `beats`
-long. A word is a note name with its octave (`C4` is middle C, note 60;
-`Eb2`, `F#3`, `Bb-1`), several joined by `+` for a chord, `.` for a rest, or
-`-` to hold the step before one step longer. Velocity 100, channel 0.  ```
-use superb::clip;  let notes = clip::notes("C2 . Eb2+G2 - Bb1", 0.5)?;
-assert_eq!(notes.len(), 4); assert_eq!((notes[0].note, notes[0].beat,
-notes[0].length), (36, 0.0, 0.5)); assert_eq!((notes[1].note, notes[1].beat,
-notes[1].length), (39, 1.0, 1.0)); // held assert_eq!(notes[3].note, 34);
-assert!(clip::notes("H2", 0.5).is_err()); # Ok::<(),
-superb::primitives::SuperbError>(()) ```
+What `add` puts in a clip. You rarely name it: everything a clip can play
+converts into it.  * samples you made or bounced: a `PlanarBuffer`; * an
+imported file: what `session::import_audio` returned, or a reference to it;
+* audio already in the session: its `AudioKey`, or the key as text; * notes:
+a `Vec<MidiNote>`.
 
-**Takes**
-- `text: &str`
-- `beats: f64`
-
-**Returns** `Result<Vec<MidiNote>>`
-
-**Made of** parsing only; hand the result to `add`.
-
-### `write`
-
-```rust
-pub fn write(session: &mut Session, track: TrackId, text: &str) -> Result<ClipId>
-```
-
-`C4` → 60. Letters A to G, an optional `#` or `b`, an octave from -1 to 9.
-Writes notes as text (as `notes`, eighth notes: half a beat per step) as a
-MIDI clip at the start of `track`. One undo step.  ``` use
-superb::prelude::*;  let mut set = session::new()?; let bass =
-track::add_instrument(&mut set, "Bass", Instrument::Subtractive)?; let riff
-= clip::write(&mut set, bass, "C2 . C2 Eb2 . G2 . Bb1")?;
-assert_eq!(set.memory.clip(riff).unwrap().start().samples(), 0); let _ =
-std::fs::remove_dir_all(&set.folder); # Ok::<(), SuperbError>(()) ```
-
-**Takes**
-- `session: &mut Session` — the open session, borrowed mutably
-- `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
-- `text: &str`
-
-**Returns** `Result<ClipId>`
-
-**Made of** `notes` then `add` at `TimePosition::ZERO`.
-
+**Variants**
+- `Source(ClipSource)` — Audio the session already holds, or notes.
+- `Samples(PlanarBuffer)` — Samples the session does not hold yet, at the session's rate.

@@ -69,7 +69,9 @@ def parse(path):
                 k += 1; sig += " " + lines[k].strip()
             sig = re.sub(r"\s+", " ", sig).rstrip(" {").strip()
             name = re.match(r"pub fn (\w+)", sig).group(1)
-            text = " ".join(doc)
+            # The doc examples stay in rustdoc: joined into a paragraph they
+            # are unreadable, and each verb has an example of its own here.
+            text = re.sub(r"\s*```.*?```", "", " ".join(doc))
             made = ""
             m = re.search(r"Made of:\s*(.*)$", text)
             if m:
@@ -150,7 +152,7 @@ note("session::layout", returns="the session folder's `Layout`: `memory()`, `sta
      example='let layout = session::layout(&session);\nexport::bounce(&mut session, layout.bounce("rough mix"), Bounce::default())?;   // bounces/rough mix.wav\nsession::state_file(&mut session, Some(layout.state()))?;')
 note("session::import_audio", returns="an `Imported`: the key (`audio/<name>.wav`) a clip refers to the audio by, the file's own sample rate and bit depth, channels, frames, and whether it was resampled",
      errors="the file cannot be read or decoded; without the `files` feature, anything but a WAV at the session's rate; `SuperbError::Cancelled` when `progress` was cancelled before the write (nothing is written)",
-     undo=NONE + "; placing the clip with `clip::add` is the undo step", example='let vox = session::import_audio(&mut session, "/music/vox.flac", None)?;\nprintln!("{vox}");   // audio/vox.wav: 44100 Hz, 24-bit, 2 channel(s), resampled to 48000 Hz, stored as 32-bit float\nclip::add(&mut session, vox, take.key, TimePosition::ZERO)?;',
+     undo=NONE + "; placing the clip with `clip::add` is the undo step", example='let vox = session::import_audio(&mut session, "/music/vox.flac", None)?;\nprintln!("{vox}");   // audio/vox.wav: 44100 Hz, 24-bit, 2 channel(s), resampled to 48000 Hz, stored as 32-bit float\nclip::add(&mut session, vox, &take, TimePosition::ZERO)?;',
      file="the audio file to bring in; WAV, AIFF, FLAC, ALAC, MP3, AAC (MP4/M4A), Ogg Vorbis, CAF or Matroska with the `files` feature",
      progress="`None`, or a `Progress` that counts two steps (read, then write) and can cancel the import from another thread")
 note("session::warnings", returns="every warning since the last call, oldest first; `Warning::Dropped` first when more than 64 (`WARNINGS_KEPT`) arrived in between. Each is also in the log", errors="never", undo="none",
@@ -197,9 +199,9 @@ note("track::peak", returns="`Some([left, right])` as linear amplitude since the
      undo="none: a meter", example="if let Some([l, r]) = track::peak(&session, vox) { draw_meter(l, r); }")
 
 # ---- clip ----
-note("clip::add", returns="the new clip's id", errors="audio not in `session.audio` under that key; no notes; a bus", undo=ONE + REB,
-     example='let lead = session::import_audio(&mut session, "/music/lead.wav", None)?;\nlet c = clip::add(&mut session, vox, lead.key, TimePosition::from_seconds(4.0, rate))?;\nlet m = clip::add(&mut session, keys, vec![MidiNote { beat: 0.0, length: 1.0, note: 60, velocity: 100, channel: 0 }], TimePosition::ZERO)?;',
-     content="audio: the `AudioKey` the audio is held under in `session.audio` (or a `&str`, `String` or `PathBuf` naming it), from `session::import_audio` or a recording; MIDI: a `Vec<MidiNote>` with beats from the clip start")
+note("clip::add", returns="the new clip's id", errors="audio not in `session.audio` under that key; no samples or notes; a bus", undo=ONE + REB,
+     example='let lead = session::import_audio(&mut session, "/music/lead.wav", None)?;\nlet c = clip::add(&mut session, vox, &lead, TimePosition::from_seconds(4.0, rate))?;\nlet m = clip::add(&mut session, keys, vec![MidiNote::new(0.0, 1.0, 60)], TimePosition::ZERO)?;',
+     content="audio: samples as a `PlanarBuffer` at the session's rate (made in code, or what `export::bounce` returned), what `session::import_audio` returned, or the `AudioKey` of audio already in `session.audio` (or a `&str`, `String` or `PathBuf` naming it); MIDI: a `Vec<MidiNote>` with beats from the clip start")
 note("clip::move_to", returns="nothing", errors="an unknown clip or track; a bus", undo=DRAG + REB, example="clip::move_to(&mut session, c, vox, TimePosition::from_seconds(8.0, rate))?;   // same track, later\nclip::move_to(&mut session, c, gtr, TimePosition::from_seconds(8.0, rate))?;   // another track",
      track="the track to put it on; its own to move in time only")
 note("clip::split", returns="the id of the right half; the left keeps the clip's id", errors="an unknown clip; a position outside the clip", undo=ONE + REB, example="let right = clip::split(&mut session, c, transport::playhead(&session))?;")
@@ -213,7 +215,7 @@ note("clip::archive", returns="nothing", errors="an unknown clip", undo=ONE + RE
 note("clip::restore", returns="nothing", errors="an unknown clip", undo=ONE + REB, example="clip::restore(&mut session, c)?;")
 note("clip::rename", returns="nothing", errors="an unknown clip", undo=DRAG, example='clip::rename(&mut session, c, "verse vocal")?;')
 note("clip::add_note", returns="nothing", errors="an audio clip; a note before the clip start, with no length, or out of MIDI range (note 0..=127, velocity 1..=127, channel 0..=15)", undo=ONE + REB,
-     example="clip::add_note(&mut session, m, MidiNote { beat: 2.0, length: 0.5, note: 64, velocity: 90, channel: 0 })?;", note="the note, with `beat` and `length` in quarter notes from the clip start")
+     example="clip::add_note(&mut session, m, MidiNote::new(2.0, 0.5, 64))?;", note="the note, with `beat` and `length` in quarter notes from the clip start")
 note("clip::remove_note", returns="nothing", errors="an audio clip; no note equal to it", undo=ONE + REB, example="clip::remove_note(&mut session, m, note)?;", note="the note to remove; the first one equal to it goes")
 note("clip::change_note", returns="nothing", errors="an audio clip; no note equal to `from`; a `to` out of range", undo="one step per drag: note changes in one clip within the coalesce window merge" + REB,
      example="clip::change_note(&mut session, m, note, MidiNote { beat: note.beat + 0.25, ..note })?;   // nudge it later",

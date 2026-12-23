@@ -7,14 +7,11 @@ Find the plugins on this machine, and work the ones on your tracks. CLAP, and VS
 ```rust,no_run
 use superb::primitives::plugins::PluginChange;
 use superb::primitives::session::{Effect, PluginRef, TrackKind};
-use superb::primitives::{Result, SampleRate};
+use superb::primitives::Result;
 use superb::{insert, plugin, session, track, transport};
 
 fn main() -> Result<()> {
-    let rate = SampleRate::HZ_48K;
-    let folder = std::env::temp_dir().join("plugins");
-    let _ = std::fs::remove_dir_all(&folder);   // create never overwrites a session
-    let mut session = session::create(&folder, rate, 256)?;
+    let mut session = session::new()?;   // a scratch folder, 48 kHz
     let vox = track::add(&mut session, "vox", TrackKind::Audio)?;
 
     let found = plugin::scan(None)?;                                // every plugin installed
