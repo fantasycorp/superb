@@ -112,7 +112,7 @@ impl SharedParams {
     }
 
     /// Every meter at 0: the plugin is bypassed.
-    #[cfg(any(feature = "au-export", test))]
+    #[cfg(all(feature = "au-export", target_os = "macos"))]
     pub fn clear_meters(&self) {
         for cell in self.meters.iter() {
             cell.store(0, Ordering::Relaxed);
