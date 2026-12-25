@@ -121,6 +121,7 @@ fn preview<P: Processor + Default>(shared: std::sync::Weak<SharedParams>) {
         processor.process(&mut [&mut left[..], &mut right[..]], &events);
         shared.record_peak(0, super::shared::peak_of(&left));
         shared.record_peak(1, super::shared::peak_of(&right));
+        shared.publish(&processor);
         drop(shared);
         frame += FRAMES as u64;
         std::thread::sleep(block);
@@ -148,11 +149,9 @@ impl EditorHost {
     /// Edits change the values it holds and go nowhere else.
     pub fn detached<P: Processor + Default>() -> Self {
         let p = P::default();
-        Self::new(Arc::new(SharedParams::new(
-            p.info(),
-            p.params(),
-            p.presets(),
-        )))
+        Self::new(Arc::new(
+            SharedParams::new(p.info(), p.params(), p.presets()).with_meters(p.meters()),
+        ))
     }
 
     /// A host for `P` that plays a test signal through a `P` of its own on
@@ -302,6 +301,32 @@ impl EditorHost {
     /// Monotonic counter incremented whenever any parameter value changes.
     pub fn revision(&self) -> u64 {
         self.shared.revision.load(Ordering::Acquire)
+    }
+
+    /// The names of the plugin's own meters
+    /// ([`Effect::METERS`](super::Effect::METERS)).
+    pub fn meters(&self) -> &'static [&'static str] {
+        self.shared.meter_names
+    }
+
+    /// Meter `index` as of the last block the plugin ran; 0 for one it does
+    /// not have.
+    pub fn meter(&self, index: usize) -> f32 {
+        let value = self.shared.meters.get(index);
+        value.map_or(0.0, |v| f32::from_bits(v.load(Ordering::Relaxed)))
+    }
+
+    /// Puts meter `index` at `value`, as a block would.
+    #[cfg(all(test, feature = "ui"))]
+    pub(crate) fn set_meter(&self, index: usize, value: f32) {
+        self.shared.meters[index].store(value.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Moves on with every block the plugin runs: an editor whose meters
+    /// stand still because the host stopped can tell.
+    #[cfg(feature = "ui")]
+    pub(crate) fn blocks(&self) -> u32 {
+        self.shared.blocks.load(Ordering::Relaxed)
     }
 
     /// Stereo output peak `[left, right]` accumulated since the previous call,

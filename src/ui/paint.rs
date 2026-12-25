@@ -352,8 +352,40 @@ pub struct Paint<'a> {
     pub images: Option<&'a HashMap<String, ImageData>>,
     /// Meter levels by track (linear peaks, left and right).
     pub meters: Option<&'a HashMap<u64, (f32, f32)>>,
+    /// A plugin's own meters, in its order.
+    pub values: &'a [f32],
     /// The playhead, in beats.
     pub beats: f64,
+}
+
+/// The part of `r` a plugin meter at `value` fills.
+pub(crate) fn value_bar(props: &crate::ui::tree::Props, value: f32, r: Rect4) -> Rect4 {
+    use crate::ui::tree::Edge;
+    let [low, high] = props.range.unwrap_or([0.0, 1.0]);
+    let f = (value - low) / (high - low);
+    let f = if f.is_finite() {
+        f.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (w, h) = (r.w * f, r.h * f);
+    let from = props
+        .from
+        .unwrap_or(if r.h >= r.w { Edge::Bottom } else { Edge::Left });
+    match from {
+        Edge::Top => Rect4 { h, ..r },
+        Edge::Bottom => Rect4 {
+            y: r.y + r.h - h,
+            h,
+            ..r
+        },
+        Edge::Left => Rect4 { w, ..r },
+        Edge::Right => Rect4 {
+            x: r.x + r.w - w,
+            w,
+            ..r
+        },
+    }
 }
 
 /// A linear peak on a meter's scale: -60 dB at 0, +6 dB at 1.
@@ -627,6 +659,18 @@ fn node(tree: &Tree, laid: &Laid, extra: &Paint, id: u32, painter: &mut impl Pai
                 }
             }
         }
+        Kind::Meter if n.props.meter.is_some() => {
+            let index = n.props.meter.unwrap_or(0) as usize;
+            let value = extra.values.get(index).copied().unwrap_or(0.0);
+            let fill = n.props.fill.as_deref().and_then(Color::parse);
+            painter.push(r, radius, 1.0);
+            painter.rect(
+                value_bar(&n.props, value, r),
+                0.0,
+                fill.unwrap_or(METER_YELLOW),
+            );
+            painter.pop();
+        }
         Kind::Meter => {
             let level = n
                 .props
@@ -891,6 +935,38 @@ mod tests {
         fn image(&mut self, _image: &ImageData, _r: Rect4) {}
         fn push(&mut self, _clip: Rect4, _radius: f32, _opacity: f32) {}
         fn pop(&mut self) {}
+    }
+
+    #[test]
+    fn a_plugin_meter_fills_its_range_from_its_edge() {
+        let mut tree = Tree::default();
+        tree.apply_json(
+            r##"[
+              {"op":"create","id":1,"kind":"meter","style":{"width":10,"height":100},"props":{"meter":1,"range":[0,20],"from":"top","fill":"#112233"}},
+              {"op":"append","parent":0,"child":1},
+              {"op":"create","id":2,"kind":"meter","style":{"width":200,"height":4},"props":{"meter":0,"range":[-10,10],"fill":"#445566"}},
+              {"op":"append","parent":0,"child":2},
+              {"op":"create","id":3,"kind":"meter","style":{"width":10,"height":50},"props":{"meter":9,"range":[1,1],"fill":"#778899"}},
+              {"op":"append","parent":0,"child":3}
+            ]"##,
+        )
+        .unwrap();
+        let mut text = crate::ui::layout::Text::default();
+        let laid = crate::ui::layout::layout(&tree, &mut text, 200.0, 200.0, 1.0);
+        let mut spy = Spy::default();
+        let extra = Paint {
+            values: &[5.0, 5.0],
+            ..Default::default()
+        };
+        paint_with(&tree, &laid, &extra, &mut spy);
+        let bar = |color: &str| {
+            let c = Color::parse(color).unwrap();
+            spy.rects.iter().find(|(_, x)| *x == c).unwrap().0
+        };
+        let (gain, wide, unknown) = (bar("#112233"), bar("#445566"), bar("#778899"));
+        assert_eq!((gain.y, gain.h, gain.w), (0.0, 25.0, 10.0), "from the top");
+        assert_eq!((wide.x, wide.w), (0.0, 150.0), "from the left");
+        assert_eq!(unknown.h, 0.0, "no such meter, no range");
     }
 
     #[test]

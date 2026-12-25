@@ -83,6 +83,7 @@ export {
   Clock,
   Loop,
   Meter,
+  type MeterProps,
   Mixer,
   MixerStrip,
   Mute,

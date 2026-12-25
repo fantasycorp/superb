@@ -19,7 +19,7 @@ exclude = ["/.github", "/.cargo", "/rust-toolchain.toml", "/www", "/docs", "/scr
 # fixture keep their own workspaces.
 [workspace]
 members = [".", "crates/superb-cli"]
-exclude = ["crates/tauri-plugin-superb", "examples/tauri", "examples/plugins/subtractive", "examples/plugins/drive", "examples/plugins/drive-ui", "tests/fixtures/vst3-test-plugin"]
+exclude = ["crates/tauri-plugin-superb", "examples/tauri", "examples/plugins/subtractive", "examples/plugins/drive", "examples/plugins/compressor", "examples/plugins/drive-ui", "tests/fixtures/vst3-test-plugin"]
 
 [features]
 default = ["clap"]

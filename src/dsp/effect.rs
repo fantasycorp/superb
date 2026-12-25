@@ -70,6 +70,39 @@ pub trait Effect: Default + Send + 'static {
     /// receives it. Off by default.
     const SIDECHAIN: bool = false;
 
+    /// Values the editor can show as meters, by name: a compressor's gain
+    /// reduction. The output level is always there and needs no name here.
+    /// None by default.
+    ///
+    /// In the editor, `<Meter meter={meters.reduction} max={20} />` draws one.
+    ///
+    /// ```
+    /// use superb::dsp::*;
+    ///
+    /// #[derive(Default)]
+    /// struct Squeeze { gain: Ballistics }
+    ///
+    /// impl Effect for Squeeze {
+    ///     const METERS: &[&str] = &["reduction"];
+    ///
+    ///     fn process(&mut self, planes: &mut [&mut [f32]], p: &Params) {
+    ///         for _ in 0..planes[0].len() {
+    ///             self.gain.next(6.0, 0.0, 100.0, p.rate);  // 6 dB off, always
+    ///         }
+    ///     }
+    ///     fn meter(&self, _index: usize) -> f32 {
+    ///         self.gain.value()
+    ///     }
+    /// }
+    ///
+    /// let mut fx = Fx::<Squeeze>::new();
+    /// fx.activate(48_000.0, 64)?;
+    /// fx.process(&mut [&mut [0.5; 64][..]], &[]);
+    /// assert_eq!((fx.meters(), fx.meter(0)), (&["reduction"][..], 6.0));
+    /// # Ok::<(), superb::primitives::SuperbError>(())
+    /// ```
+    const METERS: &'static [&'static str] = &[];
+
     /// Name, stable id, vendor, kind [`Kind::Effect`]. By default named
     /// after the type ([`Info::of`]).
     fn info() -> Info {
@@ -91,6 +124,13 @@ pub trait Effect: Default + Send + 'static {
     /// delay's or reverb's tail); `u32::MAX` for forever.
     fn tail(&self) -> u32 {
         0
+    }
+
+    /// Where meter `index` of [`METERS`](Effect::METERS) is now. Read after
+    /// each block, on the audio thread: must not allocate.
+    fn meter(&self, index: usize) -> f32 {
+        let _ = index;
+        0.0
     }
 
     /// Changes `planes` in place: one plane a channel, every one the same
@@ -270,6 +310,14 @@ impl<E: Effect> Processor for Fx<E> {
         E::PRESETS
     }
 
+    fn meters(&self) -> &'static [&'static str] {
+        E::METERS
+    }
+
+    fn meter(&self, index: usize) -> f32 {
+        self.effect.meter(index)
+    }
+
     fn sidechain(&self) -> bool {
         E::SIDECHAIN
     }
@@ -414,6 +462,11 @@ macro_rules! built_in {
 
         impl Effect for $name {
             const PARAMS: &'static [Param] = &[$($spec),*];
+            const METERS: &'static [&'static str] = &[built_in!(@name $name)];
+
+            fn meter(&self, _index: usize) -> f32 {
+                self.reduction_db()
+            }
 
             fn info() -> Info {
                 Info::effect(stringify!($name), $id)
@@ -438,6 +491,8 @@ macro_rules! built_in {
             }
         }
     };
+    (@name Leveler) => { "gain" };
+    (@name $other:ident) => { "reduction" };
     (@meter $p:expr, Leveler) => { $p.gain_db() };
     (@meter $p:expr, $other:ident) => { $p.reduction_db() };
 }

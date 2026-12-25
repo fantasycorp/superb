@@ -63,7 +63,8 @@ pub fn info_json<P: Processor + Default>() -> CString {
             labels.join(",")
         );
     }
-    json.push(']');
+    let meters: Vec<String> = processor.meters().iter().map(|m| quote(m)).collect();
+    let _ = write!(json, "],\"meters\":[{}]", meters.join(","));
     #[cfg(feature = "au-export")]
     {
         let code = |c: [u8; 4]| quote(&String::from_utf8_lossy(&c));

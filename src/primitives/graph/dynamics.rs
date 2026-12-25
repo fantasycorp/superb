@@ -4,7 +4,8 @@
 //! shared `Params` struct of atomics a control thread sets while the audio
 //! thread reads. Clean textbook designs: a peak or RMS detector, a static
 //! curve in decibels, attack and release on the gain. Character and noise
-//! reduction are a plugin's job.
+//! reduction are a plugin's job. The parts they are made of are in
+//! [`superb::dsp`](crate::dsp) for writing your own.
 //!
 //! Every node here is stereo-linked: one gain for all its channels, from
 //! the loudest of them, so the image never shifts. `prepare` allocates
@@ -57,54 +58,15 @@
 
 use std::sync::Arc;
 
-use crate::primitives::analysis::filter::Biquad;
 use crate::primitives::analysis::meter::TruePeakMeter;
 use crate::primitives::buffers::gain::{db_to_linear, linear_to_db};
 use crate::primitives::buffers::PlanarBuffer;
+use crate::primitives::graph::dynamics_parts::{
+    Ballistics, Bandpass, Detector, GainCurve, Level, Lookahead,
+};
 use crate::primitives::graph::{Node, NodeChannels, ProcessContext, ProcessStatus};
 use crate::primitives::realtime::AtomicF32;
 use crate::primitives::SampleRate;
-
-/// The one-pole coefficient that gets 63% of the way in `ms`
-/// milliseconds; 0 for an instant move.
-fn coefficient(ms: f32, rate: f32) -> f32 {
-    if ms <= 0.0 {
-        0.0
-    } else {
-        (-1.0 / (ms * 0.001 * rate)).exp()
-    }
-}
-
-/// Moves `current` toward `target` by one sample: `attack` when the
-/// reduction grows, `release` when it shrinks (both one-pole
-/// coefficients).
-#[inline]
-fn follow(current: f32, target: f32, attack: f32, release: f32) -> f32 {
-    let c = if target > current { attack } else { release };
-    target + c * (current - target)
-}
-
-/// The loudest sample across channels at frame `n`.
-#[inline]
-fn peak_at(input: &PlanarBuffer, n: usize) -> f32 {
-    input.planes().fold(0.0f32, |m, p| m.max(p[n].abs()))
-}
-
-/// The static curve of a compressor: how many dB to take off a signal at
-/// `level_db`, given a threshold, a ratio and a soft knee of `knee_db`
-/// around the threshold. Zero or more.
-fn compression_db(level_db: f32, threshold_db: f32, ratio: f32, knee_db: f32) -> f32 {
-    let over = level_db - threshold_db;
-    let slope = 1.0 - 1.0 / ratio.max(1.0);
-    if knee_db > 0.0 && over.abs() <= knee_db / 2.0 {
-        let x = over + knee_db / 2.0;
-        slope * x * x / (2.0 * knee_db)
-    } else if over > 0.0 {
-        slope * over
-    } else {
-        0.0
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Compressor
@@ -212,10 +174,9 @@ pub struct Compressor {
     params: Arc<CompressorParams>,
     channels: usize,
     rate: f32,
-    /// The detected peak level, linear: instant attack, the release.
-    envelope: f32,
-    /// Current gain reduction, dB, zero or more.
-    reduction: f32,
+    /// Hears the peak level: instant attack, the release.
+    detector: Detector,
+    gain: Ballistics,
 }
 
 impl Compressor {
@@ -225,8 +186,8 @@ impl Compressor {
             params,
             channels,
             rate: 48_000.0,
-            envelope: 0.0,
-            reduction: 0.0,
+            detector: Detector::default(),
+            gain: Ballistics::default(),
         }
     }
 }
@@ -246,8 +207,8 @@ impl Node for Compressor {
     }
 
     fn reset(&mut self) {
-        self.envelope = 0.0;
-        self.reduction = 0.0;
+        self.detector.reset();
+        self.gain.reset(0.0);
     }
 
     fn process(
@@ -257,8 +218,7 @@ impl Node for Compressor {
         output: &mut PlanarBuffer,
     ) -> ProcessStatus {
         if ctx.input_is_silent {
-            self.envelope = 0.0;
-            self.reduction = 0.0;
+            self.reset();
             self.params.reduction_db.set(0.0);
             return ProcessStatus::Silent;
         }
@@ -266,28 +226,27 @@ impl Node for Compressor {
             return ProcessStatus::Silent;
         }
         let p = &self.params;
-        let (threshold, ratio, knee, makeup) = (
-            p.threshold_db.get(),
-            p.ratio.get(),
-            p.knee_db.get(),
-            p.makeup_db.get(),
-        );
-        let attack = coefficient(p.attack_ms.get(), self.rate);
-        let release = coefficient(p.release_ms.get(), self.rate);
+        let curve = GainCurve {
+            threshold: p.threshold_db.get(),
+            ratio: p.ratio.get(),
+            knee: p.knee_db.get(),
+        };
+        let (attack, release) = (p.attack_ms.get(), p.release_ms.get());
+        let makeup = p.makeup_db.get();
         for n in 0..ctx.frames {
             // A peak detector that holds through a tone's zero crossings
             // (instant attack, the release), the curve on it, and the attack
             // and release on the gain it asks for.
-            self.envelope = follow(self.envelope, peak_at(input, n), 0.0, release);
-            let level = linear_to_db(self.envelope.max(1e-9));
-            let wanted = compression_db(level, threshold, ratio, knee);
-            self.reduction = follow(self.reduction, wanted, attack, release);
-            let gain = db_to_linear(makeup - self.reduction);
+            let heard = input.planes().map(|plane| plane[n]);
+            let level = self.detector.next(heard, Level::Peak, release, self.rate);
+            let wanted = curve.compress(level);
+            let reduction = self.gain.next(wanted, attack, release, self.rate);
+            let gain = db_to_linear(makeup - reduction);
             for plane in output.planes_mut() {
                 plane[n] *= gain;
             }
         }
-        p.reduction_db.set(self.reduction);
+        p.reduction_db.set(self.gain.value());
         ProcessStatus::Normal
     }
 }
@@ -356,23 +315,10 @@ pub struct Limiter {
     params: Arc<LimiterParams>,
     channels: usize,
     rate: f32,
-    /// Lookahead in frames (without the detector's own lag).
-    lookahead: usize,
     /// One true-peak detector per channel.
     detectors: Vec<TruePeakMeter>,
-    /// The audio, delayed by lookahead + detector lag: one ring per channel.
-    delay: Vec<Vec<f32>>,
-    /// Required reduction per upcoming frame, a ring the size of the lookahead.
-    required: Vec<f32>,
-    /// Indices into `required` whose values decrease: the sliding maximum.
-    deque: Vec<usize>,
-    deque_head: usize,
-    deque_len: usize,
-    /// The sliding maximum per frame, for the running average.
-    maxima: Vec<f32>,
-    sum: f32,
-    write: usize,
-    reduction: f32,
+    lookahead: Lookahead,
+    gain: Ballistics,
 }
 
 impl Limiter {
@@ -382,49 +328,10 @@ impl Limiter {
             params,
             channels,
             rate: 48_000.0,
-            lookahead: 0,
             detectors: Vec::new(),
-            delay: Vec::new(),
-            required: Vec::new(),
-            deque: Vec::new(),
-            deque_head: 0,
-            deque_len: 0,
-            maxima: Vec::new(),
-            sum: 0.0,
-            write: 0,
-            reduction: 0.0,
+            lookahead: Lookahead::default(),
+            gain: Ballistics::default(),
         }
-    }
-
-    fn total_delay(&self) -> usize {
-        self.lookahead + TruePeakMeter::lag()
-    }
-
-    /// Pushes this frame's required reduction into the lookahead window
-    /// and returns the window's maximum (a monotonic deque over a ring).
-    #[inline]
-    fn window_max(&mut self, required: f32) -> f32 {
-        let l = self.required.len();
-        let at = self.write % l;
-        // The index leaving the window.
-        if self.deque_len > 0 && self.deque[self.deque_head] == at {
-            self.deque_head = (self.deque_head + 1) % l;
-            self.deque_len -= 1;
-        }
-        // Drop everything smaller than the newcomer from the back.
-        while self.deque_len > 0 {
-            let back = (self.deque_head + self.deque_len - 1) % l;
-            if self.required[self.deque[back]] <= required {
-                self.deque_len -= 1;
-            } else {
-                break;
-            }
-        }
-        self.required[at] = required;
-        let back = (self.deque_head + self.deque_len) % l;
-        self.deque[back] = at;
-        self.deque_len += 1;
-        self.required[self.deque[self.deque_head]]
     }
 }
 
@@ -439,33 +346,25 @@ impl Node for Limiter {
 
     fn prepare(&mut self, sample_rate: SampleRate, _max_frames: usize) {
         self.rate = sample_rate.hz() as f32;
-        self.lookahead = ((LIMITER_LOOKAHEAD_MS * 0.001 * self.rate) as usize).max(1);
         self.detectors = vec![TruePeakMeter::new(); self.channels];
-        self.delay = vec![vec![0.0; self.total_delay()]; self.channels];
-        self.required = vec![0.0; self.lookahead];
-        self.deque = vec![0; self.lookahead];
-        self.maxima = vec![0.0; self.lookahead];
-        self.reset();
+        // The detectors answer for the frame `lag` samples back.
+        self.lookahead.activate(
+            self.channels,
+            LIMITER_LOOKAHEAD_MS,
+            TruePeakMeter::lag(),
+            self.rate,
+        );
+        self.gain.reset(0.0);
     }
 
     fn reset(&mut self) {
-        for d in &mut self.detectors {
-            *d = TruePeakMeter::new();
-        }
-        for ring in &mut self.delay {
-            ring.iter_mut().for_each(|s| *s = 0.0);
-        }
-        self.required.iter_mut().for_each(|r| *r = 0.0);
-        self.maxima.iter_mut().for_each(|m| *m = 0.0);
-        self.deque_head = 0;
-        self.deque_len = 0;
-        self.sum = 0.0;
-        self.write = 0;
-        self.reduction = 0.0;
+        self.detectors.fill(TruePeakMeter::new());
+        self.lookahead.reset();
+        self.gain.reset(0.0);
     }
 
     fn latency_frames(&self) -> usize {
-        self.total_delay()
+        self.lookahead.latency() as usize
     }
 
     fn process(
@@ -474,62 +373,44 @@ impl Node for Limiter {
         input: &PlanarBuffer,
         output: &mut PlanarBuffer,
     ) -> ProcessStatus {
-        if self.required.is_empty() {
+        if self.lookahead.latency() == 0 {
             return ProcessStatus::Silent; // not prepared
         }
-        if output.set_frames(ctx.frames).is_err() {
+        if ctx.input_is_silent {
+            // What is still in the lookahead comes out.
+            if output.set_frames(ctx.frames).is_err() {
+                return ProcessStatus::Silent;
+            }
+            output.fill(0.0);
+        } else if output.copy_from(input).is_err() {
             return ProcessStatus::Silent;
         }
         let ceiling_db = self.params.ceiling_db.get();
         let ceiling = db_to_linear(ceiling_db);
-        let release = coefficient(self.params.release_ms.get(), self.rate);
-        let total = self.total_delay();
-        let l = self.lookahead as f32;
+        let release = self.params.release_ms.get();
         for n in 0..ctx.frames {
-            // What this frame will need once it comes out of the delay: the
-            // detectors answer for the frame `lag` samples back, which is
-            // why the delay is lookahead + lag.
-            let mut tp = 0.0f32;
-            for (ch, detector) in self.detectors.iter_mut().enumerate() {
-                let sample = if ctx.input_is_silent {
-                    0.0
-                } else {
-                    input.channel(ch)[n]
-                };
-                tp = tp.max(detector.hear(sample));
-            }
-            let required = if tp > ceiling {
-                linear_to_db(tp) - ceiling_db
+            let true_peak = self
+                .detectors
+                .iter_mut()
+                .zip(output.planes())
+                .fold(0.0f32, |m, (detector, plane)| {
+                    m.max(detector.hear(plane[n]))
+                });
+            let over = if true_peak > ceiling {
+                linear_to_db(true_peak) - ceiling_db
             } else {
                 0.0
             };
-            let maximum = self.window_max(required);
-            // Running average of the window maxima over the lookahead: a
-            // ramp that arrives at the full reduction with the peak.
-            let slot = self.write % self.maxima.len();
-            self.sum += maximum - self.maxima[slot];
-            self.maxima[slot] = maximum;
-            let smooth = (self.sum / l).max(0.0);
-            // Attack is the ramp; release is a one-pole back toward it.
-            self.reduction = if smooth >= self.reduction {
-                smooth
-            } else {
-                smooth + release * (self.reduction - smooth)
-            };
-            let gain = db_to_linear(-self.reduction);
-            let at = self.write % total;
-            for (ch, ring) in self.delay.iter_mut().enumerate() {
-                let delayed = ring[at];
-                ring[at] = if ctx.input_is_silent {
-                    0.0
-                } else {
-                    input.channel(ch)[n]
-                };
-                output.channel_mut(ch)[n] = (delayed * gain).clamp(-ceiling, ceiling);
+            let ramp = self
+                .lookahead
+                .next(over, output.planes_mut().map(|plane| &mut plane[n]));
+            // The ramp is the attack; the release lets it back up.
+            let gain = db_to_linear(-self.gain.next(ramp, 0.0, release, self.rate));
+            for plane in output.planes_mut() {
+                plane[n] = (plane[n] * gain).clamp(-ceiling, ceiling);
             }
-            self.write = self.write.wrapping_add(1);
         }
-        self.params.reduction_db.set(self.reduction);
+        self.params.reduction_db.set(self.gain.value());
         if ctx.input_is_silent && output.is_silent() {
             ProcessStatus::Silent
         } else {
@@ -645,11 +526,10 @@ pub struct Gate {
     params: Arc<GateParams>,
     channels: usize,
     rate: f32,
-    /// Smoothed peak level, linear.
-    envelope: f32,
+    detector: Detector,
     /// Samples of hold left before the gate may close.
     hold_left: usize,
-    reduction: f32,
+    gain: Ballistics,
 }
 
 impl Gate {
@@ -659,9 +539,9 @@ impl Gate {
             params,
             channels,
             rate: 48_000.0,
-            envelope: 0.0,
+            detector: Detector::default(),
             hold_left: 0,
-            reduction: 0.0,
+            gain: Ballistics::default(),
         }
     }
 }
@@ -681,9 +561,9 @@ impl Node for Gate {
     }
 
     fn reset(&mut self) {
-        self.envelope = 0.0;
+        self.detector.reset();
         self.hold_left = 0;
-        self.reduction = 0.0;
+        self.gain.reset(0.0);
     }
 
     fn process(
@@ -696,7 +576,7 @@ impl Node for Gate {
         let range = p.range_db.get();
         if ctx.input_is_silent {
             // Nothing to pass; the gate closes behind the silence.
-            self.reduction = range;
+            self.gain.reset(range);
             self.hold_left = 0;
             p.reduction_db.set(range);
             return ProcessStatus::Silent;
@@ -704,40 +584,33 @@ impl Node for Gate {
         if output.copy_from(input).is_err() {
             return ProcessStatus::Silent;
         }
-        let threshold = p.threshold_db.get();
-        let ratio = p.ratio.get();
+        let curve = GainCurve {
+            threshold: p.threshold_db.get(),
+            ratio: p.ratio.get(),
+            knee: 0.0,
+        };
         let hold = (p.hold_ms.get() * 0.001 * self.rate) as usize;
-        let attack = coefficient(p.attack_ms.get(), self.rate);
-        let release = coefficient(p.release_ms.get(), self.rate);
-        // The detector follows peaks fast and lets go in a millisecond.
-        let detector_release = coefficient(1.0, self.rate);
+        let (attack, release) = (p.attack_ms.get(), p.release_ms.get());
         for n in 0..ctx.frames {
-            let peak = peak_at(input, n);
-            self.envelope = if peak > self.envelope {
-                peak
-            } else {
-                peak + detector_release * (self.envelope - peak)
-            };
-            let level = linear_to_db(self.envelope.max(1e-9));
-            let wanted = if level >= threshold {
+            // The detector follows peaks fast and lets go in a millisecond.
+            let heard = input.planes().map(|plane| plane[n]);
+            let level = self.detector.next(heard, Level::Peak, 1.0, self.rate);
+            let wanted = if level >= curve.threshold {
                 self.hold_left = hold;
                 0.0
             } else if self.hold_left > 0 {
                 self.hold_left -= 1;
                 0.0
-            } else if ratio.is_finite() {
-                ((threshold - level) * (ratio - 1.0)).min(range)
             } else {
-                range
+                curve.expand(level).min(range)
             };
             // Opening is the attack (reduction shrinking), closing the release.
-            self.reduction = follow(self.reduction, wanted, release, attack);
-            let gain = db_to_linear(-self.reduction);
+            let gain = db_to_linear(-self.gain.next(wanted, release, attack, self.rate));
             for plane in output.planes_mut() {
                 plane[n] *= gain;
             }
         }
-        p.reduction_db.set(self.reduction);
+        p.reduction_db.set(self.gain.value());
         ProcessStatus::Normal
     }
 }
@@ -810,12 +683,10 @@ pub struct DeEsser {
     channels: usize,
     rate: f32,
     /// The sidechain band-pass, one per channel.
-    sidechain: Vec<Biquad>,
-    /// The frequency the sidechain was designed for.
-    designed_hz: f32,
-    /// The band's peak level, linear: instant attack, the release.
-    envelope: f32,
-    reduction: f32,
+    sidechain: Vec<Bandpass>,
+    /// Hears the band: instant attack, the release.
+    detector: Detector,
+    gain: Ballistics,
 }
 
 impl DeEsser {
@@ -826,17 +697,9 @@ impl DeEsser {
             channels,
             rate: 48_000.0,
             sidechain: Vec::new(),
-            designed_hz: 0.0,
-            envelope: 0.0,
-            reduction: 0.0,
+            detector: Detector::default(),
+            gain: Ballistics::default(),
         }
-    }
-
-    fn design(&mut self) {
-        let hz = self.params.frequency_hz.get();
-        let filter = Biquad::band_pass(f64::from(self.rate), f64::from(hz), 1.0);
-        self.sidechain.fill(filter);
-        self.designed_hz = hz;
     }
 }
 
@@ -851,17 +714,16 @@ impl Node for DeEsser {
 
     fn prepare(&mut self, sample_rate: SampleRate, _max_frames: usize) {
         self.rate = sample_rate.hz() as f32;
-        self.sidechain = vec![Biquad::band_pass(48_000.0, 6_500.0, 1.0); self.channels];
-        self.design();
-        self.reduction = 0.0;
+        self.sidechain = vec![Bandpass::default(); self.channels];
+        self.reset();
     }
 
     fn reset(&mut self) {
         for f in &mut self.sidechain {
             f.reset();
         }
-        self.envelope = 0.0;
-        self.reduction = 0.0;
+        self.detector.reset();
+        self.gain.reset(0.0);
     }
 
     fn process(
@@ -871,37 +733,32 @@ impl Node for DeEsser {
         output: &mut PlanarBuffer,
     ) -> ProcessStatus {
         if ctx.input_is_silent {
-            self.envelope = 0.0;
-            self.reduction = 0.0;
+            self.detector.reset();
+            self.gain.reset(0.0);
             self.params.reduction_db.set(0.0);
             return ProcessStatus::Silent;
         }
         if output.copy_from(input).is_err() || self.sidechain.is_empty() {
             return ProcessStatus::Silent;
         }
-        if self.params.frequency_hz.get() != self.designed_hz {
-            self.design(); // a few multiplications, no allocation
-        }
-        let threshold = self.params.threshold_db.get();
-        let ratio = self.params.ratio.get();
-        let attack = coefficient(0.5, self.rate);
-        let release = coefficient(40.0, self.rate);
+        let hz = self.params.frequency_hz.get();
+        let curve = GainCurve {
+            threshold: self.params.threshold_db.get(),
+            ratio: self.params.ratio.get(),
+            knee: 0.0,
+        };
+        let (attack, release) = (0.5, 40.0);
         for n in 0..ctx.frames {
-            let mut band = 0.0f32;
-            for (ch, filter) in self.sidechain.iter_mut().enumerate() {
-                let y = filter.process(f64::from(input.channel(ch)[n])) as f32;
-                band = band.max(y.abs());
-            }
-            self.envelope = follow(self.envelope, band, 0.0, release);
-            let level = linear_to_db(self.envelope.max(1e-9));
-            let wanted = compression_db(level, threshold, ratio, 0.0);
-            self.reduction = follow(self.reduction, wanted, attack, release);
-            let gain = db_to_linear(-self.reduction);
+            let filters = self.sidechain.iter_mut().zip(input.planes());
+            let band = filters.map(|(filter, plane)| filter.next(plane[n], hz, 1.0, self.rate));
+            let level = self.detector.next(band, Level::Peak, release, self.rate);
+            let wanted = curve.compress(level);
+            let gain = db_to_linear(-self.gain.next(wanted, attack, release, self.rate));
             for plane in output.planes_mut() {
                 plane[n] *= gain;
             }
         }
-        self.params.reduction_db.set(self.reduction);
+        self.params.reduction_db.set(self.gain.value());
         ProcessStatus::Normal
     }
 }
@@ -988,11 +845,11 @@ pub struct Leveler {
     params: Arc<LevelerParams>,
     channels: usize,
     rate: f32,
-    /// Mean square across channels, smoothed over about 300 ms.
-    mean_square: f32,
-    /// The recent peak, linear, letting go in 50 ms: says whether this is
+    /// The level across channels, averaged over about 300 ms.
+    average: Detector,
+    /// The recent peak, letting go in 50 ms: says whether this is
     /// a pause before the slow level could.
-    recent: f32,
+    recent: Detector,
     gain_db: f32,
 }
 
@@ -1003,8 +860,8 @@ impl Leveler {
             params,
             channels,
             rate: 48_000.0,
-            mean_square: 0.0,
-            recent: 0.0,
+            average: Detector::default(),
+            recent: Detector::default(),
             gain_db: 0.0,
         }
     }
@@ -1025,8 +882,8 @@ impl Node for Leveler {
     }
 
     fn reset(&mut self) {
-        self.mean_square = 0.0;
-        self.recent = 0.0;
+        self.average.reset();
+        self.recent.reset();
         self.gain_db = 0.0;
     }
 
@@ -1038,8 +895,8 @@ impl Node for Leveler {
     ) -> ProcessStatus {
         if ctx.input_is_silent {
             // A pause: the level falls, the gain holds.
-            self.mean_square = 0.0;
-            self.recent = 0.0;
+            self.average.reset();
+            self.recent.reset();
             return ProcessStatus::Silent;
         }
         if output.copy_from(input).is_err() {
@@ -1048,16 +905,12 @@ impl Node for Leveler {
         let p = &self.params;
         let (target, range, floor) = (p.target_db.get(), p.range_db.get(), p.floor_db.get());
         let step = p.speed_db_per_s.get() / self.rate;
-        let window = coefficient(300.0, self.rate);
-        let letting_go = coefficient(50.0, self.rate);
-        let channels = input.channels().max(1) as f32;
         for n in 0..ctx.frames {
-            let square: f32 = input.planes().map(|p| p[n] * p[n]).sum::<f32>() / channels;
-            self.mean_square = square + window * (self.mean_square - square);
+            let heard = || input.planes().map(|plane| plane[n]);
+            let level = self.average.next(heard(), Level::Rms, 300.0, self.rate);
             // The recent peak says "pause" long before the 300 ms level could.
-            self.recent = follow(self.recent, peak_at(input, n), 0.0, letting_go);
-            let level = 10.0 * self.mean_square.max(1e-18).log10();
-            if linear_to_db(self.recent.max(1e-9)) >= floor {
+            let recent = self.recent.next(heard(), Level::Peak, 50.0, self.rate);
+            if recent >= floor {
                 let wanted = (target - level).clamp(-range, range);
                 self.gain_db += (wanted - self.gain_db).clamp(-step, step);
             }
@@ -1122,20 +975,25 @@ mod tests {
 
     #[test]
     fn the_static_curve_is_textbook() {
+        let curve = |threshold, ratio, knee| GainCurve {
+            threshold,
+            ratio,
+            knee,
+        };
         // Hard knee: nothing under, slope above.
-        assert_eq!(compression_db(-30.0, -20.0, 4.0, 0.0), 0.0);
-        assert!((compression_db(-8.0, -20.0, 4.0, 0.0) - 9.0).abs() < 1e-6);
+        assert_eq!(curve(-20.0, 4.0, 0.0).compress(-30.0), 0.0);
+        assert!((curve(-20.0, 4.0, 0.0).compress(-8.0) - 9.0).abs() < 1e-6);
         assert_eq!(
-            compression_db(-8.0, -20.0, 1.0, 0.0),
+            curve(-20.0, 1.0, 0.0).compress(-8.0),
             0.0,
             "1:1 does nothing"
         );
         // Soft knee: half the hard-knee reduction at the threshold itself,
         // meeting the hard curve at its edge.
-        let at = compression_db(-20.0, -20.0, 4.0, 6.0);
+        let at = curve(-20.0, 4.0, 6.0).compress(-20.0);
         assert!((at - 0.75 * 3.0 / 4.0).abs() < 1e-6, "{at}");
-        assert!((compression_db(-17.0, -20.0, 4.0, 6.0) - 2.25).abs() < 1e-6);
-        assert_eq!(compression_db(-24.0, -20.0, 4.0, 6.0), 0.0);
+        assert!((curve(-20.0, 4.0, 6.0).compress(-17.0) - 2.25).abs() < 1e-6);
+        assert_eq!(curve(-20.0, 4.0, 6.0).compress(-24.0), 0.0);
     }
 
     #[test]

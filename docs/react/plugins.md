@@ -109,6 +109,61 @@ export_plugin!(Fx<TapeDrive>, editor = editor);
 - A processor that panics goes silent instead of taking the host down with
   it; the editor says so.
 
+### Building a compressor or a limiter
+
+`superb::dsp` has the parts dynamics processors are made of, the same ones
+Superb's own compressor and limiter run. Use them as they are and write only
+what makes yours different.
+
+| part | what it does |
+|---|---|
+| `Detector` | hears how loud all the channels are together, as `Level::Peak` or `Level::Rms` |
+| `GainCurve` | threshold, ratio and knee: how many dB to take off, for a compressor (`compress`) or a gate (`expand`) |
+| `Ballistics` | attack and release: how fast the gain follows |
+| `Lookahead` | delays the audio so the gain is down before a peak arrives; reports its latency |
+| `TruePeakMeter` | hears the peaks between samples |
+| `Highpass`, `Bandpass` | choose what the detector listens to: ignore the bass, or hear only an "s" |
+| `DryWet` | blends the original back in, lined up with a late wet side |
+
+The heart of a compressor, for each frame `i`:
+
+```rust,ignore
+let level = self.detector.next(planes.iter().map(|plane| plane[i]), Level::Peak, release, p.rate);
+let reduction = self.gain.next(curve.compress(level), attack, release, p.rate);
+let gain = db_to_linear(makeup - reduction);
+planes.iter_mut().for_each(|plane| plane[i] *= gain);
+```
+
+To key it from a side chain, set `Effect::SIDECHAIN` and give the detector
+the side chain's samples. `examples/plugins/compressor` is a whole plugin
+made this way, and the docs of `Lookahead` have a whole limiter.
+
+### Showing gain reduction
+
+An effect names the values its editor can show as meters, and says where
+each one is after every block:
+
+```rust,ignore
+const METERS: &[&str] = &["reduction"];
+
+fn meter(&self, _index: usize) -> f32 {
+    self.gain.value()  // dB, from Ballistics
+}
+```
+
+`superb` writes them into `params.gen.ts` beside the parameters, and
+`<Meter>` draws one natively, with no React render per frame:
+
+```tsx
+import { meters, params } from "./params.gen";
+
+<Meter meter={meters.reduction} max={20} from="top" className="w-3 h-36" />
+```
+
+Any number works: an envelope, an LFO, an input level. A meter shows the
+value as of the plugin's last block, and rests at 0 when the host stops
+running the plugin or bypasses the Audio Unit.
+
 ## The editor: `ui/editor.tsx`
 
 ```tsx
@@ -151,6 +206,7 @@ editor, not a knob that silently does nothing.
 | `<ParamControls />` | every parameter, for a first version |
 | `<Presets />` | ‹ name › preset stepper |
 | `<Meter />` | the plugin's output level, drawn natively at display rate |
+| `<Meter meter={…} max={20} from="top" />` | one of the plugin's own meters (`METERS`), such as gain reduction, as a bar from `min` to `max` |
 | `<PluginError />` | nothing, until the processor panics: then a notice that it stopped |
 | `<Image source frames frame />` | one frame of a filmstrip, for rendered knobs and lamps |
 | `<Path d viewBox fill stroke />` | a vector shape from SVG path data |

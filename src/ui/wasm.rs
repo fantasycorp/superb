@@ -403,6 +403,7 @@ impl BrowserScreen {
                 playing,
                 beats,
                 meters,
+                values: Vec::new(),
             },
             dt,
         )
