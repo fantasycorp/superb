@@ -237,6 +237,7 @@ impl EditorHost {
             kind: match info.kind {
                 Kind::Effect => "effect",
                 Kind::Instrument => "instrument",
+                Kind::NoteEffect => "note-effect",
             }
             .into(),
             params: (0u32..)

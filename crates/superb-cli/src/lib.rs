@@ -3,7 +3,8 @@
 //! library's [`main`].
 //!
 //! ```text
-//! superb plugin new "My Drive" [--instrument]  a plugin crate with a React editor
+//! superb plugin new "My Drive"                 a plugin crate with a React editor
+//!                   [--instrument | --note-effect]
 //! superb bundle [DIR]                         build, bundle, sign, check
 //! superb install [DIR]                        ... and copy into the plugin folders
 //! superb validate [BUNDLE...]                 load and play, then any validators on PATH
@@ -28,7 +29,8 @@ const HELP: &str = "\
 superb: build, bundle, sign and check Superb plugins (cargo superb works too)
 
 USAGE
-  superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]
+  superb plugin new NAME [--instrument | --note-effect] [--vendor NAME]
+                    [--superb-path PATH]
   superb bundle [DIR] [OPTIONS]
   superb install [DIR] [OPTIONS]
   superb validate BUNDLE...
@@ -60,6 +62,7 @@ DEV
 
 PLUGIN NEW OPTIONS
   --instrument         a synth that plays MIDI notes (default: an effect)
+  --note-effect        notes in, notes out: an arpeggiator to start from
   --vendor NAME        the maker name DAWs show and group the plugin under
                        (default: \"Your Company\"; change it before shipping)
   --superb-path PATH   use a local checkout of Superb instead of the release

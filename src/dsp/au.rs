@@ -12,7 +12,9 @@
 //!
 //! On macOS this implements Apple's `AudioComponentPlugInInterface` C ABI
 //! directly (no external crates, zero GPL dependencies), supporting both
-//! stereo effects (`aufx`) and MIDI instruments (`aumu`), parameters by
+//! stereo effects (`aufx`), MIDI instruments (`aumu`) and note effects
+//! (`aumi`, which send their notes through the host's MIDI output
+//! callback), parameters by
 //! their stable [`Param::host_id`](super::Param::host_id) (stepped ones as
 //! indexed lists with value strings), factory presets, `ClassInfo` state
 //! save/restore, the host's tempo and transport, every MIDI message a
@@ -43,11 +45,12 @@ pub use super::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
 use super::{Info, Kind, Processor};
 
 /// Four-character Audio Unit type code (`"aufx"` for effects, `"aumu"` for
-/// MIDI instruments).
+/// MIDI instruments, `"aumi"` for note effects).
 pub const fn au_type(kind: Kind) -> [u8; 4] {
     match kind {
         Kind::Effect => *b"aufx",
         Kind::Instrument => *b"aumu",
+        Kind::NoteEffect => *b"aumi",
     }
 }
 
@@ -216,7 +219,7 @@ macro_rules! export_au {
 mod macos {
     use super::super::param::check;
     use super::super::shared::{peak_of, EditNotifier, SharedParams};
-    use super::super::{sort_by_frame, Event, Kind, Processor, Transport, Unit};
+    use super::super::{sort_by_frame, Event, Kind, NoteOutput, Processor, Transport, Unit};
     use super::{
         au_type, fourcc_u32, manufacturer, subtype, EditorFactory, EditorHost, EditorView,
         ParentWindow,
@@ -296,6 +299,8 @@ mod macos {
     const PROP_IN_PLACE_PROCESSING: u32 = 29;
     const PROP_COCOA_UI: u32 = 31;
     const PROP_PRESENT_PRESET: u32 = 36;
+    const PROP_MIDI_OUTPUT_INFO: u32 = 47;
+    const PROP_MIDI_OUTPUT_CALLBACK: u32 = 48;
     const PROP_SUPERB_CREATE_EDITOR: u32 = 0x5350_4256; // "SPBV"
 
     const FLAG_IS_READABLE: u32 = 0x4000_0000;
@@ -323,6 +328,9 @@ mod macos {
     const K_CF_URL_POSIX_PATH_STYLE: isize = 0;
 
     const EVENT_CAPACITY: usize = 1024;
+    /// 32-bit words in a packet list of `EVENT_CAPACITY` messages: the
+    /// count, then at most 16 bytes a packet.
+    const PACKET_WORDS: usize = 1 + EVENT_CAPACITY * 4;
     /// Render notifications kept; more are refused rather than allocated
     /// for on the audio thread.
     const RENDER_NOTIFIES: usize = 8;
@@ -425,6 +433,58 @@ mod macos {
     struct AURenderCallbackStruct {
         input_proc: Option<AURenderCallback>,
         input_proc_ref_con: *mut c_void,
+    }
+
+    /// Takes the MIDI of one block. The list is a `MIDIPacketList` whose
+    /// time stamps are frames into the block.
+    type MidiOutputCallback = unsafe extern "C" fn(
+        user_data: *mut c_void,
+        in_time_stamp: *const AudioTimeStamp,
+        midi_out: u32,
+        packets: *const c_void,
+    ) -> OSStatus;
+
+    /// `AUMIDIOutputCallbackStruct`: where the host wants the MIDI sent.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct MidiOutput {
+        callback: Option<MidiOutputCallback>,
+        user_data: *mut c_void,
+    }
+    // SAFETY: plain C data; the host's callback is called from the render thread.
+    unsafe impl Send for MidiOutput {}
+
+    /// Writes `events` as a `MIDIPacketList` and returns how many packets it
+    /// holds. The list is packed to 4 bytes: a count, then for each packet a
+    /// 64-bit time stamp, a 16-bit length and the bytes. The next packet
+    /// starts on a 4-byte boundary on ARM, right after the last on Intel.
+    fn write_packets(words: &mut [u32], events: &[Event]) -> u32 {
+        // SAFETY: the same memory as bytes, which have no invalid values.
+        let bytes = unsafe {
+            slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), size_of_val(words))
+        };
+        let mut at = 4;
+        let mut count = 0u32;
+        for event in events {
+            let Some(message) = event.to_midi() else {
+                continue;
+            };
+            // Channel pressure is two bytes long.
+            let length = if message[0] & 0xF0 == 0xD0 { 2 } else { 3 };
+            let Some(packet) = bytes.get_mut(at..at + 10 + length) else {
+                break;
+            };
+            packet[..8].copy_from_slice(&u64::from(event.frame()).to_ne_bytes());
+            packet[8..10].copy_from_slice(&(length as u16).to_ne_bytes());
+            packet[10..].copy_from_slice(&message[..length]);
+            at += 10 + length;
+            if cfg!(target_arch = "aarch64") {
+                at = at.next_multiple_of(4);
+            }
+            count += 1;
+        }
+        bytes[..4].copy_from_slice(&count.to_ne_bytes());
+        count
     }
 
     #[repr(C)]
@@ -761,6 +821,12 @@ mod macos {
     struct Engine<P> {
         processor: P,
         events: Vec<Event>,
+        /// The notes it sends; no room when it sends none.
+        notes: NoteOutput,
+        /// Where the host takes them.
+        midi_output: Option<MidiOutput>,
+        /// The last block was bypassed.
+        was_bypassed: bool,
         sample_rate: f64,
         max_frames: u32,
         in_channels: u32,
@@ -788,6 +854,14 @@ mod macos {
         component_instance: AudioUnit,
         desc: AudioComponentDescription,
         effect: bool,
+        /// It sends notes: a MIDI output.
+        note_output: bool,
+        /// Notes pass a bypassed note effect.
+        note_effect: bool,
+        /// The packet list sent to the host. Apart from the engine, so the
+        /// host may call back into the unit while it takes the notes; only
+        /// the render thread locks it.
+        packets: Mutex<Vec<u32>>,
         /// An effect that takes a side chain: a second input element.
         sidechain: bool,
         /// The plugin's presets as `AUPreset`s, alive as long as the unit:
@@ -811,6 +885,7 @@ mod macos {
         }
         let effect = info.kind == Kind::Effect;
         let sidechain = effect && processor.sidechain();
+        let note_output = processor.note_output();
         let desc = if !desc.is_null() {
             // SAFETY: the host passes the AudioComponentDescription it matched.
             unsafe { *(desc as *const AudioComponentDescription) }
@@ -837,6 +912,9 @@ mod macos {
             component_instance: ptr::null_mut(),
             desc,
             effect,
+            note_output,
+            note_effect: info.kind == Kind::NoteEffect,
+            packets: Mutex::new(vec![0; if note_output { PACKET_WORDS } else { 0 }]),
             sidechain,
             factory_presets: (0i32..)
                 .zip(presets)
@@ -853,6 +931,9 @@ mod macos {
             engine: Mutex::new(Engine {
                 processor,
                 events: Vec::with_capacity(EVENT_CAPACITY),
+                notes: NoteOutput::with_capacity(if note_output { EVENT_CAPACITY } else { 0 }),
+                midi_output: None,
+                was_bypassed: false,
                 sample_rate: DEFAULT_SAMPLE_RATE,
                 max_frames: DEFAULT_MAX_FRAMES,
                 in_channels: 2,
@@ -979,6 +1060,8 @@ mod macos {
             eng.side[0].resize(max_frames, 0.0);
             eng.side[1].resize(max_frames, 0.0);
         }
+        // What was sounding before ends when the first block runs.
+        eng.notes.reset();
         eng.initialized = true;
         inst.shared.stale.store(true, Ordering::Release);
         NO_ERR
@@ -993,6 +1076,7 @@ mod macos {
         };
         let processor = &mut eng.processor;
         inst.shared.guard((), || processor.reset());
+        eng.notes.reset();
         eng.initialized = false;
         NO_ERR
     }
@@ -1009,6 +1093,7 @@ mod macos {
             let processor = &mut eng.processor;
             inst.shared.guard((), || processor.reset());
             eng.events.clear();
+            eng.notes.reset();
         }
         NO_ERR
     }
@@ -1149,6 +1234,12 @@ mod macos {
             }
             PROP_IN_PLACE_PROCESSING if scope == SCOPE_GLOBAL => (size_of::<u32>() as u32, true),
             PROP_PRESENT_PRESET if scope == SCOPE_GLOBAL => (size_of::<AUPreset>() as u32, true),
+            PROP_MIDI_OUTPUT_INFO if scope == SCOPE_GLOBAL && inst.note_output => {
+                (size_of::<CFTypeRef>() as u32, false)
+            }
+            PROP_MIDI_OUTPUT_CALLBACK if scope == SCOPE_GLOBAL && inst.note_output => {
+                (size_of::<MidiOutput>() as u32, true)
+            }
             PROP_COCOA_UI if scope == SCOPE_GLOBAL && inst.editor.is_some() => {
                 (size_of::<AudioUnitCocoaViewInfo>() as u32, false)
             }
@@ -1422,6 +1513,15 @@ mod macos {
                 *io_size = size_of::<u32>() as u32;
                 NO_ERR
             }
+            PROP_MIDI_OUTPUT_INFO if scope == SCOPE_GLOBAL && inst.note_output => {
+                // One output, by name. The array keeps the string.
+                let name = cf_str("MIDI Out");
+                *(out_data as *mut CFTypeRef) =
+                    CFArrayCreate(ptr::null(), &name, 1, &kCFTypeArrayCallBacks);
+                CFRelease(name);
+                *io_size = size_of::<CFTypeRef>() as u32;
+                NO_ERR
+            }
             PROP_COCOA_UI if scope == SCOPE_GLOBAL && inst.editor.is_some() => {
                 cocoa_ui::ensure_registered();
                 let info = &mut *(out_data as *mut AudioUnitCocoaViewInfo);
@@ -1579,6 +1679,20 @@ mod macos {
                 NO_ERR
             }
             PROP_IN_PLACE_PROCESSING if scope == SCOPE_GLOBAL => NO_ERR,
+            PROP_MIDI_OUTPUT_CALLBACK if scope == SCOPE_GLOBAL && inst.note_output => {
+                let Ok(mut eng) = inst.engine.lock() else {
+                    return K_AUDIO_PARAM_ERROR;
+                };
+                if in_data.is_null() {
+                    eng.midi_output = None;
+                } else if (in_size as usize) >= size_of::<MidiOutput>() {
+                    let output = *(in_data as *const MidiOutput);
+                    eng.midi_output = output.callback.map(|_| output);
+                } else {
+                    return K_AUDIO_PARAM_ERROR;
+                }
+                NO_ERR
+            }
             PROP_PRESENT_PRESET if scope == SCOPE_GLOBAL => {
                 if in_data.is_null() || (in_size as usize) < size_of::<AUPreset>() {
                     return K_AUDIO_PARAM_ERROR;
@@ -1891,10 +2005,10 @@ mod macos {
                 side_ok = false;
             }
         }
-        let Ok(mut eng) = inst.engine.try_lock() else {
+        let Ok(mut guard) = inst.engine.try_lock() else {
             return NO_ERR;
         };
-        let eng = &mut *eng;
+        let eng = &mut *guard;
 
         if inst.shared.stale.swap(false, Ordering::Acquire) {
             for index in 0..inst.shared.params.len() as u32 {
@@ -1944,16 +2058,43 @@ mod macos {
 
         let events = &eng.events;
         let processor = &mut eng.processor;
+        let notes = &mut eng.notes;
         let shared = &inst.shared;
-        if !eng.bypass {
+        notes.start(frames);
+        if inst.note_output && eng.was_bypassed != eng.bypass {
+            // Going in, the plugin forgets its keys; either way what was
+            // sounding ends, as whoever started it will not end it.
+            if eng.bypass {
+                shared.guard((), || processor.reset());
+            }
+            notes.release_all(0);
+        }
+        eng.was_bypassed = eng.bypass;
+        if eng.bypass && inst.note_effect {
+            for event in events {
+                if let Event::Param { id, value, .. } = *event {
+                    shared.guard((), || {
+                        processor.set_param(id, value);
+                    });
+                } else {
+                    notes.send(*event);
+                }
+            }
+            for plane in [p0, p1].into_iter().flatten() {
+                plane.fill(0.0);
+            }
+            shared.record_peak(0, 0.0);
+            shared.record_peak(1, 0.0);
+        } else if !eng.bypass {
+            let mut ran = true;
             match (p0, p1) {
                 (Some(left), Some(right)) => {
                     if !inst.effect {
                         left.fill(0.0);
                         right.fill(0.0);
                     }
-                    let ran = shared.guard(false, || {
-                        processor.process(&mut [&mut *left, &mut *right], events);
+                    ran = shared.guard(false, || {
+                        processor.process_notes(&mut [&mut *left, &mut *right], events, notes);
                         true
                     });
                     if !ran {
@@ -1967,8 +2108,8 @@ mod macos {
                     if !inst.effect {
                         left.fill(0.0);
                     }
-                    let ran = shared.guard(false, || {
-                        processor.process(&mut [&mut *left], events);
+                    ran = shared.guard(false, || {
+                        processor.process_notes(&mut [&mut *left], events, notes);
                         true
                     });
                     if !ran {
@@ -1978,9 +2119,20 @@ mod macos {
                     shared.record_peak(0, p);
                     shared.record_peak(1, p);
                 }
+                _ if inst.note_output => {
+                    // No audio buffers. Notes still need time to pass.
+                    let plane = &mut eng.scratch[0][..frames];
+                    ran = shared.guard(false, || {
+                        processor.process_notes(&mut [plane], events, notes);
+                        true
+                    });
+                }
                 _ => {
                     shared.guard((), || processor.process(&mut [], events));
                 }
+            }
+            if !ran {
+                notes.release_all(0);
             }
         } else if let (Some(left), Some(right)) = (p0, p1) {
             shared.record_peak(0, peak_of(left));
@@ -1992,6 +2144,15 @@ mod macos {
             shared.publish(&eng.processor);
         }
         eng.events.clear();
+        if let Some(output) = eng.midi_output {
+            if let (Ok(mut packets), Some(callback)) = (inst.packets.try_lock(), output.callback) {
+                let count = write_packets(&mut packets, eng.notes.events());
+                drop(guard);
+                if count > 0 {
+                    callback(output.user_data, in_time_stamp, 0, packets.as_ptr().cast());
+                }
+            }
+        }
         notify(flags_in | (1 << 3));
         NO_ERR
     }
@@ -2462,6 +2623,149 @@ mod macos {
     #[cfg(test)]
     pub(crate) mod test_helpers {
         use super::*;
+        use crate::dsp::note_effect::fixture::Fifths;
+        use crate::dsp::NoteFx;
+
+        /// Reads a packet list back: the frame and bytes of each packet.
+        unsafe extern "C" fn take_midi(
+            user_data: *mut c_void,
+            _time: *const AudioTimeStamp,
+            output: u32,
+            packets: *const c_void,
+        ) -> OSStatus {
+            assert_eq!(output, 0);
+            let heard = &mut *user_data.cast::<Vec<(u64, Vec<u8>)>>();
+            let bytes = packets.cast::<u8>();
+            let mut at = 4;
+            for _ in 0..packets.cast::<u32>().read() {
+                let frame = bytes.add(at).cast::<u64>().read_unaligned();
+                let length = usize::from(bytes.add(at + 8).cast::<u16>().read_unaligned());
+                heard.push((
+                    frame,
+                    slice::from_raw_parts(bytes.add(at + 10), length).to_vec(),
+                ));
+                at += 10 + length;
+                if cfg!(target_arch = "aarch64") {
+                    at = at.next_multiple_of(4);
+                }
+            }
+            NO_ERR
+        }
+
+        /// Renders `frames` with no audio buffers.
+        unsafe fn render_notes(raw: *mut c_void, frames: u32) {
+            let mut list = AudioBufferList {
+                number_buffers: 0,
+                buffers: [AudioBuffer {
+                    number_channels: 0,
+                    data_byte_size: 0,
+                    data: ptr::null_mut(),
+                }],
+            };
+            let time: AudioTimeStamp = std::mem::zeroed();
+            assert_eq!(
+                au_render::<NoteFx<Fifths>>(raw, ptr::null_mut(), &time, 0, frames, &mut list),
+                NO_ERR
+            );
+        }
+
+        pub unsafe fn exercise_note_output() {
+            type Unit = NoteFx<Fifths>;
+            let raw = factory::<Unit>(ptr::null(), None);
+            assert_eq!(au_open::<Unit>(raw, ptr::null_mut()), NO_ERR);
+            let mut names: CFTypeRef = ptr::null();
+            let mut size = size_of::<CFTypeRef>() as u32;
+            assert_eq!(
+                au_get_property::<Unit>(
+                    raw,
+                    PROP_MIDI_OUTPUT_INFO,
+                    SCOPE_GLOBAL,
+                    0,
+                    (&mut names as *mut CFTypeRef).cast(),
+                    &mut size,
+                ),
+                NO_ERR
+            );
+            assert!(!names.is_null());
+            CFRelease(names);
+
+            let mut heard: Vec<(u64, Vec<u8>)> = Vec::new();
+            let user_data: *mut Vec<(u64, Vec<u8>)> = &mut heard;
+            let output = MidiOutput {
+                callback: Some(take_midi),
+                user_data: user_data.cast(),
+            };
+            let bypass = |on: u32| {
+                let id = PROP_BYPASS_EFFECT;
+                let on: *const u32 = &on;
+                assert_eq!(
+                    au_set_property::<Unit>(raw, id, SCOPE_GLOBAL, 0, on.cast(), 4),
+                    NO_ERR
+                );
+            };
+            assert_eq!(
+                au_set_property::<Unit>(
+                    raw,
+                    PROP_MIDI_OUTPUT_CALLBACK,
+                    SCOPE_GLOBAL,
+                    0,
+                    (&output as *const MidiOutput).cast(),
+                    size_of::<MidiOutput>() as u32,
+                ),
+                NO_ERR
+            );
+            assert_eq!(au_initialize::<Unit>(raw), NO_ERR);
+            let midi = |status, first, second, frame| {
+                assert_eq!(
+                    au_midi_event::<Unit>(raw, status, first, second, frame),
+                    NO_ERR
+                );
+            };
+            let take = || std::mem::take(&mut *user_data);
+
+            // A fifth above, where the key is; a controller as it came, and
+            // pressure, two bytes long, before the note after it.
+            midi(0xB0, 1, 127, 8);
+            midi(0xD2, 127, 0, 16);
+            midi(0x90, 60, 127, 32);
+            render_notes(raw, 128);
+            assert_eq!(
+                take(),
+                [
+                    (8, vec![0xB0, 1, 127]),
+                    (16, vec![0xD2, 127]),
+                    (32, vec![0x90, 67, 127])
+                ]
+            );
+            // A hundred frames long: into the next block.
+            render_notes(raw, 128);
+            assert_eq!(take(), [(4, vec![0x80, 67, 0])]);
+
+            // A reset ends what sounds.
+            midi(0x90, 62, 127, 100);
+            render_notes(raw, 128);
+            assert_eq!(take(), [(100, vec![0x90, 69, 127])]);
+            assert_eq!(au_reset::<Unit>(raw, SCOPE_GLOBAL, 0), NO_ERR);
+            render_notes(raw, 128);
+            assert_eq!(take(), [(0, vec![0x80, 69, 0])]);
+
+            // So does bypass, which lets keys through as they are.
+            midi(0x90, 62, 127, 100);
+            render_notes(raw, 128);
+            take();
+            bypass(1);
+            midi(0x90, 40, 127, 5);
+            render_notes(raw, 128);
+            assert_eq!(take(), [(0, vec![0x80, 69, 0]), (5, vec![0x90, 40, 127])]);
+            bypass(0);
+            render_notes(raw, 128);
+            assert_eq!(take(), [(0, vec![0x80, 40, 0])]);
+            render_notes(raw, 128);
+            assert_eq!(take(), []);
+
+            assert_eq!(au_uninitialize::<Unit>(raw), NO_ERR);
+            assert_eq!(au_close::<Unit>(raw), NO_ERR);
+        }
 
         pub unsafe fn exercise_full_lifecycle<P: Processor + Default + 'static>(
             editor: Option<EditorFactory>,
@@ -2659,6 +2963,7 @@ mod tests {
         assert!(a.iter().all(|ch| ch.is_ascii_alphanumeric()));
         assert_eq!(au_type(Kind::Effect), *b"aufx");
         assert_eq!(au_type(Kind::Instrument), *b"aumu");
+        assert_eq!(au_type(Kind::NoteEffect), *b"aumi");
     }
 
     #[test]
@@ -2676,6 +2981,13 @@ mod tests {
         let set = acme.au(*b"Acme", *b"Drv1");
         assert_eq!((manufacturer(&set), subtype(&set)), (*b"Acme", *b"Drv1"));
         assert_eq!(subtype(&plain), fourcc("com.acme.drive"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_note_effect_sends_its_notes_to_the_midi_output_callback() {
+        // SAFETY: the unit is driven as a host drives it.
+        unsafe { macos::test_helpers::exercise_note_output() }
     }
 
     #[cfg(target_os = "macos")]

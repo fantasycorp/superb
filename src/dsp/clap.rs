@@ -1,11 +1,13 @@
-//! CLAP export for a [`Processor`]: one stereo effect or instrument in a
-//! `.clap` bundle, loaded by Bitwig, Reaper, FL Studio, Studio One and
+//! CLAP export for a [`Processor`]: one stereo effect or instrument, or a
+//! note effect, in a `.clap` bundle, loaded by Bitwig, Reaper, FL Studio, Studio One and
 //! every other CLAP host.
 //!
 //! [`export_clap!`](crate::export_clap) writes the `clap_entry` symbol; the
 //! plugin speaks the core CLAP API plus the `audio-ports` (a side-chain
-//! input for an effect that wants one), `note-ports` (CLAP notes and MIDI,
-//! for an instrument), `params` (by [`Param::host_id`](super::Param::host_id), stepped ones as
+//! input for an effect that wants one, none at all for a note effect),
+//! `note-ports` (CLAP notes and MIDI: in for an instrument or a note
+//! effect, out for a plugin with a
+//! [`note_output`](Processor::note_output)), `params` (by [`Param::host_id`](super::Param::host_id), stepped ones as
 //! lists), `state` (the same bytes the VST3 and Audio Unit wrappers save),
 //! `latency`, `tail` and `gui` extensions. The host's transport reaches
 //! [`Processor::transport`], and a panic in the processor or the editor
@@ -68,8 +70,8 @@ use clap_sys::host::clap_host;
 use clap_sys::id::{clap_id, CLAP_INVALID_ID};
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
 use clap_sys::plugin_features::{
-    CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_STEREO,
-    CLAP_PLUGIN_FEATURE_SYNTHESIZER,
+    CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_INSTRUMENT,
+    CLAP_PLUGIN_FEATURE_NOTE_EFFECT, CLAP_PLUGIN_FEATURE_STEREO, CLAP_PLUGIN_FEATURE_SYNTHESIZER,
 };
 use clap_sys::process::{clap_process, clap_process_status, CLAP_PROCESS_CONTINUE};
 use clap_sys::stream::{clap_istream, clap_ostream};
@@ -78,7 +80,7 @@ use clap_sys::version::CLAP_VERSION;
 use super::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
 use super::param::check;
 use super::shared::{peak_of, EditNotifier, SharedParams};
-use super::{sort_by_frame, Event, Kind, Processor, Transport};
+use super::{sort_by_frame, Event, Kind, NoteOutput, Processor, Transport};
 
 /// The bindings `export_clap!` names; not part of Superb's API.
 #[doc(hidden)]
@@ -129,6 +131,7 @@ impl Factory {
                 CLAP_PLUGIN_FEATURE_STEREO.as_ptr(),
                 ptr::null(),
             ]),
+            Kind::NoteEffect => Box::new([CLAP_PLUGIN_FEATURE_NOTE_EFFECT.as_ptr(), ptr::null()]),
         };
         let strings = [
             text(info.id),
@@ -306,6 +309,11 @@ impl EditNotifier for ClapNotifier {
 struct Audio<P> {
     processor: P,
     events: Vec<Event>,
+    /// The notes it sends; no room when it sends none.
+    notes: NoteOutput,
+    /// The plane a plugin that sends notes runs over when the host gives it
+    /// no audio output.
+    scratch: Vec<f32>,
     side: [Vec<f32>; 2],
     max_frames: usize,
     active: bool,
@@ -317,8 +325,9 @@ struct Instance<P> {
     raw: clap_plugin,
     host: HostPtr,
     shared: Arc<SharedParams>,
-    effect: bool,
+    kind: Kind,
     sidechain: bool,
+    note_output: bool,
     audio: Mutex<Audio<P>>,
     gestures: Arc<Mutex<Vec<Gesture>>>,
     editor: Option<EditorFactory>,
@@ -335,8 +344,9 @@ unsafe fn create<P: Processor + Default + 'static>(
     if check(params).is_err() {
         return ptr::null();
     }
-    let effect = info.kind == Kind::Effect;
-    let sidechain = effect && processor.sidechain();
+    let sidechain = info.kind == Kind::Effect && processor.sidechain();
+    let note_output = processor.note_output();
+    let room = if note_output { EVENT_CAPACITY } else { 0 };
     let shared = Arc::new(
         SharedParams::new(info, params, processor.presets()).with_meters(processor.meters()),
     );
@@ -363,11 +373,14 @@ unsafe fn create<P: Processor + Default + 'static>(
         },
         host: HostPtr(host),
         shared,
-        effect,
+        kind: info.kind,
         sidechain,
+        note_output,
         audio: Mutex::new(Audio {
             processor,
             events: Vec::with_capacity(EVENT_CAPACITY),
+            notes: NoteOutput::with_capacity(room),
+            scratch: Vec::new(),
             side: [Vec::new(), Vec::new()],
             max_frames: 0,
             active: false,
@@ -429,6 +442,11 @@ unsafe extern "C" fn plugin_activate<P: Processor>(
     if inst.sidechain {
         audio.side = [vec![0.0; frames], vec![0.0; frames]];
     }
+    if inst.note_output {
+        audio.scratch = vec![0.0; frames];
+        // What was sounding before ends when the first block runs.
+        audio.notes.reset();
+    }
     audio.max_frames = frames;
     audio.active = true;
     // Hand every value over on the first block.
@@ -456,6 +474,7 @@ unsafe extern "C" fn plugin_reset<P: Processor>(plugin: *const clap_plugin) {
             let processor = &mut audio.processor;
             inst.shared.guard((), || processor.reset());
             audio.events.clear();
+            audio.notes.reset();
         }
     }
 }
@@ -629,6 +648,59 @@ unsafe fn write_gestures(gestures: &Mutex<Vec<Gesture>>, out: *const clap_output
     }
 }
 
+/// Sends the notes of the block just run, in frame order.
+unsafe fn write_notes(notes: &NoteOutput, out: *const clap_output_events) {
+    let Some(out) = out.as_ref() else {
+        return;
+    };
+    let Some(push) = out.try_push else {
+        return;
+    };
+    for event in notes.events() {
+        let header = |size: usize, type_: u16| clap_event_header {
+            size: size as u32,
+            time: event.frame(),
+            space_id: CLAP_CORE_EVENT_SPACE_ID,
+            type_,
+            flags: 0,
+        };
+        let note = |type_: u16, pitch: u8, channel: u8, velocity: f32| clap_event_note {
+            header: header(size_of::<clap_event_note>(), type_),
+            note_id: -1,
+            port_index: 0,
+            channel: i16::from(channel),
+            key: i16::from(pitch),
+            velocity: f64::from(velocity),
+        };
+        match *event {
+            Event::NoteOn {
+                pitch,
+                velocity,
+                channel,
+                ..
+            } => {
+                push(
+                    out,
+                    &note(CLAP_EVENT_NOTE_ON, pitch, channel, velocity).header,
+                );
+            }
+            Event::NoteOff { pitch, channel, .. } => {
+                push(out, &note(CLAP_EVENT_NOTE_OFF, pitch, channel, 0.0).header);
+            }
+            _ => {
+                if let Some(data) = event.to_midi() {
+                    let midi = clap_event_midi {
+                        header: header(size_of::<clap_event_midi>(), CLAP_EVENT_MIDI),
+                        port_index: 0,
+                        data,
+                    };
+                    push(out, &midi.header);
+                }
+            }
+        }
+    }
+}
+
 unsafe extern "C" fn plugin_process<P: Processor>(
     plugin: *const clap_plugin,
     process: *const clap_process,
@@ -648,7 +720,7 @@ unsafe extern "C" fn plugin_process<P: Processor>(
         .audio_outputs
         .as_ref()
         .filter(|_| process.audio_outputs_count > 0);
-    let planes: [*mut f32; 2] = match out {
+    let mut planes: [*mut f32; 2] = match out {
         Some(port) if !port.data32.is_null() && port.channel_count > 0 => {
             let l = *port.data32;
             let r = if port.channel_count > 1 {
@@ -676,15 +748,22 @@ unsafe extern "C" fn plugin_process<P: Processor>(
     read_events(
         &inst.shared,
         process.in_events,
-        !inst.effect,
+        inst.kind != Kind::Effect,
         &mut audio.events,
     );
     sort_by_frame(&mut audio.events);
     if let Some(t) = process.transport.as_ref() {
         audio.processor.transport(transport_of(t));
     }
-    if !audio.active || planes[0].is_null() || frames > audio.max_frames {
+    if !audio.active || frames > audio.max_frames {
         return CLAP_PROCESS_CONTINUE;
+    }
+    if planes[0].is_null() {
+        if !inst.note_output {
+            return CLAP_PROCESS_CONTINUE;
+        }
+        // A note effect has no audio port; time still passes.
+        planes = [audio.scratch.as_mut_ptr(), ptr::null_mut()];
     }
 
     // An effect reads its main input into the output planes first.
@@ -699,7 +778,7 @@ unsafe extern "C" fn plugin_process<P: Processor>(
         }
         let source = inputs
             .first()
-            .filter(|_| inst.effect)
+            .filter(|_| inst.kind == Kind::Effect)
             .filter(|port| !port.data32.is_null() && port.channel_count > 0)
             .map(|port| *port.data32.add(c.min(port.channel_count as usize - 1)));
         match source {
@@ -729,15 +808,17 @@ unsafe extern "C" fn plugin_process<P: Processor>(
     let left = slice::from_raw_parts_mut(planes[0], frames);
     let processor = &mut audio.processor;
     let events = &audio.events;
+    let notes = &mut audio.notes;
+    notes.start(frames);
     let ran = if planes[1].is_null() {
         inst.shared.guard(false, || {
-            processor.process(&mut [&mut *left], events);
+            processor.process_notes(&mut [&mut *left], events, notes);
             true
         })
     } else {
         let right = slice::from_raw_parts_mut(planes[1], frames);
         let ran = inst.shared.guard(false, || {
-            processor.process(&mut [&mut *left, &mut *right], events);
+            processor.process_notes(&mut [&mut *left, &mut *right], events, notes);
             true
         });
         if !ran {
@@ -748,7 +829,9 @@ unsafe extern "C" fn plugin_process<P: Processor>(
     };
     if !ran {
         left.fill(0.0);
+        notes.release_all(0);
     }
+    write_notes(notes, process.out_events);
     let peak = peak_of(left);
     inst.shared.record_peak(0, peak);
     if planes[1].is_null() {
@@ -771,8 +854,8 @@ unsafe extern "C" fn plugin_extension<P: Processor>(
     let id = CStr::from_ptr(id);
     if id == CLAP_EXT_AUDIO_PORTS {
         &AudioPorts::<P>::EXT as *const clap_plugin_audio_ports as *const c_void
-    } else if id == CLAP_EXT_NOTE_PORTS && !inst.effect {
-        &NotePorts::EXT as *const clap_plugin_note_ports as *const c_void
+    } else if id == CLAP_EXT_NOTE_PORTS && (inst.kind != Kind::Effect || inst.note_output) {
+        &NotePorts::<P>::EXT as *const clap_plugin_note_ports as *const c_void
     } else if id == CLAP_EXT_PARAMS {
         &Params::<P>::EXT as *const clap_plugin_params as *const c_void
     } else if id == CLAP_EXT_STATE {
@@ -811,9 +894,9 @@ impl<P: Processor> AudioPorts<P> {
             return 0;
         };
         if is_input {
-            u32::from(inst.effect) + u32::from(inst.sidechain)
+            u32::from(inst.kind == Kind::Effect) + u32::from(inst.sidechain)
         } else {
-            1
+            u32::from(inst.kind != Kind::NoteEffect)
         }
     }
 
@@ -844,19 +927,25 @@ impl<P: Processor> AudioPorts<P> {
     }
 }
 
-struct NotePorts;
-impl NotePorts {
+struct NotePorts<P>(P);
+impl<P: Processor> NotePorts<P> {
     const EXT: clap_plugin_note_ports = clap_plugin_note_ports {
         count: Some(Self::count),
         get: Some(Self::get),
     };
 
-    unsafe extern "C" fn count(_plugin: *const clap_plugin, is_input: bool) -> u32 {
-        u32::from(is_input)
+    unsafe extern "C" fn count(plugin: *const clap_plugin, is_input: bool) -> u32 {
+        instance::<P>(plugin).map_or(0, |inst| {
+            u32::from(if is_input {
+                inst.kind != Kind::Effect
+            } else {
+                inst.note_output
+            })
+        })
     }
 
     unsafe extern "C" fn get(
-        _plugin: *const clap_plugin,
+        plugin: *const clap_plugin,
         index: u32,
         is_input: bool,
         info: *mut clap_note_port_info,
@@ -864,13 +953,17 @@ impl NotePorts {
         let Some(info) = info.as_mut() else {
             return false;
         };
-        if !is_input || index != 0 {
+        if index >= Self::count(plugin, is_input) {
             return false;
         }
-        info.id = 0;
+        info.id = u32::from(!is_input);
         info.supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
         info.preferred_dialect = CLAP_NOTE_DIALECT_CLAP;
-        write_text("Notes", info.name.as_mut_ptr(), info.name.len());
+        write_text(
+            if is_input { "Notes" } else { "Notes Out" },
+            info.name.as_mut_ptr(),
+            info.name.len(),
+        );
         true
     }
 }
@@ -1569,6 +1662,106 @@ mod tests {
             };
             assert!((state.save.unwrap())(plugin, &out));
             assert!(saved.starts_with(b"SPB2"));
+            ((*plugin).destroy.unwrap())(plugin);
+        }
+    }
+
+    /// What a plugin sent, as frame, type, key or status, and value.
+    type Sent = Vec<(u32, u16, u8, f64)>;
+
+    unsafe extern "C" fn take_event(
+        list: *const clap_output_events,
+        event: *const clap_event_header,
+    ) -> bool {
+        let sent = &mut *(*list).ctx.cast::<Sent>();
+        let head = &*event;
+        sent.push(if head.type_ == CLAP_EVENT_MIDI {
+            let midi = &*event.cast::<clap_event_midi>();
+            (head.time, head.type_, midi.data[0], f64::from(midi.data[2]))
+        } else {
+            let note = &*event.cast::<clap_event_note>();
+            assert_eq!((note.port_index, note.note_id), (0, -1));
+            (head.time, head.type_, note.key as u8, note.velocity)
+        });
+        true
+    }
+
+    #[test]
+    fn a_note_effect_sends_its_notes_at_their_frames() {
+        type Fifths = crate::dsp::NoteFx<crate::dsp::note_effect::fixture::Fifths>;
+        static SLOT: OnceLock<Factory> = OnceLock::new();
+        let factory = factory::<Fifths>(&SLOT);
+        let host = host();
+        unsafe {
+            let plugin = (factory.create)(factory, &host);
+            let ext = |id: &CStr| ((*plugin).get_extension.unwrap())(plugin, id.as_ptr());
+            let audio = &*ext(CLAP_EXT_AUDIO_PORTS).cast::<clap_plugin_audio_ports>();
+            let ports = &*ext(CLAP_EXT_NOTE_PORTS).cast::<clap_plugin_note_ports>();
+            for is_input in [true, false] {
+                assert_eq!((audio.count.unwrap())(plugin, is_input), 0);
+                assert_eq!((ports.count.unwrap())(plugin, is_input), 1);
+                let mut info: clap_note_port_info = std::mem::zeroed();
+                assert!((ports.get.unwrap())(plugin, 0, is_input, &mut info));
+                assert!(!(ports.get.unwrap())(plugin, 1, is_input, &mut info));
+            }
+            assert!(((*plugin).activate.unwrap())(plugin, 48_000.0, 1, 128));
+
+            let block = |events: Vec<*const clap_event_header>| {
+                let mut events = Events(events);
+                let mut sent = Sent::new();
+                let input = clap_input_events {
+                    ctx: (&mut events as *mut Events).cast(),
+                    size: Some(events_size),
+                    get: Some(events_get),
+                };
+                let output = clap_output_events {
+                    ctx: (&mut sent as *mut Sent).cast(),
+                    try_push: Some(take_event),
+                };
+                let process = clap_process {
+                    steady_time: 0,
+                    frames_count: 128,
+                    transport: ptr::null(),
+                    audio_inputs: ptr::null(),
+                    audio_outputs: ptr::null_mut(),
+                    audio_inputs_count: 0,
+                    audio_outputs_count: 0,
+                    in_events: &input,
+                    out_events: &output,
+                };
+                ((*plugin).process.unwrap())(plugin, &process);
+                sent
+            };
+            let key = |time| clap_event_note {
+                header: header(size_of::<clap_event_note>(), CLAP_EVENT_NOTE_ON, time),
+                note_id: -1,
+                port_index: 0,
+                channel: 0,
+                key: 60,
+                velocity: 0.5,
+            };
+            let wheel = clap_event_midi {
+                header: header(size_of::<clap_event_midi>(), CLAP_EVENT_MIDI, 8),
+                port_index: 0,
+                data: [0xB0, 1, 127],
+            };
+            assert_eq!(
+                block(vec![&wheel.header, &key(32).header]),
+                [
+                    (8, CLAP_EVENT_MIDI, 0xB0, 127.0),
+                    (32, CLAP_EVENT_NOTE_ON, 67, 0.5)
+                ]
+            );
+            // A hundred frames long: into the next block.
+            assert_eq!(block(vec![]), [(4, CLAP_EVENT_NOTE_OFF, 67, 0.0)]);
+
+            // A reset ends what sounds.
+            assert_eq!(block(vec![&key(100).header]).len(), 1);
+            ((*plugin).reset.unwrap())(plugin);
+            assert_eq!(block(vec![]), [(0, CLAP_EVENT_NOTE_OFF, 67, 0.0)]);
+            assert_eq!(block(vec![]), []);
+
+            ((*plugin).deactivate.unwrap())(plugin);
             ((*plugin).destroy.unwrap())(plugin);
         }
     }

@@ -13,7 +13,11 @@
 //! instrument has one stereo output bus and one event input bus; an effect
 //! (an [`Fx`](super::Fx), whose [`Info::kind`](super::Info::kind) is
 //! [`Kind::Effect`]) has a stereo input and a stereo output bus, and
-//! processes the input in place. Note on and off
+//! processes the input in place. A note effect
+//! ([`Kind::NoteEffect`]) has the buses of an instrument, whose place in a
+//! host it takes, with a silent output; a plugin with a
+//! [`note_output`](super::Processor::note_output) has an event output bus.
+//! Note on and off
 //! become [`Event::NoteOn`] / [`Event::NoteOff`], polyphonic pressure
 //! [`Event::Pressure`], and parameter changes [`Event::Param`], each at its
 //! frame. An instrument also answers `IMidiMapping`: every MIDI controller,
@@ -55,7 +59,7 @@ use vst3::{uid, Class, ComPtr, ComRef, ComWrapper};
 pub use super::editor::{EditorFactory, EditorHost, EditorView, ParentWindow};
 use super::param::check;
 use super::shared::{peak_of, EditNotifier, SharedParams};
-use super::{sort_by_frame, Event, Info, Kind, Param, Processor, Transport};
+use super::{sort_by_frame, Event, Info, Kind, NoteOutput, Param, Processor, Transport};
 
 /// Most events (notes and parameter points) one block takes; the rest are
 /// dropped rather than allocated for.
@@ -149,12 +153,20 @@ fn sub_categories(kind: Kind) -> &'static str {
     match kind {
         Kind::Instrument => "Instrument|Synth",
         Kind::Effect => "Fx",
+        // VST3 has no category for these. As an instrument a host puts it on
+        // a track with notes; the second word is ours, for people.
+        Kind::NoteEffect => "Instrument|Note Effect",
     }
 }
 
 struct Engine<P> {
     processor: P,
     events: Vec<Event>,
+    /// The notes it sends; no room when it sends none.
+    notes: NoteOutput,
+    /// The plane a plugin that sends notes runs over when the host gives it
+    /// no audio output.
+    scratch: Vec<f32>,
     rate: f64,
     max_frames: usize,
     active: bool,
@@ -415,6 +427,8 @@ struct Plugin<P: Processor> {
     effect: bool,
     /// An effect with a side-chain: a second, auxiliary audio input bus.
     sidechain: bool,
+    /// It sends notes: an event output bus.
+    note_output: bool,
     editor: Option<EditorFactory>,
 }
 
@@ -427,11 +441,14 @@ impl<P: Processor + Default + 'static> Plugin<P> {
         let meters = processor.meters();
         let effect = info.kind == Kind::Effect;
         let sidechain = effect && processor.sidechain();
+        let note_output = processor.note_output();
         check(params).ok()?;
         Some(Self {
             engine: Mutex::new(Engine {
                 processor,
                 events: Vec::with_capacity(EVENT_CAPACITY),
+                notes: NoteOutput::with_capacity(if note_output { EVENT_CAPACITY } else { 0 }),
+                scratch: Vec::new(),
                 rate: SAMPLE_RATE,
                 max_frames: MAX_FRAMES,
                 active: false,
@@ -439,6 +456,7 @@ impl<P: Processor + Default + 'static> Plugin<P> {
             shared: Arc::new(SharedParams::new(info, params, presets).with_meters(meters)),
             effect,
             sidechain,
+            note_output,
             editor,
         })
     }
@@ -628,10 +646,11 @@ impl<P: Processor + Default + 'static> IComponentTrait for Plugin<P> {
         let output = dir == BusDirections_::kOutput as BusDirection;
         let audio_in = audio && !output && self.effect;
         let events_in = events && !output && !self.effect;
+        let events_out = events && output && self.note_output;
         if audio_in && self.sidechain {
             return 2;
         }
-        int32::from((audio && output) || audio_in || events_in)
+        int32::from((audio && output) || audio_in || events_in || events_out)
     }
 
     unsafe fn getBusInfo(
@@ -669,7 +688,8 @@ impl<P: Processor + Default + 'static> IComponentTrait for Plugin<P> {
             copy_wstr(&mut bus.name, name);
         } else {
             bus.channelCount = 16;
-            copy_wstr(&mut bus.name, "MIDI In");
+            let output = dir == BusDirections_::kOutput as BusDirection;
+            copy_wstr(&mut bus.name, if output { "MIDI Out" } else { "MIDI In" });
         }
         kResultOk
     }
@@ -698,11 +718,16 @@ impl<P: Processor + Default + 'static> IComponentTrait for Plugin<P> {
             if !ok {
                 return kResultFalse;
             }
+            if self.note_output {
+                engine.scratch = vec![0.0; max_frames];
+            }
             self.shared.stale.store(true, Ordering::Release);
             engine.active = true;
         } else {
             let processor = &mut engine.processor;
             self.shared.guard((), || processor.reset());
+            // What is sounding ends when the next block runs.
+            engine.notes.reset();
             engine.active = false;
         }
         kResultOk
@@ -911,10 +936,12 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
         }
         let processor = &mut engine.processor;
         let events = &engine.events;
+        let notes = &mut engine.notes;
+        notes.start(frames);
         let ran = match output {
             Some([Some(left), Some(right)]) => {
                 let ran = self.shared.guard(false, || {
-                    processor.process(&mut [&mut *left, &mut *right], events);
+                    processor.process_notes(&mut [&mut *left, &mut *right], events, notes);
                     true
                 });
                 self.shared.record_peak(0, peak_of(left));
@@ -923,7 +950,7 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
             }
             Some([Some(left), None]) => {
                 let ran = self.shared.guard(false, || {
-                    processor.process(&mut [&mut *left], events);
+                    processor.process_notes(&mut [&mut *left], events, notes);
                     true
                 });
                 let p = peak_of(left);
@@ -931,11 +958,22 @@ impl<P: Processor + Default + 'static> IAudioProcessorTrait for Plugin<P> {
                 self.shared.record_peak(1, p);
                 ran
             }
-            _ => self.shared.guard(false, || {
-                processor.process(&mut [], events);
-                true
-            }),
+            // No audio output connected. Notes still need time to pass.
+            _ => match engine.scratch.get_mut(..frames) {
+                Some(plane) if self.note_output => self.shared.guard(false, || {
+                    processor.process_notes(&mut [plane], events, notes);
+                    true
+                }),
+                _ => self.shared.guard(false, || {
+                    processor.process_notes(&mut [], events, notes);
+                    true
+                }),
+            },
         };
+        if !ran {
+            notes.release_all(0);
+        }
+        write_events(notes, data.outputEvents);
         self.shared.publish(&engine.processor);
         if !ran {
             silence(data);
@@ -997,6 +1035,82 @@ unsafe fn event_of(event: &vst3::Steinberg::Vst::Event) -> Option<Event> {
     } else {
         return None;
     })
+}
+
+/// Sends the notes of the block just run to the host, in frame order.
+// The event types are `u32` on macOS and Linux, `i32` on Windows.
+#[allow(clippy::unnecessary_cast)]
+unsafe fn write_events(notes: &NoteOutput, list: *mut IEventList) {
+    let Some(list) = ComRef::from_raw(list) else {
+        return;
+    };
+    for event in notes.events() {
+        // SAFETY: `Event` is plain C data; all-zero is a valid value.
+        let mut e: vst3::Steinberg::Vst::Event = std::mem::zeroed();
+        e.sampleOffset = event.frame() as int32;
+        match *event {
+            Event::NoteOn {
+                pitch,
+                velocity,
+                channel,
+                ..
+            } => {
+                e.r#type = EventTypes_::kNoteOnEvent as uint16;
+                e.__field0.noteOn = NoteOnEvent {
+                    channel: i16::from(channel),
+                    pitch: i16::from(pitch),
+                    tuning: 0.0,
+                    velocity,
+                    length: 0,
+                    noteId: -1,
+                };
+            }
+            Event::NoteOff { pitch, channel, .. } => {
+                e.r#type = EventTypes_::kNoteOffEvent as uint16;
+                e.__field0.noteOff = NoteOffEvent {
+                    channel: i16::from(channel),
+                    pitch: i16::from(pitch),
+                    velocity: 0.0,
+                    noteId: -1,
+                    tuning: 0.0,
+                };
+            }
+            Event::Pressure {
+                channel,
+                pitch: Some(pitch),
+                value,
+                ..
+            } => {
+                e.r#type = EventTypes_::kPolyPressureEvent as uint16;
+                e.__field0.polyPressure = PolyPressureEvent {
+                    channel: i16::from(channel),
+                    pitch: i16::from(pitch),
+                    pressure: value,
+                    noteId: -1,
+                };
+            }
+            _ => {
+                let Some([status, first, second]) = event.to_midi() else {
+                    continue;
+                };
+                // VST3 numbers pressure and pitch bend after the 128
+                // controllers.
+                let (number, value, value2) = match status & 0xF0 {
+                    0xD0 => (128, first, 0),
+                    0xE0 => (129, first, second),
+                    _ => (first, second, 0),
+                };
+                e.r#type = EventTypes_::kLegacyMIDICCOutEvent as uint16;
+                e.__field0.midiCCOut = LegacyMIDICCOutEvent {
+                    controlNumber: number,
+                    channel: (status & 0x0F) as int8,
+                    value: value as int8,
+                    value2: value2 as int8,
+                };
+            }
+        }
+        list.addEvent(&mut e);
+    }
 }
 
 /// The side-chain bus's two planes (the left for both when it is mono),
@@ -1590,6 +1704,154 @@ mod tests {
         // 18 dB over a 4:1 threshold.
         assert!((editor.meter(0) - 13.5).abs() < 0.01);
         assert_eq!(editor.meter(1), 0.0, "it has only one");
+    }
+
+    /// The events a host is handed or hands over.
+    struct EventList(Mutex<Vec<vst3::Steinberg::Vst::Event>>);
+
+    impl Class for EventList {
+        type Interfaces = (IEventList,);
+    }
+
+    impl IEventListTrait for EventList {
+        unsafe fn getEventCount(&self) -> int32 {
+            self.0.lock().unwrap().len() as int32
+        }
+        unsafe fn getEvent(&self, index: int32, e: *mut vst3::Steinberg::Vst::Event) -> tresult {
+            *e = self.0.lock().unwrap()[index as usize];
+            kResultOk
+        }
+        unsafe fn addEvent(&self, e: *mut vst3::Steinberg::Vst::Event) -> tresult {
+            self.0.lock().unwrap().push(*e);
+            kResultOk
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unnecessary_cast)] // the enums are signed on Windows
+    fn a_note_effect_sends_its_notes_at_their_frames() {
+        type Fifths = crate::dsp::NoteFx<crate::dsp::note_effect::fixture::Fifths>;
+        const ON: u16 = EventTypes_::kNoteOnEvent as u16;
+        const OFF: u16 = EventTypes_::kNoteOffEvent as u16;
+        const CC: u16 = EventTypes_::kLegacyMIDICCOutEvent as u16;
+        const POLY: u16 = EventTypes_::kPolyPressureEvent as u16;
+        let plugin = Plugin::<Fifths>::new(None).unwrap();
+        let (audio, midi) = (
+            MediaTypes_::kAudio as MediaType,
+            MediaTypes_::kEvent as MediaType,
+        );
+        let (input, output) = (
+            BusDirections_::kInput as BusDirection,
+            BusDirections_::kOutput as BusDirection,
+        );
+        unsafe {
+            assert_eq!(plugin.getBusCount(midi, input), 1);
+            assert_eq!(plugin.getBusCount(midi, output), 1);
+            assert_eq!(plugin.getBusCount(audio, input), 0);
+            let mut bus: BusInfo = std::mem::zeroed();
+            assert_eq!(plugin.getBusInfo(midi, output, 0, &mut bus), kResultOk);
+            assert_eq!(bus.direction, output);
+            let plain = Plugin::<crate::dsp::Subtractive>::new(None).unwrap();
+            assert_eq!(plain.getBusCount(midi, output), 0);
+            let mut setup = ProcessSetup {
+                processMode: 0,
+                symbolicSampleSize: 0,
+                maxSamplesPerBlock: 128,
+                sampleRate: 48_000.0,
+            };
+            assert_eq!(plugin.setupProcessing(&mut setup), kResultOk);
+            assert_eq!(plugin.setActive(1), kResultOk);
+        }
+        // What came out, as frame, type and pitch or controller.
+        let read = |list: &EventList| {
+            let what = |e: &vst3::Steinberg::Vst::Event| {
+                // SAFETY: `type` says which field is set.
+                let what = unsafe {
+                    match e.r#type {
+                        ON => e.__field0.noteOn.pitch,
+                        OFF => e.__field0.noteOff.pitch,
+                        POLY => (e.__field0.polyPressure.pressure * 100.0) as i16,
+                        _ => {
+                            let cc = e.__field0.midiCCOut;
+                            i16::from(cc.controlNumber) + i16::from(cc.value2)
+                        }
+                    }
+                };
+                (e.sampleOffset, e.r#type, what)
+            };
+            list.0.lock().unwrap().iter().map(what).collect::<Vec<_>>()
+        };
+        // One block with no audio buffers.
+        let block = |keys: &[(i32, i16)]| {
+            let heard = keys.iter().map(|&(frame, pitch)| {
+                let mut e: vst3::Steinberg::Vst::Event = unsafe { std::mem::zeroed() };
+                e.sampleOffset = frame;
+                e.r#type = ON;
+                e.__field0.noteOn = NoteOnEvent {
+                    channel: 0,
+                    pitch,
+                    tuning: 0.0,
+                    velocity: 0.5,
+                    length: 0,
+                    noteId: -1,
+                };
+                e
+            });
+            let heard = ComWrapper::new(EventList(Mutex::new(heard.collect())));
+            let sent = ComWrapper::new(EventList(Mutex::new(Vec::new())));
+            let heard_ptr = heard.to_com_ptr::<IEventList>().unwrap();
+            let sent_ptr = sent.to_com_ptr::<IEventList>().unwrap();
+            let mut data: ProcessData = unsafe { std::mem::zeroed() };
+            data.numSamples = 128;
+            data.inputEvents = heard_ptr.as_ptr();
+            data.outputEvents = sent_ptr.as_ptr();
+            assert_eq!(unsafe { plugin.process(&mut data) }, kResultOk);
+            read(&sent)
+        };
+        assert_eq!(block(&[(32, 60)]), [(32, ON, 67)]);
+        // A hundred frames long: into the next block.
+        assert_eq!(block(&[]), [(4, OFF, 67)]);
+
+        // Deactivating ends what sounds, once it runs again.
+        assert_eq!(block(&[(100, 60)]), [(100, ON, 67)]);
+        unsafe {
+            plugin.setActive(0);
+            plugin.setActive(1);
+        }
+        assert_eq!(block(&[]), [(0, OFF, 67)]);
+        assert_eq!(block(&[]), []);
+
+        // Everything else a plugin can send has an event of its own too.
+        let mut notes = NoteOutput::with_capacity(16);
+        notes.start(128);
+        notes.send(Event::controller(9, 1, 1.0));
+        notes.send(Event::PitchBend {
+            frame: 10,
+            channel: 2,
+            value: 0.0,
+        });
+        for (frame, pitch) in [(11, None), (12, Some(60))] {
+            notes.send(Event::Pressure {
+                frame,
+                channel: 0,
+                pitch,
+                value: 0.5,
+            });
+        }
+        let sent = ComWrapper::new(EventList(Mutex::new(Vec::new())));
+        let list = sent.to_com_ptr::<IEventList>().unwrap();
+        // SAFETY: `list` lives through the call.
+        unsafe { write_events(&notes, list.as_ptr()) };
+        // Pressure is number 128; bend 129, its high byte 64 at rest.
+        assert_eq!(
+            read(&sent),
+            [
+                (9, CC, 1),
+                (10, CC, 129 + 64),
+                (11, CC, 128),
+                (12, POLY, 50)
+            ]
+        );
     }
 
     #[derive(Default)]
