@@ -892,7 +892,8 @@ fn built_example(messages: &str, name: &str) -> Option<PathBuf> {
 
 /// Runs the `dev` example's window, drawing the editor built at `js`.
 fn open_dev(krate: &Crate, program: &Path, js: &Path) -> Result<Killed> {
-    // The dev window links Hermes from where `superb setup` built it.
+    // The program is started here, not by `cargo run`, so nothing else tells
+    // it where Hermes is: `superb setup` built it there.
     let build = hermes_build();
     let var = if cfg!(target_os = "macos") {
         "DYLD_FALLBACK_LIBRARY_PATH"

@@ -134,6 +134,9 @@ jobs:
         run: superb bundle examples/plugins/subtractive
       - name: Bundle drive-ui (React editor)
         run: superb bundle examples/plugins/drive-ui --universal
+      # A crate that depends on superb finds Hermes with no library path set.
+      - name: cargo test in a plugin with a React editor
+        run: cargo test --manifest-path examples/plugins/drive-ui/Cargo.toml
       - name: Editor renders
         run: cargo test --features ui,vst3-export,au-export,clap-export --lib ui::plugin
       - name: App runs (superb::ui::app on the React demo)
