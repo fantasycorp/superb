@@ -1997,7 +1997,7 @@ checksum = "fe895eb47f22e2ddd4dabc02bce419d2e643c8e3b585c78158b349195bc24d82"
 
 [[package]]
 name = "superb"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "accesskit",
  "baseview",
@@ -2030,7 +2030,7 @@ dependencies = [
 
 [[package]]
 name = "superb-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "libloading 0.7.4",
  "serde",

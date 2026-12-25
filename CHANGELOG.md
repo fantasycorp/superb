@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-25
+
+A fix for plugins and apps with a React editor. `superb`, `superb-cli` and
+`tauri-plugin-superb` are 0.4.1; `@fantasycorp/superb` stays at 0.2.0.
+
 ### Fixed
 
 - `cargo test` and `cargo run` work in a plugin or app that uses the `ui`
