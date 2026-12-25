@@ -259,6 +259,17 @@ the copy built in. With `bun run dev` running in `ui/`, saving reloads the
 editor inside Logic or Live too. Release builds only ever use the built-in
 copy, which is bytecode (see Shipping).
 
+## Testing
+
+`cargo test` runs the plugin's own tests, with nothing to set up beyond
+`superb setup`. The plugin embeds the built editor, so in a fresh checkout
+build it once first (`superb dev` and `superb bundle` do too):
+
+```sh
+(cd ui && bun install && bun run build)
+cargo test
+```
+
 ## Shipping
 
 `superb bundle` builds a release, makes each format's bundle, copies

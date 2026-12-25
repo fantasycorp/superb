@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to start letting go one frame early (a change of a few thousandths of a
   dB). Moving the de-esser's frequency no longer clears its filter.
 
+### Fixed
+
+- `cargo test` and `cargo run` work in a plugin or app that uses the `ui`
+  feature. They stopped before running anything, with "Library not loaded:
+  @rpath/libhermesvm.dylib", unless the library path was set by hand.
+
 ## [0.4.0] - 2026-12-23
 
 One React app now runs in a native window, in Tauri and in a browser, and

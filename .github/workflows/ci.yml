@@ -135,13 +135,14 @@ jobs:
       - name: Bundle compressor (the dynamics parts, a React editor)
         run: |
           superb bundle examples/plugins/compressor
-          # A plugin with an editor links Hermes, as `superb dev` has it.
-          export DYLD_FALLBACK_LIBRARY_PATH="$HOME/.superb/hermes/build/lib:$HOME/.superb/hermes/build/jsi"
           (cd examples/plugins/compressor && cargo test)
       - name: Bundle subtractive
         run: superb bundle examples/plugins/subtractive
       - name: Bundle drive-ui (React editor)
         run: superb bundle examples/plugins/drive-ui --universal
+      # A crate that depends on superb finds Hermes with no library path set.
+      - name: cargo test in a plugin with a React editor
+        run: cargo test --manifest-path examples/plugins/drive-ui/Cargo.toml
       - name: Editor renders
         run: cargo test --features ui,vst3-export,au-export,clap-export --lib ui::plugin
       - name: App runs (superb::ui::app on the React demo)
