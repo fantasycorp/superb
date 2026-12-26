@@ -508,7 +508,7 @@ mod tests {
         .arg(&out)
         .arg(ui.join("dist/editor.js"))
         .status()
-        .expect("hermesc (superb setup builds it)")
+        .expect("hermesc (from superb setup)")
         .success();
         assert!(ok, "hermesc failed");
         let code = std::fs::read(&out).expect("the bytecode");

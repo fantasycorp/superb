@@ -8,7 +8,7 @@
 //! superb install [DIR]                        ... and copy into the plugin folders
 //! superb validate [BUNDLE...]                 load and play, then any validators on PATH
 //! superb dev [DIR] [--ableton]                the editor in a window (or in Live), reloading on save
-//! superb setup                                build Hermes for React editors (once)
+//! superb setup                                get Hermes for React editors (once)
 //! ```
 //!
 //! Run `superb help` for the options.
@@ -33,7 +33,7 @@ USAGE
   superb install [DIR] [OPTIONS]
   superb validate BUNDLE...
   superb dev [DIR] [--ableton]
-  superb setup [--force]
+  superb setup [--from-source] [--force]
 
 BUNDLE AND INSTALL OPTIONS
   --debug              a debug build (release by default)
@@ -54,9 +54,15 @@ DEV
   PARAMS and opens the window anew.
   --ableton            macOS: install a debug build into the plugin folders
                        and open Ableton Live instead. Saving a file in ui/
-                       reloads the editor inside Live; a Rust change is
-                       built and installed again, and Live picks it up once
-                       the plugin is added to a track again.
+                       reloads the editor inside Live. After a Rust change,
+                       quit Live and run it again.
+
+SETUP
+  superb setup puts Hermes, the JavaScript engine React editors run on, in
+  ~/.superb/hermes, once per machine. On macOS it downloads it ready-made;
+  elsewhere it builds it, which needs git, cmake and ninja.
+  --from-source        build it on macOS too
+  --force              do it again even if it is already there
 
 PLUGIN NEW OPTIONS
   --instrument         a synth that plays MIDI notes (default: an effect)
@@ -129,7 +135,7 @@ fn run(args: Vec<String>) -> Result<()> {
             Ok(())
         }
         "dev" => bundle::dev(&opts),
-        "setup" => setup(opts.flag("--force")),
+        "setup" => setup(rest),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
             Ok(())
@@ -195,16 +201,6 @@ impl Options {
         opts
     }
 
-    /// The options as a command line again, without `flag`.
-    pub(crate) fn args_without(&self, flag: &str) -> Vec<String> {
-        let mut args = self.positional.clone();
-        args.extend(self.flags.iter().filter(|f| *f != flag).cloned());
-        for (name, value) in &self.values {
-            args.push(format!("{name}={value}"));
-        }
-        args
-    }
-
     /// The plugin crate: the first positional argument, or here.
     pub(crate) fn dir(&self) -> PathBuf {
         self.positional
@@ -213,16 +209,13 @@ impl Options {
     }
 }
 
-/// Builds Hermes (the JavaScript engine React editors run on) into
-/// `~/.superb/hermes`.
-fn setup(force: bool) -> Result<()> {
+/// Puts Hermes (the JavaScript engine React editors run on) into
+/// `~/.superb/hermes`: hermes.sh, which reads the options in `args`.
+fn setup(args: &[String]) -> Result<()> {
     let mut sh = Command::new("sh");
     sh.arg("-c").arg(include_str!("hermes.sh")).arg("hermes.sh");
-    if force {
-        sh.arg("--force");
-    }
-    if !sh.status()?.success() {
-        return Err("building Hermes failed".into());
+    if !sh.args(args).status()?.success() {
+        return Err("Hermes is not set up".into());
     }
     Ok(())
 }
@@ -278,12 +271,5 @@ mod tests {
         assert_eq!(opts.value("--format"), Some("vst3,clap"));
         assert_eq!(opts.value("--sign"), Some("Dev"));
         assert!(Options::parse(&["--out".to_string()]).is_err());
-
-        let again = opts.args_without("--debug");
-        assert_eq!(again, ["plug", "--format=vst3,clap", "--sign=Dev"]);
-        let again = Options::parse(&again).unwrap();
-        assert_eq!(again.dir(), opts.dir());
-        assert_eq!(again.value("--sign"), Some("Dev"));
-        assert!(!again.flag("--debug"));
     }
 }

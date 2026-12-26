@@ -9,13 +9,17 @@ does the building, bundling, signing and checking.
 
 ```sh
 cargo install superb-cli
-superb setup    # builds Hermes, the JavaScript engine editors run in, into ~/.superb/hermes
+superb setup    # gets Hermes, the JavaScript engine editors run in, into ~/.superb/hermes
 ```
 
 The install gives you the `superb` command (`cargo superb` does the same).
-You need Rust, and [Bun](https://bun.sh) for the React editor. `setup`
-needs CMake and Ninja and takes a few minutes; on macOS it builds Hermes
-for both Apple silicon and Intel.
+You need Rust, and [Bun](https://bun.sh) for the React editor.
+
+On macOS `setup` downloads Hermes ready-made (7 MB), for Apple silicon and
+Intel, and checks it is the expected file. Where there is no download it
+builds Hermes instead, which needs Git, CMake and Ninja and takes a few
+minutes; `superb setup --from-source` does that on macOS too. Either way
+the Hermes a plugin carries runs on macOS 11 and later.
 
 ## A new plugin
 
@@ -23,7 +27,7 @@ for both Apple silicon and Intel.
 superb plugin new "Tape Drive" --vendor "Acme Audio"
 cd tape-drive
 superb dev       # the editor in a window, reloaded on every save
-superb dev --ableton   # the same, inside Ableton Live (macOS)
+superb dev --ableton   # try it inside Ableton Live (macOS)
 superb bundle    # Tape Drive.vst3, .component and .clap in target/bundles
 superb install   # copies them where hosts look, then runs auval
 ```
@@ -246,12 +250,12 @@ seconds after the save. A build that fails prints the error and leaves the
 window as it was (on Windows it closes until the next build works). Closing
 the window ends the command.
 
-`superb dev --ableton` does the same inside Ableton Live: it installs a
-debug build into your plugin folders and opens Live. Add the plugin to a
-track and open its editor; each save in `ui/` reloads it in place. A
-change to the Rust is built and installed again by itself, but Live keeps
-the build it loaded until you remove the plugin from the track and add it
-again (or reopen Live): no DAW swaps a loaded plugin's code.
+`superb dev --ableton` is for trying the plugin inside Ableton Live: it
+installs a debug build into your plugin folders and opens Live. Add the
+plugin to a track and open its editor; each save in `ui/` reloads it in
+place. After a Rust change, quit Live and run the command again: Live keeps
+the first build it loaded until it quits, so removing the plugin and adding
+it again, or rescanning, is not enough.
 
 In any other host, a debug build (`superb install --debug`) runs the editor
 from `ui/dist/editor.js` on disk, where `editor_js!()` found it, instead of
@@ -277,8 +281,8 @@ Hermes into it, signs it, then loads each bundle back through Superb's own
 VST3 and CLAP hosts and plays audio through it.
 
 A release build ships the editor as Hermes bytecode: `superb bundle`
-compiles `ui/dist/editor.js` to `ui/dist/editor.hbc` with `hermesc` (built
-by `superb setup`), and `editor_js!()` embeds that. Nothing is parsed when
+compiles `ui/dist/editor.js` to `ui/dist/editor.hbc` with `hermesc` (from
+`superb setup`), and `editor_js!()` embeds that. Nothing is parsed when
 the editor opens (Drive UI's starts in about 1.5 ms instead of 50), and the
 bundle carries the runtime-only Hermes, a megabyte smaller per
 architecture. That Hermes cannot compile JavaScript, so an editor that

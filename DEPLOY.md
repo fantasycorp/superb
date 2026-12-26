@@ -122,7 +122,27 @@ A pushed tag is not moved afterwards: people and tools that fetched it
 keep the old one. If `main` is ever rewritten, the tag stays on the commit
 that was published.
 
-### 8. Check that it installs
+### 8. When Hermes changed
+
+`superb setup` downloads a ready-made Hermes on macOS from the GitHub
+release `hermes-<first 7 of the revision>`, and takes only the file whose
+SHA-256 is in [hermes.sh](crates/superb-cli/src/hermes.sh). When that
+file's `REV`, build options or the packaging changed, make a new one, put
+the SHA-256 it prints in `hermes.sh`, and upload it before publishing
+`superb-cli`:
+
+```bash
+scripts/hermes_package.sh
+gh release create hermes-a16ff07 --latest=false --title "Hermes a16ff07" \
+  --notes "The JavaScript engine superb setup downloads on macOS." \
+  target/hermes/hermes-a16ff07-macos-universal.tar.gz
+```
+
+Never replace an uploaded file: published versions of `superb-cli` expect
+the one they were made with. For a new build of the same revision, change
+`NAME` in both scripts.
+
+### 9. Check that it installs
 
 From any directory outside this repo:
 
@@ -132,7 +152,7 @@ cargo add superb
 cargo check
 ```
 
-### 9. Update the website
+### 10. Update the website
 
 The install line in [www/components/Hero.tsx](www/components/Hero.tsx) is
 `cargo add superb` and names no version, so it needs no change. Redeploy
