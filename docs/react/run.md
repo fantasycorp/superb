@@ -49,12 +49,48 @@ follows the file; a release build uses only the copy inside it.
 bunx superb-editor dev app.tsx --out dist/app.js
 ```
 
-**Giving it to people:** start the program with `cargo run` while you work.
-Outside Cargo it does not find Hermes, and `superb bundle` packs plugins
-only, so there is no ready-made way to ship a native-window app yet. To
-ship an app today, use Tauri.
-
 The whole program is [`react_window`](../../examples/ui/react_window.rs).
+
+### Give it to people
+
+macOS only so far. On Windows and Linux, use Tauri.
+
+Name the app in `Cargo.toml`:
+
+```toml
+[package.metadata.superb]
+name = "My DAW"
+id = "com.you.my-daw"
+icon = "icon.png"       # square, 1024 by 1024, or an .icns; optional
+```
+
+Then pack it:
+
+```sh
+superb bundle
+open "target/bundles/My DAW.app"
+```
+
+`superb bundle` builds the screen and the program, and puts Hermes inside,
+so the app runs on a Mac with nothing else installed. For other people's
+Macs, build for both kinds, sign and notarize:
+
+```sh
+superb bundle --universal \
+  --sign "Developer ID Application: Acme Audio (TEAMID)" \
+  --notarize acme
+```
+
+[Signing, the first time](../plugins/ship.md#signing-on-macos-the-first-time)
+is the same as for plugins.
+
+Two things to know:
+
+* **Quitting** (Cmd-Q, the Dock, logging out) closes the window, and `run`
+  returns. What you do after it, such as saving, always happens.
+* **Sessions:** `session::new()` makes one in a temporary folder. In an app
+  people keep, use `session::create` or `open` on a folder from
+  `session::Root`, which is `~/superb` unless you change it.
 
 ## In a Tauri app
 

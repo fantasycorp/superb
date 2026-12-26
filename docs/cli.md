@@ -1,6 +1,6 @@
 # Command line
 
-The `superb` command makes plugins: it scaffolds one, runs its editor while you work, and builds, signs, checks and installs it.
+The `superb` command makes plugins: it scaffolds one, runs its editor while you work, and builds, signs, checks and installs it. It packs apps too.
 
 ## Install
 
@@ -21,7 +21,7 @@ Run the same two commands to update. `cargo superb` is the same program as
 | [`superb setup`](#superb-setup) | gets the JavaScript engine React editors run on; once per machine |
 | [`superb plugin new`](#superb-plugin-new) | makes a plugin crate with a React editor |
 | [`superb dev`](#superb-dev) | opens the editor and reloads it as you save |
-| [`superb bundle`](#superb-bundle) | builds the VST3, Audio Unit and CLAP bundles |
+| [`superb bundle`](#superb-bundle) | builds the VST3, Audio Unit and CLAP bundles, or packs an app |
 | [`superb install`](#superb-install) | bundles, then copies them where DAWs look |
 | [`superb validate`](#superb-validate) | checks finished bundles |
 
@@ -121,6 +121,30 @@ superb bundle --universal \
 | `--no-check` | skips loading them back |
 
 [Ship a plugin](plugins/ship.md) covers signing step by step.
+
+### An app
+
+In the crate of a program that opens a window with `superb::ui::app`,
+`superb bundle` makes `target/bundles/NAME.app` instead, with everything it
+needs inside. macOS only so far.
+
+```sh
+superb bundle                              # for this machine
+superb bundle --universal --sign "Developer ID Application: Acme Audio (TEAMID)" --notarize acme
+```
+
+The options are the same, without `--format`. It builds the screen in `ui/`
+first: with the `build` script of `ui/package.json`, or from `ui/app.tsx`.
+
+| in `Cargo.toml`, under `[package.metadata.superb]` | is | without it |
+|---|---|---|
+| `name` | the app's name | the package's: `my-daw` becomes My Daw |
+| `id` | the bundle id, such as `com.you.my-daw`; never change it | a stand-in, refused by `--sign` |
+| `icon` | a square picture, 1024 by 1024, or an `.icns` | a plain icon |
+
+A crate with several programs names the app with `default-run` under
+`[package]`. [Give it to people](react/run.md#give-it-to-people) is the
+guide.
 
 ## `superb install`
 

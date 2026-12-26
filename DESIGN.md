@@ -4,8 +4,8 @@ What Superb does not do yet, and the order to build it in.
 
 The largest gaps for someone choosing Superb today: automation in a
 session, loop recording, hosting Audio Units, side chains into hosted
-plugins, React editors in plugins on Windows and Linux, packing a native-window app
-to give to people (use Tauri), and writing any file but WAV.
+plugins, React editors in plugins and packed native-window apps on Windows
+and Linux, and writing any file but WAV.
 
 This is the one list. Each page under [Primitives](docs/primitives.md)
 ends with the limits of that module alone, and
@@ -53,7 +53,7 @@ same flow: each is a `PluginInstance` with a `PluginControl`, made by
 | A scan cache | not started | `plugin::scan` loads every bundle each time. |
 | Live bypass for the built-in effects | not started | `insert::bypass` rebuilds the mixer without a built-in effect (a plugin is switched live). A bypass inside the node would need to keep the limiter's lookahead delay. |
 | VST3 hosting | effects, instruments and windows (feature `vst3`) | `primitives::plugins::vst3` hosts effects: scan, load by class id, main buses, sample-accurate parameters in plain units, note events, transport, latency, state with `setComponentState`, handover across rebuilds, no allocation in `process`. Licence reviewed 2026-11-11: MIT from SDK 3.8.0; the VST name and logo follow Steinberg's trademark rules. The interfaces come from the `vst3` crate (=0.3.0, MIT OR Apache-2.0), bindings generated from the SDK headers, rather than declared by hand (decided in docs/design/plugin-framework.md); the module may use `unsafe` and CONTRIBUTING names it. Tested with Superb's own test plugin (`tests/fixtures/vst3-test-plugin`) and by hand with the SDK's ADelay and AGain Sample Accurate. Instruments play as track sources; `restartComponent` is acted on by `plugin::service`. Not yet: side chains and extra buses, a parameter's value as text. |
-| Packing a native-window app | not started | A `superb::ui::app` program finds Hermes through Cargo only. `superb bundle` packs plugins; an app needs the same: a `.app` with Hermes inside, signed. |
+| Packing a native-window app | macOS only | `superb bundle` makes a signed `.app` with Hermes inside. Windows and Linux need Hermes placed beside the program and an installer; until then, Tauri. |
 | Plugin export | instruments and effects as VST3, Audio Unit v2 and CLAP (features `vst3-export`, `au-export`, `clap-export`) | `export_plugin!(Poly<Voice, N>)` or `export_plugin!(Fx<E>)` exports every format the crate's features enable (`dsp::vst3`, `dsp::au`, `dsp::clap`): MIDI in (notes, pitch bend, pressure, controllers, sustain), stereo out, an optional side chain, sample-accurate parameters in plain units known to hosts by stable ids, presets, host tempo and position, state, latency and tail; a processor that panics goes silent instead of taking the host down. Editors are `@fantasycorp/superb`, drawn natively by `superb::ui` (feature `ui`). `superb` (`crates/superb-cli`) scaffolds, builds, bundles (universal on macOS), signs, notarizes, installs and loads each bundle back to play it. Not yet: a React editor in a bundle on Windows or Linux (Hermes is packed into the bundle on macOS only), AUv3, AAX, Windows installers, a check in every commercial DAW. |
 | Audio Units hosting | not started | macOS only. AUv2 units load into the host's process; AUv3 units load out of process by default. Needs a module that may use `unsafe`, and a licence check of what it links before it lands. |
 | ARA 2 | design only | [ARA2_DESIGN.md](ARA2_DESIGN.md). The ARA API is Apache-2.0 and has bindings for CLAP, VST3 and Audio Units. |

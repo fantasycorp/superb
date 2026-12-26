@@ -202,5 +202,5 @@ cargo run
 Play, drag a fader, move a clip: each drag is one undo step.
 
 **Next:** [React UI](react/index.md) covers the components, and
-[Where a screen runs](react/run.md) has reloading on save, Tauri and the
-browser.
+[Where a screen runs](react/run.md) has reloading on save, making an app
+to give to people, Tauri and the browser.

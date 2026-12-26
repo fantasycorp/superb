@@ -17,11 +17,12 @@
 //! the session (with undo), and the session's changes reach React as they
 //! happen. Meters and the playhead are drawn by Rust from the audio
 //! thread's own numbers every frame, without React. When the window
-//! closes, the session comes back.
+//! closes, or the person quits, the session comes back.
 //!
 //! In a debug build the app runs from its file on disk and runs again
 //! whenever the file changes, so `bun run dev` rebuilding it reloads the
-//! window; `SUPERB_APP_JS`, when set, names the file instead.
+//! window; `SUPERB_APP_JS`, when set, names the file instead. `superb
+//! bundle` packs the program as an app for people without Rust (macOS).
 
 use crate::bridge::{self, Bridge, Frame};
 use crate::primitives::SuperbError;

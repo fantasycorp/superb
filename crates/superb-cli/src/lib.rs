@@ -1,10 +1,10 @@
 //! `superb` (also `cargo superb`): everything between a plugin crate and
-//! a plugin a DAW loads. The `superb` and `cargo-superb` binaries are this
+//! a plugin a DAW loads, and between a program and an app to give away. The `superb` and `cargo-superb` binaries are this
 //! library's [`main`].
 //!
 //! ```text
 //! superb plugin new "My Drive" [--instrument]  a plugin crate with a React editor
-//! superb bundle [DIR]                         build, bundle, sign, check
+//! superb bundle [DIR]                         build, bundle, sign, check a plugin or an app
 //! superb install [DIR]                        ... and copy into the plugin folders
 //! superb validate [BUNDLE...]                 load and play, then any validators on PATH
 //! superb dev [DIR] [--ableton]                the editor in a window (or in Live), reloading on save
@@ -13,6 +13,7 @@
 //!
 //! Run `superb help` for the options.
 
+mod app;
 mod bundle;
 mod check;
 mod new;
@@ -25,7 +26,7 @@ type Error = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, Error>;
 
 const HELP: &str = "\
-superb: build, bundle, sign and check Superb plugins (cargo superb works too)
+superb: build, bundle, sign and check Superb plugins and apps (cargo superb works too)
 
 USAGE
   superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]
@@ -47,6 +48,15 @@ BUNDLE AND INSTALL OPTIONS
   --out DIR            where bundles go (default: bundles/ in the crate's
                        build folder, usually <DIR>/target/bundles)
   --no-check           skip loading each bundle back and playing it
+
+  In a program's crate, one that opens a window with superb::ui::app,
+  superb bundle packs an app instead (macOS): NAME.app, with everything it
+  needs inside. The options are the same, without --format. Its name, id
+  and icon go in Cargo.toml:
+    [package.metadata.superb]
+    name = \"My DAW\"
+    id = \"com.you.my-daw\"
+    icon = \"icon.png\"   (square, 1024 by 1024, or an .icns)
 
 DEV
   superb dev opens the editor in a window of its own, with a test signal
@@ -72,7 +82,7 @@ PLUGIN NEW OPTIONS
   --superb-path PATH   use a local checkout of Superb instead of the release
                        on crates.io (for working on Superb itself)
 
-DIR is a plugin crate (default: the current folder). A crate with a ui/
+DIR is the crate (default: the current folder). A crate with a ui/
 folder holding a package.json gets its React editor built first.
 ";
 
@@ -114,7 +124,7 @@ fn run(args: Vec<String>) -> Result<()> {
     let opts = Options::parse(rest)?;
     match command.as_str() {
         "new" => Err("it is superb plugin new NAME now".into()),
-        "bundle" => bundle::run(&opts).map(|_| ()),
+        "bundle" => bundle::bundle(&opts),
         "install" => {
             let made = bundle::run(&opts)?;
             bundle::install(&made)
@@ -206,7 +216,7 @@ impl Options {
         opts
     }
 
-    /// The plugin crate: the first positional argument, or here.
+    /// The crate: the first positional argument, or here.
     pub(crate) fn dir(&self) -> PathBuf {
         self.positional
             .first()
@@ -237,7 +247,8 @@ pub(crate) fn run_checked(command: &mut Command, what: &str) -> Result<()> {
 }
 
 /// Runs `command` with its output held back, and shows it only when the
-/// command fails. Only signing uses it, on macOS.
+/// command fails: Apple's tools warn about signatures that are about to be
+/// made again. Only macOS needs it.
 #[cfg(target_os = "macos")]
 pub(crate) fn run_quiet(command: &mut Command, what: &str) -> Result<()> {
     let out = command

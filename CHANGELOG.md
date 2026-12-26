@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `superb bundle` packs a program with a window (`superb::ui::app`) as a
+  macOS app: `My DAW.app`, with Hermes inside, an icon, signed and, with
+  `--notarize`, notarized. Its name, id and icon go under
+  `[package.metadata.superb]` in `Cargo.toml`.
+- A `superb::ui::app` window has a menu bar on macOS: About, Hide, Quit,
+  Minimize and Close.
+
 ### Changed
 
 - The documentation is reorganised around what you came to do: a quick
@@ -16,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Quitting a `superb::ui::app` program on macOS closes its window, so
+  `App::run` returns and the session can be saved. Quitting from the Dock
+  ended the program on the spot.
 - `superb --version` prints the version; it was an error.
 - `transport::looping`, and the Loop button of a React screen, loop the
   whole session when no loop range is set. They did nothing before, so the
