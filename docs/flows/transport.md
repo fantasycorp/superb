@@ -30,7 +30,7 @@ fn main() -> Result<()> {
 
     let range = LoopRange::new(TimePosition::from_seconds(0.5, rate), TimePosition::from_seconds(1.0, rate))?;
     session::loop_range(&mut session, Some(range))?;
-    transport::looping(&mut session, true)?;                    // state: saved, not an undo step
+    transport::looping(&mut session, true)?;                    // state: not an undo step
     transport::seek(&mut session, range.start())?;
     session::steps::render_blocks(&mut session, 141)?;          // 0.75 s inside a 0.5 s loop
     println!("looping at {:.2} s", transport::playhead(&session).to_seconds(rate));
@@ -44,7 +44,7 @@ fn main() -> Result<()> {
 With the `devices` feature the same session plays through the speakers:
 
 ```rust,no_run
-use superb::primitives::{Result, SampleRate};
+use superb::primitives::Result;
 use superb::{devices, session, transport};
 
 fn main() -> Result<()> {
@@ -68,7 +68,7 @@ fn main() -> Result<()> {
 | `stop(session)` | |
 | `seek(session, to)` | move the playhead, stopped or rolling |
 | `rewind(session)` | seek to zero |
-| `looping(session, on)` | loop the range from `session::loop_range`; state |
+| `looping(session, on)` | loop the range from `session::loop_range`, or do nothing if there is none; state |
 | `playhead(session) -> TimePosition` | |
 | `state(session) -> TransportState` | `Stopped`, `Playing` or `Recording` |
 
@@ -79,4 +79,6 @@ Every signature, argument, error and undo step: [transport reference](transport.
 * Commands apply at the engine's next block, so `state` right after
   `start` still says `Stopped`. Render a block (or wait a few milliseconds
   on a device) before reading.
+* `looping` with no range set plays on past the end. To loop everything,
+  set the range first: `LoopRange::new(TimePosition::ZERO, session.memory.end_position())?`.
 * A recording with punch points switches `Playing` ↔ `Recording` on its own.

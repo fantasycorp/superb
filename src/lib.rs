@@ -1,9 +1,12 @@
 //! # superb
 //!
-//! An open-source, permissively licensed (Apache-2.0 OR MIT) Rust toolkit
-//! for building a digital audio workstation.
+//! An open-source, permissively licensed (Apache-2.0 OR MIT) Rust SDK for
+//! building a digital audio workstation and audio plugins.
 //!
-//! The crate has two tiers, so you always know what a call will do:
+//! New here? Start with the
+//! [quick start](https://github.com/fantasycorp/superb/blob/main/docs/quick-start.md).
+//!
+//! The crate is organised so you always know what a call will do:
 //!
 //! * **Flows** are top-level modules named after everyday tasks:
 //!   [`session`], [`track`], [`clip`], [`marker`], [`transport`], [`send`], [`insert`], [`plugin`], [`midi`],
@@ -11,8 +14,9 @@
 //!   [`session::Session`] (its memory, undo history, audio and running engine), and every function's docs
 //!   end with a "Made of:" list of the primitive calls it performs, so you
 //!   can call those yourself when the flow is not quite what you want.
-//! * **[`dsp`]** is for writing an instrument once: a [`dsp::Voice`], played by
-//!   [`dsp::Poly`], in a session or (later) exported as a VST3 plugin.
+//! * **[`dsp`]** is for writing an instrument ([`dsp::Voice`]) or an effect
+//!   ([`dsp::Effect`]) once: for a track in a session, and as a VST3, Audio
+//!   Unit and CLAP plugin.
 //! * **[`sequence`]** is for writing notes: text patterns that become the
 //!   notes of a MIDI clip. It knows no session, and no flow needs it.
 //! * **[`primitives`]** are the engine: sample-accurate time, buffers, the
@@ -23,14 +27,15 @@
 //! Feature flags: `clap` (CLAP plugin hosting, on by default), `devices`
 //! (audio input and output through cpal), `midi-io` (hardware MIDI input
 //! through midir), `hardware` (both), `files` (audio file decoding,
-//! resampling and bounce helpers), `vst3` (VST3 effect hosting),
+//! resampling and bounce helpers), `vst3` (VST3 plugin hosting),
 //! `vst3-export`, `au-export` and `clap-export` (a `dsp` processor as a
 //! VST3, Audio Unit or CLAP plugin, all through `export_plugin!`),
-//! `geometry` (pixel maths for Rust renderers, `state::geometry`) and
+//! `geometry` (pixel maths for Rust renderers, `state::geometry`),
 //! `bridge` (state, events and commands for a React screen,
-//! `superb::bridge`; off by default and costs nothing when off). The SDK
-//! draws nothing: screens are built with `@fantasycorp/superb` over the bridge,
-//! or with any Rust UI over [`state`], which needs no feature. Hardware
+//! `superb::bridge`), `ui` (React screens in a native window or a plugin
+//! editor, `superb::ui`), `ui-render` (the renderer alone) and `ui-wasm`
+//! (the renderer on a browser canvas). Without them the SDK draws nothing;
+//! any Rust UI can sit over [`state`], which needs no feature. Hardware
 //! and codecs are off by default so the crate builds and tests without
 //! audio hardware.
 //!
@@ -108,6 +113,15 @@ pub mod transport;
 #[cfg(feature = "ui-render")]
 pub mod ui;
 
+/// The plugin pages' examples: `export_plugin!` needs an export feature.
+#[cfg(all(doctest, feature = "clap-export"))]
+mod plugin_page_examples {
+    #[doc = include_str!("../docs/plugins/index.md")]
+    mod index {}
+    #[doc = include_str!("../docs/plugins/sound.md")]
+    mod sound {}
+}
+
 /// The examples in the Markdown pages, compiled and run as doctests, so a
 /// page cannot drift from the API: `cargo test --doc --features hardware,files`.
 /// They need every feature because the pages show devices and resampling.
@@ -115,6 +129,8 @@ pub mod ui;
 mod markdown_examples {
     #[doc = include_str!("../README.md")]
     mod readme {}
+    #[doc = include_str!("../docs/quick-start.md")]
+    mod quick_start {}
     #[doc = include_str!("../docs/flows.md")]
     mod flows_index {}
     #[doc = include_str!("../docs/flows/session.md")]

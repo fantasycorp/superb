@@ -5,11 +5,9 @@ export const docsRoute = '/docs';
 export const docsImageRoute = '/og/docs';
 export const docsContentRoute = '/llms.mdx/docs';
 
-// Set when the repository has a public home; the layout and the page view
-// menu show a GitHub link only when `user` is set.
 export const gitConfig = {
-  user: '',
-  repo: 'superb-sdk',
+  user: 'fantasycorp',
+  repo: 'superb',
   branch: 'main',
 };
 

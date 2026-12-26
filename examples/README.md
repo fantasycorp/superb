@@ -1,21 +1,38 @@
 # Examples
 
-Each example is a short, commented program: the comments explain the Rust
-and the DAW idea side by side. Everything runs without hardware unless
-hardware is the point, and every example is registered in `Cargo.toml`, so
-`cargo run --example <name>` is all you need.
+Whole programs to run and copy. The comments explain the Rust and the DAW idea side by side.
 
-## Showcase
+From a copy of the repository:
+
+```sh
+git clone https://github.com/fantasycorp/superb
+cd superb
+cargo run --example new_session
+```
+
+They run without a sound card unless the *run* column names a feature
+such as `devices`.
+
+| looking for | go to |
+|---|---|
+| a small DAW, a plugin, a React app | [Whole apps and plugins](#whole-apps-and-plugins) |
+| one job, such as recording or bouncing | [Flows](#flows) |
+| the engine on its own | [Primitives](#primitives) |
+
+## Whole apps and plugins
 
 | example | uses | shows | run |
 |---|---|---|---|
-| `daw` | `prelude`, `transport` | the website's DAW session in one file: two MIDI tracks with the built-in subtractive synth, clips written as notes, a compressor, the sound card, looped until Enter. No window: screens come from `@fantasycorp/superb` over `superb::bridge`, or any Rust UI over `superb::state` | `cargo run --example daw --features devices` |
-| `daw/ui.tsx` | `@fantasycorp/superb` | the website's React DAW screen: transport, arrangement, mixer with 60 fps meters, device chain, and live Hardware/Dark theme toggle (native window or browser WASM) | `cd packages/react && bun run build:browser` |
-| `plugins/subtractive` | `dsp`, `export_plugin!` | the website's plugin: a subtractive synth as a VST3, Audio Unit and CLAP instrument in one short file, its own `cdylib` crate | `superb bundle examples/plugins/subtractive` |
-| `plugins/drive` | `dsp::Effect`, `Fx`, `Smooth`, presets | a saturating drive written once as a `dsp::Effect` and exported in every format, its own `cdylib` crate | `superb bundle examples/plugins/drive` |
-| `plugins/drive-ui` | `@fantasycorp/superb`, `superb::ui` | the drive with a React editor styled with Tailwind classes: knobs bound to parameters, presets, an output meter | `superb dev examples/plugins/drive-ui` |
+| [`daw`](daw/main.rs) | `prelude`, `sequence` | the DAW on the website: two synth tracks, clips written as notes, a compressor, looped through the sound card until you press Enter | `cargo run --example daw --features devices` |
+| [`daw/ui.tsx`](daw/ui.tsx) | `@fantasycorp/superb` | the React screen on the website: transport, timeline, mixer, devices, a theme switch | copy it into [your app](../docs/react/run.md) |
+| [`react_window`](ui/react_window.rs) | `superb::ui::app` | a DAW in a native window | `cd packages/react && bun install && bun run bundle:hermes`, then `cargo run --example react_window --features ui,bridge,devices,geometry` |
+| [`tauri`](tauri/src/main.rs) | `tauri-plugin-superb` | the same DAW in a Tauri app | `cd examples/tauri/ui && bun install && bun run build`, then `cd .. && cargo run` |
+| [`plugins/subtractive`](plugins/subtractive/src/lib.rs) | `dsp::Voice`, `export_plugin!` | the synth on the website, as VST3, Audio Unit and CLAP | `superb install examples/plugins/subtractive` |
+| [`plugins/drive`](plugins/drive/src/lib.rs) | `dsp::Effect`, presets | a drive effect with no editor | `superb install examples/plugins/drive` |
+| [`plugins/drive-ui`](plugins/drive-ui) | `superb::ui`, `@fantasycorp/superb` | the drive with a React editor: knobs, presets, a meter | `superb dev examples/plugins/drive-ui` |
 
-`superb` is the `crates/superb-cli` tool (`cargo install --path crates/superb-cli`); `bundle` builds, lays out, signs and loads each bundle back through Superb's VST3 and CLAP hosts, playing a chord or a tone through it.
+`superb` is the [command line](../docs/cli.md): `cargo install superb-cli`,
+then `superb setup`. `react_window` needs `superb setup` too.
 
 ## Flows
 
@@ -53,6 +70,11 @@ One per flow module, in the order you would use them to make a session.
 | `clap_host_scan` | `plugins::clap` | scan and instantiate a CLAP plugin, render offline | `cargo run --example clap_host_scan -- [dir ...] [--id …]` |
 | `measure_loudness` | `analysis` | peak, RMS and true peak; LUFS momentary, short-term, integrated; normalising to -16 LUFS; lining two recordings up; finding silence | `cargo run --example measure_loudness` |
 
-The `buffers` and `undo` modules have no example of their own: every
-example above uses `PlanarBuffer`, and `session_undo` and `new_session` are
-the undo stack in practice.
+## The renderer
+
+| example | shows | run |
+|---|---|---|
+| [`ui_offscreen`](ui/offscreen.rs) | a screen drawn to a PNG | `cargo run --example ui_offscreen --features ui-render` |
+| [`ui_effects`](ui/effects.rs) | gradients, shadows and transforms, to a PNG | `cargo run --example ui_effects --features ui-render` |
+| [`ui_window`](ui/window.rs) | a window drawn from Rust, with no React | `cargo run --example ui_window --features ui` |
+| [`react`](ui/react.rs) | a React screen drawn to a PNG | `cargo run --example react --features ui,bridge,devices,geometry` |

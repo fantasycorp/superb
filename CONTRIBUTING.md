@@ -5,9 +5,7 @@ and the few rules that keep the SDK safe to use on an audio thread.
 
 ## Build and test
 
-You need Rust 1.95 or newer (raised from 1.86 for eframe 0.38; eframe is
-gone since Dec 16, but the code now uses newer standard-library methods, so
-1.95 stays). Nothing else is required for the default
+You need Rust 1.95 or newer. Nothing else is required for the default
 build; audio hardware and codec support are opt-in features.
 
 Inside this repository `rust-toolchain.toml` pins the Rust that builds,
@@ -224,7 +222,12 @@ request that adds unsafe elsewhere needs a very good reason.
 * Each primitive module has a contract note in `docs/primitives/<module>.md`
   (thread, state versus edit, feature flags, what is not built). Each flow
   has a short page in `docs/flows/<flow>.md`. Update them when the public
-  API changes, and add a row to `docs/quick-start.md` when you add a task.
+  API changes, and add a row to `docs/tasks.md` when you add a task.
+* Pages open with one sentence saying what they are for, then an example.
+  Say a thing once and link to it. The map of pages is in
+  `docs/README.md`.
+* The `superb` command is documented in `docs/cli.md`; change it with
+  `--help` (`crates/superb-cli/src/lib.rs`).
 * `docs/flows/<flow>.ref.md` is generated: `python3 scripts/reference.py`
   from the repository root reads every public function's signature, doc
   comment and "Made of:" line and the notes in the script (what each
@@ -232,10 +235,12 @@ request that adds unsafe elsewhere needs a very good reason.
   or change a verb, add or change its note there and rerun the script. Do
   not edit the `.ref.md` files. The human page opens with a full example,
   then a short verbs table and a link to the reference.
-* Every Rust example in `README.md`, `docs/flows.md` and `docs/flows/<flow>.md`
-  is a whole program with a `main`, never a fragment, and
-  `cargo test --doc --features hardware,files` compiles all of them
-  (`src/lib.rs` includes the pages as doctests). Fence one `rust,no_run`
+* Every Rust example in `README.md`, `docs/quick-start.md`,
+  `docs/flows.md`, `docs/flows/<flow>.md` and `docs/plugins/` is whole,
+  never a fragment, and `cargo test --doc --features hardware,files`
+  (`--features clap-export` for `docs/plugins/`) compiles all of them
+  (`src/lib.rs` includes the pages as doctests). What
+  needs the `ui` feature or Tauri is fenced `rust,ignore`. Fence one `rust,no_run`
   when it needs a device or a file of the reader's; it is still compiled.
   Audio keys are written as the session stores them: `audio/<name>.wav`.
 * What is not built is listed once, in `DESIGN.md`. Link to it; do not
@@ -243,7 +248,8 @@ request that adds unsafe elsewhere needs a very good reason.
 * The documentation site (Fumadocs on Next.js) lives in `docs/` beside the
   Markdown and is built from it: `cd docs && bun install && bun dev`
   turns `README.md`, the Markdown in `docs/`, `examples/README.md` and
-  `CONTRIBUTING.md` into pages and serves them. Nothing under
+  `CONTRIBUTING.md` into pages and serves them. A link to a file that does
+  not exist fails the build. Nothing under
   `docs/content/` is committed; edit the Markdown.
 * Examples live in `examples/flows/` and `examples/primitives/` and are
   registered in `Cargo.toml`. Keep them runnable without hardware unless

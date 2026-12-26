@@ -16,9 +16,8 @@
 //! `deactivate`, so both happen on the thread that drives audio in an
 //! offline render and on the callback thread of a live stream.
 //!
-//! This module is the only place in the SDK with `unsafe` FFI. Every unsafe
-//! block names the invariant it relies on; the plugin-side contract is the
-//! CLAP ABI itself.
+//! Every unsafe block names the invariant it relies on; the plugin-side
+//! contract is the CLAP ABI itself.
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};

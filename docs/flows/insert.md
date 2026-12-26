@@ -34,7 +34,7 @@ fn main() -> Result<()> {
     println!("peak {:.3}", audio.peak());
     println!("compressor is taking off {:.1} dB", insert::reduction(&session, comp).unwrap_or(0.0));
 
-    insert::bypass(&mut session, gate, true)?;                         // state: saved, not an undo step
+    insert::bypass(&mut session, gate, true)?;                         // state: not an undo step
     insert::remove(&mut session, gate)?;
     session::undo(&mut session)?;                                      // back, parameters and all
     Ok(())

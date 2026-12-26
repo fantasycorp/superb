@@ -14,10 +14,9 @@ superb bundle                  # VST3, Audio Unit and CLAP bundles
 superb install                 # copy them where DAWs look
 ```
 
-`bundle` builds the editor and the library, lays out one bundle per
-format, embeds Hermes, signs (`--sign`, `--notarize` for Developer ID
-and notarization), then loads each bundle back and plays a tone through
-it. `superb --help` lists every option.
+Every command and option:
+[Command line](https://github.com/fantasycorp/superb/blob/main/docs/cli.md), or `superb --help`. How to write a
+plugin: [Plugins](https://github.com/fantasycorp/superb/blob/main/docs/plugins/index.md).
 
 The package is `superb-cli`. It installs two commands that do the same
 thing: `superb`, and `cargo-superb`, which Cargo runs as `cargo superb`.

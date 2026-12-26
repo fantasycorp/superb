@@ -5,7 +5,8 @@
 //! keeps the session and the screen in step.
 //!
 //! ```ignore
-//! let session = superb::session::open("My Song.superb", 256)?;
+//! let folder = superb::session::Root::default().folder("My Show");   // ~/superb/My Show
+//! let session = superb::session::open(folder, 256)?;
 //! tauri::Builder::default()
 //!     .plugin(tauri_plugin_superb::init(session))
 //!     .run(tauri::generate_context!())?;

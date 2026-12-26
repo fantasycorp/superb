@@ -1,4 +1,6 @@
-# Components Reference
+# Components
+
+Every ready-made part and its properties.
 
 All components read the active `Theme` (`useTheme()`) and accept Tailwind
 `className` (see [Styling](styling.md)) and `style` overrides.
@@ -116,7 +118,7 @@ exported standalone and accepts `className` (and `style` on `Tempo` / `Clock`).
 
 ## Plugin editor components
 
-In a plugin's own editor (see [Build and Ship a Plugin](plugins.md)):
+In a plugin's own editor (see [Plugins: Editor](../plugins/editor.md)):
 
 | component | props | what it is |
 |---|---|---|

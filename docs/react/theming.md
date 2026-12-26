@@ -1,9 +1,9 @@
-# Theming & shadcn Tokens
+# Theming
 
-`@fantasycorp/superb` uses **shadcn/ui's semantic color tokens** extended with
-audio-specific tokens for meters, the playhead, track accents, and fonts.
-Switching the entire look of a DAW or plugin is a one-line `<ThemeProvider>`
-change.
+Change every colour, corner and font of a DAW or a plugin in one place.
+
+The colour names are [shadcn/ui](https://ui.shadcn.com/docs/theming)'s, plus
+a few for audio: meters, the playhead and track colours.
 
 ## Presets
 

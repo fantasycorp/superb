@@ -5,8 +5,14 @@ A [Superb](https://github.com/fantasycorp/superb) session in a
 built with [`@fantasycorp/superb`](https://www.npmjs.com/package/@fantasycorp/superb)
 shows it and changes it with no other setup.
 
+```sh
+cargo add superb --features devices
+cargo add tauri-plugin-superb
+```
+
 ```rust,ignore
-let session = superb::session::open("My Song.superb", 256)?;
+let folder = superb::session::Root::default().folder("My Show");   // ~/superb/My Show
+let session = superb::session::open(folder, 256)?;
 tauri::Builder::default()
     .plugin(tauri_plugin_superb::init(session))
     .run(tauri::generate_context!())?;
@@ -44,7 +50,8 @@ side reaches the session with `app.superb().with(|session| …)`
 (`SessionExt`).
 
 [`examples/tauri`](https://github.com/fantasycorp/superb/tree/main/examples/tauri)
-is a whole app.
+is a whole app, and [Where a screen runs](https://github.com/fantasycorp/superb/blob/main/docs/react/run.md#in-a-tauri-app)
+is the guide, step by step.
 
 ## Licence
 

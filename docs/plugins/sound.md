@@ -1,0 +1,248 @@
+# Sound
+
+How to write an effect or an instrument with `superb::dsp`: parameters, presets, and the code that makes the sound.
+
+## Pick a trait
+
+| you are writing | implement | export |
+|---|---|---|
+| an effect: audio in, audio out | [`Effect`](#an-effect) | `Fx<MyEffect>` |
+| an instrument: notes in, audio out | [`Voice`](#an-instrument), for one note | `Poly<MyVoice, 8>`, for eight at once |
+| something else, block by block | [`Processor`](#anything-else) | your type itself |
+
+What you write runs unchanged in three places: a plugin
+(`export_plugin!`), a track in your own session
+([below](#use-it-in-a-session)), and a test ([below](#test-it)).
+
+## An effect
+
+`process` receives one slice of samples per channel and changes them in
+place.
+
+```rust
+use superb::dsp::*;
+
+#[derive(Default)]
+pub struct Tremolo {
+    phase: f32,
+}
+
+impl Effect for Tremolo {
+    const PARAMS: &[Param] = &[
+        Param::new("Rate", 0.1, 20.0, 5.0).with_unit(Unit::Hz).id("rate"),
+        Param::new("Depth", 0.0, 1.0, 0.5).id("depth"),
+        Param::choice("Shape", &["Sine", "Square"], 0).id("shape"),
+    ];
+    const PRESETS: &[Preset] = &[
+        Preset::new("Gentle", &[("rate", 3.0), ("depth", 0.3)]),
+        Preset::new("Chop", &[("rate", 8.0), ("depth", 1.0), ("shape", 1.0)]),
+    ];
+
+    fn info() -> Info {
+        Info::effect("Tremolo", "com.acmeaudio.tremolo").vendor("Acme Audio")
+    }
+
+    fn process(&mut self, planes: &mut [&mut [f32]], p: &Params) {
+        let [rate, depth, shape] = p.values();     // in the order of PARAMS
+        let frames = planes.first().map_or(0, |plane| plane.len());
+        for i in 0..frames {
+            self.phase = (self.phase + rate / p.rate).fract();
+            let sine = (self.phase * std::f32::consts::TAU).sin();
+            let wave = if shape >= 0.5 { sine.signum() } else { sine };
+            let gain = 1.0 - depth * (0.5 + 0.5 * wave);
+            for plane in planes.iter_mut() {
+                plane[i] *= gain;
+            }
+        }
+    }
+}
+
+export_plugin!(Fx<Tremolo>);
+```
+
+An effect can also say more about itself. All of these are optional:
+
+| | for |
+|---|---|
+| `activate(rate, max_frames)` | allocating delay lines and tables, before any sound |
+| `reset()` | forgetting held sound |
+| `latency()` | how many frames late the output is; hosts line everything else up |
+| `tail()` | how many frames it rings on after the input stops, for a reverb |
+| `SIDECHAIN` and `process_sidechain` | a second input, such as a kick drum that ducks a bass |
+
+## An instrument
+
+Write one note. `next` returns its next sample, and `None` when the note
+has died away. `Poly` runs as many as you ask for and handles note on and
+off, voice stealing, sustain, pitch bend and pressure.
+
+```rust
+use superb::dsp::*;
+
+#[derive(Default)]
+pub struct GlassVoice {
+    osc: Saw,
+    filter: Lowpass,
+    amp: Adsr,
+}
+
+impl Voice for GlassVoice {
+    const PARAMS: &[Param] = &[
+        Param::hz("Cutoff", 1_200.0).id("cutoff"),
+        Param::ms("Release", 250.0).id("release"),
+    ];
+
+    fn info() -> Info {
+        Info::instrument("Glass Keys", "com.acmeaudio.glass_keys").vendor("Acme Audio")
+    }
+
+    fn next(&mut self, note: &Note, p: &Params) -> Option<f32> {
+        let [cutoff, release] = p.values();
+        let saw = self.osc.next(note.hz, p.rate);
+        // Attack 5 ms, decay 0 ms, sustain 1.0, then the release.
+        let amp = self.amp.next(note.held, 5.0, 0.0, 1.0, release, p.rate)?;
+        Some(self.filter.next(saw, cutoff, 0.3, p.rate) * amp * note.velocity)
+    }
+}
+
+export_plugin!(Poly<GlassVoice, 8>);
+```
+
+`Note` has the `pitch`, the frequency in `hz` with pitch bend applied,
+`velocity` from 0 to 1, whether it is still `held`, `bend` and `pressure`.
+For a stereo voice, write `next_stereo` instead of `next`.
+
+## Parameters
+
+Values are in the unit a person reads, never 0 to 1 behind the scenes.
+
+| write | gives |
+|---|---|
+| `Param::db("Drive", 12.0)` | decibels, -60 to 12 |
+| `Param::hz("Cutoff", 1_200.0)` | a frequency, 20 Hz to 20 kHz, on a log scale |
+| `Param::ms("Release", 250.0)` | a time, 0 to 5000 ms |
+| `Param::new("Mix", 0.0, 1.0, 0.5)` | a plain number: lowest, highest, default |
+| `Param::toggle("Hiss", false)` | a switch: 0 or 1 |
+| `Param::choice("Shape", &["Sine", "Square"], 0)` | a list: the value is the place in it |
+| `Param::int("Voices", 1, 8, 4)` | a whole number |
+| `.range(0.0, 36.0)` | another range for any of them |
+| `.with_unit(Unit::Hz)` | another unit |
+| `.id("drive")` | a permanent name |
+
+**Always give a parameter an `.id`.** DAWs save automation and projects by
+it. With one, you can rename and reorder parameters later; without one,
+renaming a parameter breaks projects made with the old name.
+
+**Glide loud changes.** Automation can make a value jump, and a jump in
+volume clicks. `Smooth` fixes that:
+`self.gain.next(target, 20.0, p.rate)` moves to `target` over 20 ms.
+
+## Presets
+
+`Preset::new("Warm", &[("drive", 6.0)])` names values by parameter id.
+Parameters it leaves out go to their defaults. DAWs list them as factory
+presets, and `<Presets />` shows them in an editor.
+
+## What `p` knows
+
+| | |
+|---|---|
+| `p.values()` | every parameter, in order |
+| `p.rate` | the sample rate |
+| `p.transport` | the DAW's tempo, position, bar, time signature, loop, and whether it is playing |
+| `p.transport.frames_per_beat(p.rate)` | the length of a beat, for a delay in time with the song |
+| `p.midi.mod_wheel(channel)` | the mod wheel; `cc`, `sustain`, `pitch_bend` and `pressure` too |
+
+## Ready-made parts
+
+`Saw`, `Lowpass`, `Adsr` and `Smooth` are the pieces used above.
+`Subtractive` is a whole synth. `Compressor`, `Limiter`, `Gate`, `DeEsser`
+and `Leveler` are the effects the mixer uses, as `Effect`s you can build
+on.
+
+## Name and codes
+
+`Info` is what DAWs know the plugin by:
+
+```rust
+use superb::dsp::*;
+
+let info = Info::effect("Tape Drive", "com.acmeaudio.tape_drive")
+    .vendor("Acme Audio")
+    .version("1.0.0")
+    .au(*b"Acme", *b"tpdr");
+```
+
+`.au` sets the two four-letter codes Logic and GarageBand use. Choose a
+maker's code nobody else has, with at least one capital letter. Never
+change the id or the codes after a release: saved projects would lose the
+plugin.
+
+## Use it in a session
+
+`plugin::processor` puts what you wrote on a track, with no bundle and no
+plugin folder. Its parameters, automation and state work like any
+plugin's.
+
+```rust
+use superb::dsp::*;
+use superb::prelude::*;
+
+#[derive(Default)]
+struct Half;
+
+impl superb::dsp::Effect for Half {
+    fn info() -> Info {
+        Info::effect("Half", "com.acmeaudio.half")
+    }
+    fn process(&mut self, planes: &mut [&mut [f32]], _p: &Params) {
+        for plane in planes.iter_mut() {
+            for sample in plane.iter_mut() {
+                *sample *= 0.5;
+            }
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    let mut session = session::new()?;
+    let vox = track::add(&mut session, "Vox", TrackKind::Audio)?;
+    insert::add(&mut session, vox, plugin::processor::<Fx<Half>>().into())?;
+    Ok(())
+}
+```
+
+An instrument goes on a MIDI track:
+`track::instrument(&mut session, keys, Instrument::Plugin(plugin::processor::<Poly<GlassVoice, 8>>()))?`.
+
+## Test it
+
+A processor is plain Rust, so a test can play it and look at the samples:
+
+```rust
+use superb::dsp::*;
+
+let mut synth = Poly::<SubtractiveVoice, 8>::new();
+synth.activate(48_000.0, 512)?;
+
+let (mut left, mut right) = (vec![0.0; 512], vec![0.0; 512]);
+synth.process(&mut [&mut left, &mut right], &[Event::note_on(0, 60, 0.8)]);
+assert!(left.iter().any(|s| s.abs() > 0.01), "a note makes sound");
+# Ok::<(), superb::primitives::SuperbError>(())
+```
+
+## Anything else
+
+`Processor` is the trait underneath both. You receive each block's samples
+and its events (notes, parameter changes, controllers), each with the
+frame it lands on, and do everything yourself. See
+[`Processor` on docs.rs](https://docs.rs/superb/latest/superb/dsp/trait.Processor.html).
+
+## Rules for `process` and `next`
+
+They run on the audio thread, with a deadline every few milliseconds.
+
+- **Do not** allocate, lock, read files or print. Get memory in `activate`.
+- **Do** keep state in your struct; `#[derive(Default)]` sets it up.
+- If your code panics, the plugin goes silent and its editor says so. The
+  DAW keeps running.

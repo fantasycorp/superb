@@ -6,10 +6,19 @@ export async function GET() {
   const lines = [
     '# Superb',
     '',
-    'A Rust toolkit for building a DAW. Read in this order: the task index; each flow page',
-    '(a whole program) and its generated reference (every signature); the architecture and the',
-    'terminology; the primitive contracts; then every example program in full.',
-    '/llms-full.txt is all of it in one file.',
+    'A Rust SDK for building DAWs and audio plugins, with optional React screens.',
+    '',
+    'Pick by job:',
+    '- Start a project: /docs/quick-start',
+    '- Know the job, not the function: /docs/tasks',
+    '- Build a DAW: /docs/flows. Each flow page is a whole program; its .ref page has every signature.',
+    '- Make a VST3, Audio Unit or CLAP plugin: /docs/plugins, with /docs/cli for the superb command.',
+    '- Draw a screen in React: /docs/react',
+    '- Check what does not exist yet before promising it: /docs/remaining-work',
+    '',
+    'Every page is also Markdown: /llms.mdx/docs/<page>/content.md. /llms-full.txt is every page in one file.',
+    '',
+    '## Pages, in reading order',
     '',
   ];
   for (const page of agentPages()) {
