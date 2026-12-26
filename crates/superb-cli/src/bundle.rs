@@ -933,10 +933,10 @@ const LIVE: &str = "com.ableton.live";
 
 /// `superb dev --ableton`: builds a debug plugin, installs it into this
 /// user's plugin folders and opens Ableton Live, then keeps the editor
-/// rebuilding as files in `ui/` change. A debug build's editor runs from
-/// `ui/dist/editor.js` on disk and reloads it, inside Live too. When the
-/// Rust changes, it builds and installs again; Live keeps the build it
-/// loaded until the plugin is added to a track again. Runs until stopped.
+/// rebuilding as files in `ui/` change, until stopped. A debug build's
+/// editor runs from `ui/dist/editor.js` on disk and reloads it, inside Live
+/// too. A Rust change needs Live quit and the command run again: Live keeps
+/// the first build it loaded until it quits.
 fn dev_in_ableton(opts: &Options) -> Result<()> {
     if !cfg!(target_os = "macos") {
         return Err(
@@ -966,44 +966,21 @@ fn dev_in_ableton(opts: &Options) -> Result<()> {
         .into());
     }
     if running {
-        println!(
-            "Live was already open: Settings > Plug-Ins > Rescan finds {name}, and a copy \
-             already on a track keeps its old build until you add it again."
-        );
+        println!("Live was already open: quit and reopen it to be sure it runs this build.");
     } else {
         println!("Opening Live: add {name} from Plug-Ins > {vendor} to a track.");
     }
+    println!("After a Rust change, quit Live and run this command again.");
 
-    let _watch = match krate.ui() {
-        Some(ui) => {
-            println!("Saving a file in ui/ reloads the editor inside Live.");
-            Some(Killed(watch_ui(&ui)?))
-        }
-        None => None,
+    let Some(ui) = krate.ui() else {
+        return Ok(());
     };
-    println!("Changing the Rust builds and installs {name} again. Ctrl-C stops.");
-    let mut stamp = rust_stamp(krate.dir());
-    loop {
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        let now = rust_stamp(krate.dir());
-        if now == stamp {
-            continue;
-        }
-        // Taken before building: a save while it builds builds once more.
-        stamp = now;
-        println!("The Rust changed: building {name} again");
-        // In a process of its own: this one has the first build loaded, and
-        // macOS would check that again instead of the new one.
-        let mut again = Command::new(std::env::current_exe()?);
-        again.arg("install").args(debug.args_without("--ableton"));
-        match run_checked(&mut again, "building the plugin") {
-            Ok(()) => println!(
-                "{name} is installed. Live keeps the build it loaded: remove {name} from \
-                 the track and add it again (or reopen Live)."
-            ),
-            Err(e) => eprintln!("superb dev: {e}"),
-        }
-    }
+    println!("Saving a file in ui/ reloads the editor inside Live. Ctrl-C stops.");
+    let mut watch = Killed(watch_ui(&ui)?);
+    // Held here: waiting on a child closes its input, which stops this one.
+    let _pipe = watch.0.stdin.take();
+    let status = watch.0.wait()?;
+    Err(format!("bun run dev stopped ({status})").into())
 }
 
 /// A child process stopped when this is dropped.

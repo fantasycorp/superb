@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `superb dev --ableton` no longer rebuilds the plugin when the Rust
+  changes. Live runs the first build it loaded until it quits, so the new
+  one was never picked up, and the advice to remove the plugin and add it
+  again was wrong. After a Rust change, quit Live and run the command again. The
+  editor still reloads inside Live on save, and `superb dev` still rebuilds
+  and reopens its own window.
+
 ## [0.4.1] - 2026-12-25
 
 A fix for plugins and apps with a React editor. `superb`, `superb-cli` and

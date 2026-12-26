@@ -54,9 +54,8 @@ DEV
   PARAMS and opens the window anew.
   --ableton            macOS: install a debug build into the plugin folders
                        and open Ableton Live instead. Saving a file in ui/
-                       reloads the editor inside Live; a Rust change is
-                       built and installed again, and Live picks it up once
-                       the plugin is added to a track again.
+                       reloads the editor inside Live. After a Rust change,
+                       quit Live and run it again.
 
 PLUGIN NEW OPTIONS
   --instrument         a synth that plays MIDI notes (default: an effect)
@@ -195,16 +194,6 @@ impl Options {
         opts
     }
 
-    /// The options as a command line again, without `flag`.
-    pub(crate) fn args_without(&self, flag: &str) -> Vec<String> {
-        let mut args = self.positional.clone();
-        args.extend(self.flags.iter().filter(|f| *f != flag).cloned());
-        for (name, value) in &self.values {
-            args.push(format!("{name}={value}"));
-        }
-        args
-    }
-
     /// The plugin crate: the first positional argument, or here.
     pub(crate) fn dir(&self) -> PathBuf {
         self.positional
@@ -278,12 +267,5 @@ mod tests {
         assert_eq!(opts.value("--format"), Some("vst3,clap"));
         assert_eq!(opts.value("--sign"), Some("Dev"));
         assert!(Options::parse(&["--out".to_string()]).is_err());
-
-        let again = opts.args_without("--debug");
-        assert_eq!(again, ["plug", "--format=vst3,clap", "--sign=Dev"]);
-        let again = Options::parse(&again).unwrap();
-        assert_eq!(again.dir(), opts.dir());
-        assert_eq!(again.value("--sign"), Some("Dev"));
-        assert!(!again.flag("--debug"));
     }
 }
