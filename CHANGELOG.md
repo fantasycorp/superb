@@ -7,12 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-26
+
+Setting up for React editors on a Mac takes seconds, and plugins with one
+load on older Macs. `superb`, `superb-cli` and `tauri-plugin-superb` are
+0.4.2; `@fantasycorp/superb` stays at 0.2.0.
+
 ### Fixed
 
 - Plugins with a React editor carry a Hermes that runs on macOS 11 and
   later. `superb setup` built it for the macOS of the machine it ran on, so
-  such a plugin could fail to load on an older Mac. Run `superb setup`
-  again, then `superb bundle`, to ship the fixed one.
+  such a plugin could fail to load on an older Mac. To ship the fixed one,
+  run `cargo install superb-cli`, `superb setup` and `superb bundle` again.
 
 ### Changed
 
