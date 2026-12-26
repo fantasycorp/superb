@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `superb --version` prints the version; it was an error.
 - `transport::looping`, and the Loop button of a React screen, loop the
   whole session when no loop range is set. They did nothing before, so the
   `daw`, `react_window` and `tauri` examples played once and went silent. A

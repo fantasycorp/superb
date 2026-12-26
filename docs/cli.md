@@ -11,7 +11,8 @@ superb setup
 
 You need Rust, and [Bun](https://bun.sh) for plugins with a React editor.
 Run the same two commands to update. `cargo superb` is the same program as
-`superb`, and `superb --help` prints this page in short.
+`superb`. `superb --help` prints this page in short, and
+`superb --version` says which one you have.
 
 ## Commands
 

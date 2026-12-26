@@ -34,6 +34,7 @@ USAGE
   superb validate BUNDLE...
   superb dev [DIR] [--ableton]
   superb setup [--from-source] [--force]
+  superb --version
 
 BUNDLE AND INSTALL OPTIONS
   --debug              a debug build (release by default)
@@ -138,6 +139,10 @@ fn run(args: Vec<String>) -> Result<()> {
         "setup" => setup(rest),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
+            Ok(())
+        }
+        "version" | "--version" | "-V" => {
+            println!("superb {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         other => Err(format!("no command '{other}'; see superb help").into()),
@@ -258,6 +263,14 @@ pub(crate) fn on_path(tool: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asking_for_the_version_or_help_is_not_an_error() {
+        for ask in ["--version", "-V", "version", "--help", "-h", "help"] {
+            assert!(run(vec![ask.into()]).is_ok(), "{ask}");
+        }
+        assert!(run(vec!["nope".into()]).is_err());
+    }
 
     #[test]
     fn options_split_into_positional_flags_and_values() {
