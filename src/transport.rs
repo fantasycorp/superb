@@ -75,10 +75,12 @@ pub fn rewind(session: &mut Session) -> Result<()> {
     seek(session, TimePosition::ZERO)
 }
 
-/// Turns looping over the session's loop range on or off (set the range
-/// with [`session::loop_range`](crate::session::loop_range)). State, like
-/// mute: saved with the session, applied at the engine's next block, not
-/// an undo step.
+/// Turns looping on or off. It covers the whole session, from the start to
+/// the end of the last clip, or the range set with
+/// [`session::loop_range`](crate::session::loop_range). A recording does
+/// not loop over the whole session, only over a range that was set. State,
+/// like mute: saved with the session, applied at the engine's next block,
+/// not an undo step.
 ///
 /// Made of: `Memory::set_looping` through `session::set_state` →
 /// `EngineHandle::send(SetLoopEnabled)`.
@@ -177,6 +179,52 @@ mod tests {
     }
 
     #[test]
+    fn looping_covers_the_whole_session_until_a_range_is_set() {
+        let (mut session, vox) = tone_rig(); // 400 frames
+        looping(&mut session, true).unwrap();
+        start(&mut session).unwrap();
+        session::steps::render_blocks(&mut session, 7).unwrap(); // 448 frames
+        assert_eq!(playhead(&session), TimePosition::from_samples(48));
+
+        // The loop follows the session as clips come and go.
+        crate::clip::add(
+            &mut session,
+            vox,
+            "tone.wav",
+            TimePosition::from_samples(400),
+        )
+        .unwrap();
+        rewind(&mut session).unwrap();
+        session::steps::render_blocks(&mut session, 13).unwrap(); // 832 frames
+        assert_eq!(playhead(&session), TimePosition::from_samples(32));
+
+        // A range takes over, and clearing it gives the whole session back.
+        let range = LoopRange::new(TimePosition::ZERO, TimePosition::from_samples(100)).unwrap();
+        session::loop_range(&mut session, Some(range)).unwrap();
+        rewind(&mut session).unwrap();
+        session::steps::render_blocks(&mut session, 3).unwrap();
+        assert_eq!(playhead(&session), TimePosition::from_samples(92));
+        session::loop_range(&mut session, None).unwrap();
+        rewind(&mut session).unwrap();
+        session::steps::render_blocks(&mut session, 3).unwrap();
+        assert_eq!(playhead(&session), TimePosition::from_samples(192));
+
+        looping(&mut session, false).unwrap();
+        rewind(&mut session).unwrap();
+        session::steps::render_blocks(&mut session, 13).unwrap();
+        assert_eq!(playhead(&session), TimePosition::from_samples(832));
+    }
+
+    #[test]
+    fn looping_an_empty_session_just_plays() {
+        let mut session = session::create(session::scratch("empty-loop"), R, 64).unwrap();
+        looping(&mut session, true).unwrap();
+        start(&mut session).unwrap();
+        session::steps::render_blocks(&mut session, 3).unwrap();
+        assert_eq!(playhead(&session), TimePosition::from_samples(192));
+    }
+
+    #[test]
     fn looping_is_saved_state_and_reaches_the_engine_on_open() {
         let (mut session, _) = tone_rig();
         let dir = session.folder.clone();
@@ -209,7 +257,7 @@ mod tests {
         assert_eq!(
             playhead(&session),
             TimePosition::from_samples(192),
-            "no loop any more"
+            "the whole session, 400 frames, not the 100 any more"
         );
         looping(&mut session, false).unwrap();
         assert!(!session.memory.looping());

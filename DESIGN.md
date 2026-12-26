@@ -115,7 +115,6 @@ Found in review, not features.
 | item | notes |
 |---|---|
 | `SendState::enabled`, `MetronomeState::enabled` | State switches are nouns (`mute`, `arm`, `bypass`); the verbs are `send::on` and `metronome::on`, the fields still say `enabled`. Renaming them touches both file formats. |
-| `transport::looping` with no loop range | It does nothing: playback runs past the end. A Loop button in a new session (`Transport` in `@fantasycorp/superb`) therefore has no effect until the program sets a range. It should loop the whole session. |
 | The example `record_take` | The word is "recording". |
 | `SuperbError::Message(String)` | About ten uses remain: a thread that panicked, a serialiser that failed, a plugin's own error. |
 

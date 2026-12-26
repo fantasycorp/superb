@@ -58,8 +58,10 @@ use crate::primitives::session::Insert;
 use crate::primitives::session::{
     Clip, ClipSource, Input, Instrument, Memory, MidiNote, Track, TrackKind,
 };
-use crate::primitives::transport::TempoMap;
-use crate::primitives::{BeatPosition, InsertId, Result, SendId, SuperbError, TrackId};
+use crate::primitives::transport::{LoopRange, TempoMap};
+use crate::primitives::{
+    BeatPosition, InsertId, Result, SendId, SuperbError, TimePosition, TrackId,
+};
 use crate::session::{plugins, InsertParams, MixerHandles, PluginHandle, Session};
 
 /// Rebuilds the mixer from the memory and swaps it into the engine.
@@ -124,9 +126,7 @@ pub fn rebuild(session: &mut Session) -> Result<()> {
     session
         .engine
         .send(EngineCommand::TempoMap(session.memory.tempo_map().clone()))?;
-    session
-        .engine
-        .send(EngineCommand::SetLoop(session.memory.loop_range()))?;
+    send_loop(session)?;
     session
         .engine
         .send(EngineCommand::SetLoopEnabled(session.memory.looping()))?;
@@ -138,6 +138,19 @@ pub fn rebuild(session: &mut Session) -> Result<()> {
     session.mixer = handles;
     session.needs_rebuild = false;
     Ok(())
+}
+
+/// Tells the engine what a loop covers: the session's loop range, or the
+/// whole session when none is set. While recording, only a range someone
+/// set counts, so a recording can run past the end of the session.
+pub(crate) fn send_loop(session: &mut Session) -> Result<()> {
+    let memory = &session.memory;
+    let whole = || LoopRange::new(TimePosition::ZERO, memory.end_position()).ok();
+    let range = match memory.loop_range() {
+        None if session.recording.is_none() => whole(),
+        set => set,
+    };
+    session.engine.send(EngineCommand::SetLoop(range))
 }
 
 /// Brings the live controls of the mixer built earlier back to the values

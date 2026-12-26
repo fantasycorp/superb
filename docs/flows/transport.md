@@ -68,7 +68,7 @@ fn main() -> Result<()> {
 | `stop(session)` | |
 | `seek(session, to)` | move the playhead, stopped or rolling |
 | `rewind(session)` | seek to zero |
-| `looping(session, on)` | loop the range from `session::loop_range`, or do nothing if there is none; state |
+| `looping(session, on)` | loop the whole session, or the range from `session::loop_range`; state |
 | `playhead(session) -> TimePosition` | |
 | `state(session) -> TransportState` | `Stopped`, `Playing` or `Recording` |
 
@@ -79,6 +79,7 @@ Every signature, argument, error and undo step: [transport reference](transport.
 * Commands apply at the engine's next block, so `state` right after
   `start` still says `Stopped`. Render a block (or wait a few milliseconds
   on a device) before reading.
-* `looping` with no range set plays on past the end. To loop everything,
-  set the range first: `LoopRange::new(TimePosition::ZERO, session.memory.end_position())?`.
+* `looping` covers the whole session, to the end of its last clip, until
+  you set a range. A recording never loops over the whole session, so it
+  can run past the end.
 * A recording with punch points switches `Playing` ↔ `Recording` on its own.
