@@ -211,7 +211,7 @@ impl Crate {
         if self.ui().is_some() {
             let lib = hermes_build().join("lib/libhermesvm.dylib");
             if !lib.is_file() {
-                return Err("the React editor runs on Hermes, which is not built yet: \
+                return Err("the React editor runs on Hermes, which is not here yet: \
                      run superb setup (once)"
                     .into());
             }
@@ -227,7 +227,7 @@ impl Crate {
             if !both {
                 return Err(format!(
                     "the React editor runs on Hermes, and {} is built for {} only; \
-                     superb setup rebuilds it for Apple silicon and Intel (once)",
+                     superb setup --force gets it for Apple silicon and Intel (once)",
                     lib.display(),
                     archs.trim()
                 )
@@ -511,7 +511,7 @@ fn plist(format: &str, info: &Info) -> String {
     )
 }
 
-/// Where Hermes was built: `$HERMES_BUILD` or `~/.superb/hermes/build`.
+/// Where Hermes is: `$HERMES_BUILD` or `~/.superb/hermes/build`.
 fn hermes_build() -> PathBuf {
     std::env::var_os("HERMES_BUILD").map_or_else(
         || {
@@ -893,7 +893,7 @@ fn built_example(messages: &str, name: &str) -> Option<PathBuf> {
 /// Runs the `dev` example's window, drawing the editor built at `js`.
 fn open_dev(krate: &Crate, program: &Path, js: &Path) -> Result<Killed> {
     // The program is started here, not by `cargo run`, so nothing else tells
-    // it where Hermes is: `superb setup` built it there.
+    // it where Hermes is: `superb setup` put it there.
     let build = hermes_build();
     let var = if cfg!(target_os = "macos") {
         "DYLD_FALLBACK_LIBRARY_PATH"

@@ -7,14 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Plugins with a React editor carry a Hermes that runs on macOS 11 and
+  later. `superb setup` built it for the macOS of the machine it ran on, so
+  such a plugin could fail to load on an older Mac. Run `superb setup`
+  again, then `superb bundle`, to ship the fixed one.
+
 ### Changed
 
+- `superb setup` downloads Hermes ready-made on macOS, in seconds and
+  without Git, CMake or Ninja, and checks its SHA-256. Elsewhere, or when
+  the download is not there, it builds it as before; `--from-source` builds
+  it on macOS too.
 - `superb dev --ableton` no longer rebuilds the plugin when the Rust
   changes. Live runs the first build it loaded until it quits, so the new
   one was never picked up, and the advice to remove the plugin and add it
-  again was wrong. After a Rust change, quit Live and run the command again. The
-  editor still reloads inside Live on save, and `superb dev` still rebuilds
-  and reopens its own window.
+  again was wrong. After a Rust change, quit Live and run the command
+  again. The editor still reloads inside Live on save, and `superb dev`
+  still rebuilds and reopens its own window.
 
 ## [0.4.1] - 2026-12-25
 

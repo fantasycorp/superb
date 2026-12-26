@@ -9,13 +9,17 @@ does the building, bundling, signing and checking.
 
 ```sh
 cargo install superb-cli
-superb setup    # builds Hermes, the JavaScript engine editors run in, into ~/.superb/hermes
+superb setup    # gets Hermes, the JavaScript engine editors run in, into ~/.superb/hermes
 ```
 
 The install gives you the `superb` command (`cargo superb` does the same).
-You need Rust, and [Bun](https://bun.sh) for the React editor. `setup`
-needs CMake and Ninja and takes a few minutes; on macOS it builds Hermes
-for both Apple silicon and Intel.
+You need Rust, and [Bun](https://bun.sh) for the React editor.
+
+On macOS `setup` downloads Hermes ready-made (7 MB), for Apple silicon and
+Intel, and checks it is the expected file. Where there is no download it
+builds Hermes instead, which needs Git, CMake and Ninja and takes a few
+minutes; `superb setup --from-source` does that on macOS too. Either way
+the Hermes a plugin carries runs on macOS 11 and later.
 
 ## A new plugin
 
@@ -221,8 +225,8 @@ Hermes into it, signs it, then loads each bundle back through Superb's own
 VST3 and CLAP hosts and plays audio through it.
 
 A release build ships the editor as Hermes bytecode: `superb bundle`
-compiles `ui/dist/editor.js` to `ui/dist/editor.hbc` with `hermesc` (built
-by `superb setup`), and `editor_js!()` embeds that. Nothing is parsed when
+compiles `ui/dist/editor.js` to `ui/dist/editor.hbc` with `hermesc` (from
+`superb setup`), and `editor_js!()` embeds that. Nothing is parsed when
 the editor opens (Drive UI's starts in about 1.5 ms instead of 50), and the
 bundle carries the runtime-only Hermes, a megabyte smaller per
 architecture. That Hermes cannot compile JavaScript, so an editor that

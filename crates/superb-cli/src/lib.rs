@@ -8,7 +8,7 @@
 //! superb install [DIR]                        ... and copy into the plugin folders
 //! superb validate [BUNDLE...]                 load and play, then any validators on PATH
 //! superb dev [DIR] [--ableton]                the editor in a window (or in Live), reloading on save
-//! superb setup                                build Hermes for React editors (once)
+//! superb setup                                get Hermes for React editors (once)
 //! ```
 //!
 //! Run `superb help` for the options.
@@ -33,7 +33,7 @@ USAGE
   superb install [DIR] [OPTIONS]
   superb validate BUNDLE...
   superb dev [DIR] [--ableton]
-  superb setup [--force]
+  superb setup [--from-source] [--force]
 
 BUNDLE AND INSTALL OPTIONS
   --debug              a debug build (release by default)
@@ -56,6 +56,13 @@ DEV
                        and open Ableton Live instead. Saving a file in ui/
                        reloads the editor inside Live. After a Rust change,
                        quit Live and run it again.
+
+SETUP
+  superb setup puts Hermes, the JavaScript engine React editors run on, in
+  ~/.superb/hermes, once per machine. On macOS it downloads it ready-made;
+  elsewhere it builds it, which needs git, cmake and ninja.
+  --from-source        build it on macOS too
+  --force              do it again even if it is already there
 
 PLUGIN NEW OPTIONS
   --instrument         a synth that plays MIDI notes (default: an effect)
@@ -128,7 +135,7 @@ fn run(args: Vec<String>) -> Result<()> {
             Ok(())
         }
         "dev" => bundle::dev(&opts),
-        "setup" => setup(opts.flag("--force")),
+        "setup" => setup(rest),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
             Ok(())
@@ -202,16 +209,13 @@ impl Options {
     }
 }
 
-/// Builds Hermes (the JavaScript engine React editors run on) into
-/// `~/.superb/hermes`.
-fn setup(force: bool) -> Result<()> {
+/// Puts Hermes (the JavaScript engine React editors run on) into
+/// `~/.superb/hermes`: hermes.sh, which reads the options in `args`.
+fn setup(args: &[String]) -> Result<()> {
     let mut sh = Command::new("sh");
     sh.arg("-c").arg(include_str!("hermes.sh")).arg("hermes.sh");
-    if force {
-        sh.arg("--force");
-    }
-    if !sh.status()?.success() {
-        return Err("building Hermes failed".into());
+    if !sh.args(args).status()?.success() {
+        return Err("Hermes is not set up".into());
     }
     Ok(())
 }
