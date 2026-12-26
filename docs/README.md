@@ -1,43 +1,49 @@
 # docs
 
-Everything documentation lives here: the Markdown, and the site that
-serves it.
+The documentation, and the site that serves it.
 
-The Markdown is the source. `quick-start.md` is the task index.
-`flows.md` and `flows/<flow>.md` are the short flow pages;
-`flows/<flow>.ref.md` is the generated reference (`scripts/reference.py`).
-`react/` is the `@fantasycorp/superb` UI documentation (quick start, shadcn theming, Tailwind utilities, components, and hooks). `primitives.md` and `primitives/<module>.md` are the engine contracts,
-`ARCHITECTURE.md` the rules and `TERMINOLOGY.md` the words; the
-repository's `README.md`, `examples/README.md` and `CONTRIBUTING.md`
-complete the set. GitHub renders all of it as it is.
+## Which page is which
 
-Every Rust example in these pages is a whole program, and
-`cargo test --doc --features hardware,files` compiles them (`no_run` on a
-fence means it needs a device or a file of yours).
+One page per question. When you add something, put it on the page that
+answers its question and link to it from the others.
 
-`/llms.txt` is the index for an agent and `/llms-full.txt` is everything
-in one file, in reading order: the task index, each flow's page with its
-generated reference, the architecture, the terminology, the primitive
-contracts, the remaining work, and one page per program under `examples/`
-with its whole source (`lib/agent-pages.ts` is the order).
+| file | answers | made by |
+|---|---|---|
+| [`../README.md`](../README.md) | what is this, and where do I go? | hand |
+| [`quick-start.md`](quick-start.md) | how do I get something running? | hand |
+| [`tasks.md`](tasks.md) | which function does this job? | hand |
+| [`plugins/`](plugins/index.md) | how do I make and ship a plugin? | hand |
+| [`cli.md`](cli.md) | what does each `superb` command do? | hand |
+| [`flows.md`](flows.md), `flows/<flow>.md` | how do I use sessions, tracks, clips …? | hand |
+| `flows/<flow>.ref.md` | what is the exact signature? | `python3 scripts/reference.py` |
+| [`react/`](react/index.md) | how do I build a screen? | hand |
+| [`primitives.md`](primitives.md), `primitives/<module>.md` | how does this part of the engine behave? | hand |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | why is it built this way? | hand |
+| [`TERMINOLOGY.md`](TERMINOLOGY.md) | what does this word mean? | hand |
+| [`../examples/README.md`](../examples/README.md) | can I see a whole program? | hand |
+| [`../DESIGN.md`](../DESIGN.md) | what is not built yet? | hand |
+| `design/` | notes from designing features; not on the site | hand |
 
-The site is [Fumadocs](https://fumadocs.dev) on Next.js. `scripts/sync-docs.mjs`
-turns that Markdown into MDX under `content/docs/` with a sidebar, and
-makes a page of every example's source;
-`bun dev` and `bun run build` run it first, and `content/docs/` is not
-committed. Edit the Markdown, not the generated pages.
+Rust examples in these pages are compiled by
+`cargo test --doc --features hardware,files` (`--features clap-export` for
+`plugins/`).
+
+## The site
+
+[Fumadocs](https://fumadocs.dev) on Next.js, made from the Markdown above.
 
 ```sh
 cd docs
 bun install
-bun dev           # live at http://localhost:3000, rebuilds pages as you edit
+bun dev           # http://localhost:3000, rebuilt as you edit
 bun run build     # a production build
-bun start         # serve the production build
 ```
 
-- `lib/shared.ts`: the site name and, once the repository has a public
-  home, the GitHub link.
-- `lib/source.ts`: the content source (Fumadocs MDX).
-- `app/docs`: the documentation layout and pages; `app/(home)`: the
-  landing page; `app/api/search`: search; `app/llms*.txt`: the docs as
-  plain text for language models.
+- `scripts/sync-docs.mjs` turns the Markdown into pages under
+  `content/docs/` (not committed) and lays out the sidebar. It makes a page
+  of every program under `examples/flows` and `examples/primitives`. A link to a missing file or heading
+  fails the build. **Add a new page here.**
+- `lib/agent-pages.ts` is the order of `/llms.txt` (an index for agents)
+  and `/llms-full.txt` (every page in one file). **And here.**
+- `app/docs` is the page layout, `app/(home)` the landing page,
+  `app/api/search` the search.

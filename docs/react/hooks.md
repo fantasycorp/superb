@@ -1,9 +1,16 @@
-# Hooks, Gestures & Custom Controls
+# Hooks
 
-When you want a custom layout or control, drop down to the session hooks,
-headless gesture hooks, and geometry helpers — you keep single-undo-step
-gestures, live meters, and Rust-parity timeline hit-testing without copying
-plumbing.
+Read the session and build controls of your own.
+
+| to | use |
+|---|---|
+| read or run the transport | [`useTransport()`](#usetransport) |
+| read tracks, set volume, pan, mute | [`useTracks()`, `useTrack(id)`](#usetracks--usetrackid) |
+| read a track's instrument and effects | [`useDevices(track)`](#usedevicestrack) |
+| know what is selected | [`useSelection()`](#useselection--selecttrack-clip) |
+| make a knob or fader follow the pointer | [`useDrag`](#usedragvalue-gesture) |
+| build a timeline of your own | [`useClipDrag`](#useclipdraglanes), [`geometry`](#geometry-helpers) |
+| work with a plugin's parameters | [`useParam` and `usePlugin`](../plugins/editor.md#your-own-control) |
 
 ## Session hooks
 
@@ -135,4 +142,4 @@ bars, ruler ticks, and hit-testing match pixel-for-pixel:
 A plugin's editor reads the plugin with `usePlugin()`, `useParam(key)` and
 `usePresets()`, and edits it with `<Knob param>`, `<ParamControl>`,
 `<Presets>` or a `useParam` of its own (`begin`, `set`, `end`). See
-[Build and Ship a Plugin](plugins.md).
+[Plugins: Editor](../plugins/editor.md).

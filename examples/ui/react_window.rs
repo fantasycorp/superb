@@ -9,6 +9,7 @@
 //!   --example react_window -- [/tmp/superb-react/app.js]
 
 use superb::prelude::*;
+use superb::primitives::transport::LoopRange;
 use superb::sequence;
 use superb::ui::{Bundle, Code};
 
@@ -43,6 +44,8 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if let Err(e) = devices::output(&mut session, None) {
         eprintln!("no audio output ({e}); the transport still runs");
     }
+    let whole = LoopRange::new(TimePosition::ZERO, session.memory.end_position())?;
+    session::loop_range(&mut session, Some(whole))?;
     transport::looping(&mut session, true)?;
 
     let session = superb::ui::app(app).size(1100, 720).run(session)?;

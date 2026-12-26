@@ -34,6 +34,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to start letting go one frame early (a change of a few thousandths of a
   dB). Moving the de-esser's frequency no longer clears its filter.
 
+- The documentation is reorganised around what you came to do: a quick
+  start with three programs, a guide to making plugins, a page for every
+  `superb` command, and a page on where a React screen runs. The task index
+  moved from `docs/quick-start.md` to `docs/tasks.md`.
+
+### Fixed
+
+- The `daw`, `react_window` and `tauri` examples loop. They turned looping
+  on without a loop range, so they played once and went silent.
+
 ## [0.4.2] - 2026-12-26
 
 Setting up for React editors on a Mac takes seconds, and plugins with one

@@ -1,8 +1,9 @@
-# Terminology (musician-friendly)
+# Terminology
 
-Prefer these **common DAW words** in docs, UI text and teaching comments.
-Module names are short and technical; this table maps each one to the word
-a musician would use.
+What the DAW words mean, and which one to use in code, docs and on screen.
+
+- New to DAWs? Start with [the words that confuse people](#words-that-confuse-musicians).
+- Writing code or docs for Superb? See [one word per thing](#one-word-per-thing).
 
 ## Primitives
 
@@ -21,7 +22,7 @@ a musician would use.
 | Automation | `primitives::automation` | Envelopes that move knobs over time |
 | Meters, loudness | `primitives::analysis` | Peak, true peak, RMS, LUFS; normalising; lining two takes up; finding silence |
 | Dynamics | `primitives::graph::dynamics` | Compressor, limiter, gate, de-esser, leveler: a level turned into a gain |
-| Plugin host | `primitives::plugins` | Loading third-party effects and instruments (CLAP first) |
+| Plugin host | `primitives::plugins` | Loading other people's effects and instruments (CLAP, VST3) |
 
 ## Flows
 
@@ -33,6 +34,8 @@ a musician would use.
 | A marker | `marker` | A named place on the timeline: add, move, rename, remove |
 | The transport | `transport` | Start, stop, locate, loop; where the playhead is |
 | A send | `send` | A copy of a track into a bus: add, remove, level, on/off |
+| An insert, an effect | `insert` | An effect in a track's signal path: add, order, parameters, bypass |
+| A plugin | `plugin` | Someone else's effect or instrument: find, set, open its window |
 | MIDI, the keyboard | `midi` | Playing notes, connecting a controller |
 | Recording | `record` | Start, stop; a clip on every armed track; punch in and out |
 | The metronome, the click | `metronome` | A click while rolling; count-in before a recording |
@@ -101,13 +104,12 @@ column is what not to say in code, docs or UI text.
 
 ## Plugin formats (short map)
 
-These are industry names, not Superb terms; use them as-is in docs. All
-backends live under `primitives::plugins`.
+These are industry names, not Superb terms; use them as they are.
 
-| Say | Notes |
-|---|---|
-| CLAP | Open plugin format; the one Superb hosts today |
-| VST3 | The most widely used commercial format; hosted with the `vst3` feature |
-| Audio Units (AU) | Apple platforms only |
-| LV2 | Open format, most common on Linux |
-| AAX | Pro Tools only |
+| Say | What it is | Superb can host it | Superb can make it |
+|---|---|---|---|
+| CLAP | an open format | yes, by default | yes |
+| VST3 | the most widely used format | yes, with the `vst3` feature | yes |
+| Audio Unit (AU) | Apple's format; Logic and GarageBand need it | not yet | yes, on macOS |
+| AAX | Pro Tools only | no | no |
+| LV2 | an open format, most common on Linux | no | no |

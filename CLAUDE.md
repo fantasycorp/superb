@@ -20,7 +20,9 @@ for the engine, `docs/flows.md` for the flow tier, and
 - `examples/flows/`, `examples/primitives/`, registered in `Cargo.toml`.
 - `docs/primitives/<module>.md`, `docs/flows/<flow>.md` (short, by hand),
   `docs/flows/<flow>.ref.md` (generated: `python3 scripts/reference.py`,
-  never edited), `docs/quick-start.md` (task index); the docs site
+  never edited), `docs/quick-start.md` (three first programs),
+  `docs/tasks.md` (task index), `docs/plugins/` (making plugins),
+  `docs/cli.md` (the `superb` command), `docs/react/`; the docs site
   (Fumadocs) lives in `docs/` too and renders that Markdown: `cd docs && bun dev`.
 
 ## Commands

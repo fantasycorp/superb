@@ -1,7 +1,10 @@
 # primitives::plugins
 
-Plugin hosting: a format-agnostic instance model, a graph node adapter, a
-CLAP host, and a VST3 effect host (feature `vst3`; a stub without it).
+Hosting other people's plugins: one model for every format, a graph node, a CLAP host and a VST3 host.
+
+This is the engine under the [plugin flow](../flows/plugin.md), which is
+the easier way to use plugins in a session. To write a plugin, see
+[Plugins](../plugins/index.md).
 
 ## Purpose
 
@@ -9,8 +12,7 @@ CLAP host, and a VST3 effect host (feature `vst3`; a stub without it).
 external plugin into a `superb::primitives::graph::Node`, so a hosted effect or
 instrument takes part in scheduling, silence propagation, MIDI routing and
 latency compensation like any built-in node. CLAP is the default backend;
-VST3 effects are hosted with the `vst3` feature (see the `vst3` module),
-which is a stub without it.
+VST3 needs the `vst3` feature.
 
 Third-party deps (all behind the default `clap` feature): `clap-sys` 0.5
 (MIT/Apache-2.0, plain FFI bindings to the CLAP ABI) and `libloading` 0.7
@@ -25,8 +27,12 @@ no SDK download needed) and the same `libloading`.
   immediately while inactive), `set_param_at` (the same, on a frame
   inside the block), `activate`/`deactivate`/`is_active`, `reset`,
   `process`, `drain_changes` (what the plugin changed itself, after a
-  block), `latency_frames`, `save_state`/`load_state`, and `control()`
-  for its main-thread side.
+  block), `latency_frames`, `save_state`/`load_state`, `control()`
+  for its main-thread side, and `has_editor`/`create_editor` for its
+  window.
+* `HostedEditor` — a plugin's own window content (VST3 only so far):
+  `size`, `attach(EditorParent)` inside a native window of yours,
+  `resize`, `set_resize_callback`, `detach`.
 * `PluginControl` — what the control thread keeps once the instance is in
   a running graph: `param_value`, `save_state`, `load_state`. CLAP lets
   these main-thread calls run beside `process`; `clap::ClapControl` makes
@@ -111,8 +117,8 @@ on a machine with no plugins installed.
    `clap.plugin-factory` fetched. `deinit` runs when the last `Arc` to the
    bundle drops — instances hold one, so a bundle can never unload under a
    live plugin.
-2. **Instantiate**: a `clap_host` (name/vendor/url/version, no host
-   extensions yet, request flags recorded in atomics) is boxed so its
+2. **Instantiate**: a `clap_host` (name/vendor/url/version, the `params`
+   host extension, request flags recorded in atomics) is boxed so its
    address is stable; `create_plugin` + `init`; the `params`, `state`,
    `latency` and `audio-ports` extensions are queried once; parameter infos
    and the main port layout are read (stereo in/out is assumed when the
@@ -121,15 +127,16 @@ on a machine with no plugins installed.
    *after* activation as the spec requires. `start_processing` is deferred
    to the first `process` call and `stop_processing` to `deactivate`.
 4. **Process** (allocation-free): parameter changes queued by `set_param`
-   become `clap_event_param_value` events at time 0, the block's
+   and `set_param_at` become `clap_event_param_value` events at their frames, the block's
    `MidiEventBuffer` becomes `clap_event_note` (note on/off) or
    `clap_event_midi` (everything else) events at their frame; channel
    pointer tables (pre-sized, ≤ 64 channels) and a `clap_event_transport`
    built from `BlockTime` (tempo, beat/second position, playing flag) are
    passed in one `clap_process`. Silent input sets `constant_mask`.
    `CLAP_PROCESS_ERROR` and `CLAP_PROCESS_SLEEP` map to
-   `ProcessStatus::Silent`, everything else to `Normal`. Output events from
-   the plugin are accepted and discarded.
+   `ProcessStatus::Silent`, everything else to `Normal`. The parameter
+   values and gestures the plugin sends back are kept for `drain_changes`;
+   its MIDI output is not.
 5. **State**: `clap.state` `save`/`load` over `Vec<u8>`-backed
    `clap_ostream`/`clap_istream`.
 
@@ -208,24 +215,22 @@ thread; `process`/`reset`/`set_param` on the audio thread once active.
 ## Limitations / next
 
 * **VST3 needs the `vst3` feature**; without it `vst3::AVAILABLE == false`
-  and every call returns `vst3::unsupported()`. With it: effects only (an
-  instrument is refused as an insert; it is a track's source through
-  `PluginInstrumentNode`), main buses only (side chains get silence), no
-  editor, 32-bit float only. `restartComponent` flags reach
-  `PluginControl::take_requests`. A parameter set while the plugin is
-  inactive is flushed to the processor (a zero-sample block) before a
-  save. The Linux and Windows paths are written but not yet compiled or
-  run (macOS only so far).
-* **One host extension**, `params`: a `rescan` is recorded and, with
+  and every call returns `vst3::unsupported()`. With it: effects as inserts
+  and instruments as a track's source (`PluginInstrumentNode`), main buses
+  only (side chains get silence), 32-bit float only. `restartComponent`
+  flags reach `PluginControl::take_requests`. A parameter set while the
+  plugin is inactive is flushed to the processor (a zero-sample block)
+  before a save. Third-party plugins have been tried on macOS only.
+* **One CLAP host extension**, `params`: a `rescan` is recorded and, with
   `request_restart`, reaches `PluginControl::take_requests` as
   `PluginRequests` (a session acts on them in `plugin::service`). No thread
-  checks, timers, GUI or logging yet. `process`/`callback` requests are
+  checks, timers, windows or logging yet, so a CLAP plugin's own window
+  cannot be opened. `process`/`callback` requests are
   recorded and readable through `ClapPlugin::take_requests`; the
   application acts on them.
 * **Main ports only**: one input and one output port (index 0), 32-bit
   float; no sidechains, no 64-bit processing, no note ports for MIDI 2.
-* **Output events are discarded**, so parameter changes the plugin makes
-  itself (gestures, automation writes) are not reported back.
+* **A plugin's MIDI output is not passed on.**
 * `default_search_paths` follows the CLAP spec's conventions but does not
   read platform registries; `scan_directory` loads every bundle to read
   descriptors (no cache).

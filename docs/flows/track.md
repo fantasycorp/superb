@@ -1,6 +1,6 @@
 # track
 
-Tracks: add, name, fader, pan, mute, solo, arm, monitor, route, meter, archive.
+Tracks: add, name, mix, mute, record-arm, route, and choose what plays their notes.
 
 ## Example
 
@@ -28,7 +28,7 @@ fn main() -> Result<()> {
     track::route(&mut session, vox, Some(room))?;  // vox → room bus → master
     track::volume(&mut session, room, -3.0)?;
 
-    track::mute(&mut session, keys, true)?;        // state: saved, not an undo step
+    track::mute(&mut session, keys, true)?;        // state: not an undo step
     track::arm(&mut session, vox, true)?;
     track::input(&mut session, vox, Some(Input::Mono(0)))?;
     track::monitor(&mut session, keys, true)?;     // keys sounds when MIDI arrives
@@ -79,6 +79,10 @@ Every signature, argument, error and undo step: [track reference](track.ref.md).
 
 ## Notes
 
+* **A plugin instrument's own window:** `track::instrument_has_editor` says
+  whether it has one, and `track::create_instrument_editor` gives you it to
+  put in a window of yours, as [plugin](plugin.md#open-a-plugins-window)
+  shows for an effect.
 * The master is a track: `session.memory.master()`. `volume`, `pan`, `mute`,
   `rename` and `peak` work on it; archive, solo, arm, monitor, input,
   routing and sends are refused.

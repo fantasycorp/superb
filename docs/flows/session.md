@@ -45,7 +45,7 @@ fn main() -> Result<()> {
 }
 ```
 
-Run `cargo run --example new_session` for the same thing without a file on disk.
+A runnable version: `cargo run --example new_session`.
 
 ## Verbs
 

@@ -1,7 +1,6 @@
 # Flows
 
-The top tier of `superb`: one module per thing you work with, each a set of
-free functions over a `Session`. Every page opens with a full example.
+How you build a DAW with Superb: one module per thing you work with, each a set of functions that take a `Session`.
 
 | flow | does | page |
 |---|---|---|
@@ -11,16 +10,18 @@ free functions over a `Session`. Every page opens with a full example.
 | `marker` | named places on the timeline | [marker](flows/marker.md) |
 | `transport` | start, stop, seek, loop; the playhead | [transport](flows/transport.md) |
 | `send` | a copy of a track into a bus | [send](flows/send.md) |
-| `insert` | effects on a track: compressor, limiter, gate, de-esser, leveler | [insert](flows/insert.md) |
-| `plugin` | CLAP plugins on a track: scan, parameters, state | [plugin](flows/plugin.md) |
+| `insert` | effects on a track: compressor, limiter, gate, de-esser, leveler, plugins | [insert](flows/insert.md) |
+| `plugin` | CLAP and VST3 plugins: find them, set parameters, open their windows | [plugin](flows/plugin.md) |
 | `midi` | play notes from code; connect a keyboard | [midi](flows/midi.md) |
 | `record` | record onto armed tracks; punch points; recover after a crash | [record](flows/record.md) |
 | `metronome` | the click; a count-in | [metronome](flows/metronome.md) |
 | `export` | bounce to WAV; a stem set | [export](flows/export.md) |
 | `devices` | speakers, inputs, MIDI ports | [devices](flows/devices.md) |
 
-[quick-start.md](quick-start.md) maps tasks to functions. `flows/<flow>.ref.md` is
-the generated reference for each page.
+Each page has a whole program, then every function in one line, then the
+things that surprise people. Each has a *reference* beside it with every
+signature, argument and error. If you know the job but not the function,
+use [Find a function](tasks.md).
 
 ## Example
 
@@ -50,37 +51,63 @@ fn main() -> Result<()> {
 
 ## How it works
 
+`Session` is a plain struct with public fields. You pass it to functions;
+it has no methods to learn beyond its constructors.
+
 ```rust,ignore
 pub struct Session {
     pub memory: Memory,              // tracks, clips, routing, tempo: what gets saved
     pub history: UndoStack<Memory>,  // every edit goes through here
-    pub audio: AudioCache,           // the audio clips play, keyed by path
+    pub audio: AudioCache,           // the audio clips play
     pub folder: PathBuf,             // the session folder
-    pub engine: EngineHandle,        // control side of the running engine
-    pub mixer: MixerHandles,         // live strip and send controls from the last rebuild
+    pub engine: EngineHandle,        // the running engine
+    pub mixer: MixerHandles,         // live faders and meters
     pub recording: Option<Recording>,
     // ...
 }
 ```
 
-* **Verbs take `&mut Session`.** A verb does one job by calling primitives
-  in a fixed order; its rustdoc ends with **Made of:** naming them. When a
-  verb is not what you want, call the primitives yourself.
-* **Edits undo, state does not.** Adding, moving, levels are edits on
-  `session.history`. Mute, solo, arm, monitor, input, clip mute, send
-  on/off, looping, the click and its count-in, and the playhead are state:
-  heard at the next block, never an undo step, saved only once
-  `session::state_file` names a file.
-* **Drags coalesce.** Moves of one control within half a second
-  (`Session::COALESCE_WINDOW`) are one undo step. `session.history.seal()`
-  ends the step now.
-* **The mixer follows the memory.** Edits that change its shape (a track,
-  a clip, a send, a route, monitoring) rebuild it: at once while a device
-  plays, otherwise at the next `transport::start` or `render_blocks`.
-  Levels and state reach the live controls without a rebuild.
-* **Commands land at the next block.** `transport::state` right after
-  `transport::start` still says `Stopped`. The playhead is the exception:
-  after `transport::seek` it reads the new place at once.
-* **No hardware needed.** `session::steps::render_blocks` stands in for
-  the sound card; `export` renders offline; `record::start` takes a queue
-  you fill. The `devices` feature adds real outputs and inputs.
+### Edits and state
+
+Everything you change is one or the other.
+
+| | edits | state |
+|---|---|---|
+| what | adding, moving, renaming, volume, pan, levels, tempo | mute, solo, arm, monitor, input, clip mute, send on/off, bypass, looping, the click, the count-in, the playhead |
+| undo | yes | no |
+| saved | by `session::save` | only once you name a file with `session::state_file` |
+
+A drag is one undo step: moves of one control within half a second merge.
+`session.history.seal()` ends the step at once.
+
+### When you hear it
+
+- Levels and state are heard at the next block.
+- A change of shape (a track, a clip, a send, a route) rebuilds the mixer:
+  at once while a device plays, otherwise at the next `transport::start`.
+  Playback does not stop.
+- `transport::start` takes effect at the next block, so
+  `transport::state` right after it still says `Stopped`.
+
+### Conventions
+
+- A function that changes something takes `&mut Session` first; one that
+  only reads takes `&Session`.
+- Tracks, clips, sends and markers are named by id. The function that makes
+  one returns its id, and `session.memory.tracks()` lists them.
+- Anything that can fail returns `Result`, so `?` works.
+- Timeline positions are in samples (`TimePosition`). Notes inside a clip
+  are in beats from the clip's start. Where a function takes `at`, you can
+  also pass a bar, `At::bar(5)`, or a beat, `BeatPosition::new(16.0)`.
+
+### No sound card needed
+
+`session::steps::render_blocks` runs the engine and returns the audio, so
+programs and tests work on any machine. `export::bounce` renders to a file.
+The `devices` feature adds real outputs and inputs.
+
+### When a function is not quite right
+
+Every flow function's docs end with **Made of:**, the lower-level calls it
+performs in order. Call those yourself and change what you need. They are
+in [Primitives](primitives.md).
