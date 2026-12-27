@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-27
+
+A program with a window can be given to people: `superb bundle` packs it as
+a Mac app. Loop works without choosing a range first. `superb`,
+`superb-cli` and `tauri-plugin-superb` are 0.5.0; `@fantasycorp/superb`
+stays at 0.2.0.
+
+To upgrade, set `superb` to `"0.5"` in `Cargo.toml` and run
+`cargo install superb-cli`. No code changes are needed.
+
 ### Added
 
 - `superb bundle` packs a program with a window (`superb::ui::app`) as a
