@@ -1,11 +1,28 @@
-# primitives (root)
+# Primitives
 
-Foundation types shared by every module of the crate. No dependencies, no I/O.
+The engine, module by module: what each does, which thread it runs on, and what it does not do.
 
-Every public method is in rustdoc (`cargo doc --no-deps`). These pages are
-the contracts: which thread a call runs on, what is state and what is an
-edit, which feature flag it sits behind, and what is not built yet. Start
-at [quick-start.md](quick-start.md) to pick a function.
+Most programs only need the [flows](flows.md). Come here when a flow is not
+quite what you want, or to build on the engine directly.
+
+| page | in DAW terms | holds |
+|---|---|---|
+| [buffers](primitives/buffers.md) | audio buffers | blocks of samples, gain and decibel helpers |
+| [realtime](primitives/realtime.md) | talking to the audio thread | wait-free queue, atomic floats, allocation counting, load meter |
+| [transport](primitives/transport.md) | the transport bar | play state, playhead, tempo and meter map, loop range |
+| [midi](primitives/midi.md) | MIDI | messages, events per block, hardware inputs |
+| [graph](primitives/graph.md) | the signal path | the `Node` trait, scheduling, latency compensation, live swaps |
+| [dynamics](primitives/dynamics.md) | dynamics | compressor, limiter, gate, de-esser, leveler |
+| [mixer](primitives/mixer.md) | the mixer | tracks, buses, sends, inserts, pan laws, meters |
+| [automation](primitives/automation.md) | automation | envelopes; read, touch, latch and write |
+| [analysis](primitives/analysis.md) | meters and loudness | true peak, LUFS, lining recordings up, silence |
+| [undo](primitives/undo.md) | undo history | an undo stack with groups and merging |
+| [session](primitives/session.md) | what a session remembers | `Memory`: tracks, clips, routing, tempo; saving and loading |
+| [plugins](primitives/plugins.md) | the plugin host | CLAP and VST3 plugins as graph nodes |
+| [io](primitives/io.md) | engine, devices, files | the block loop, offline render, WAV, decoding, device streams |
+
+The rest of this page is the root module, `superb::primitives`: the types
+the others share.
 
 ## Purpose
 

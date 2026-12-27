@@ -7,6 +7,7 @@ const config = {
   reactStrictMode: true,
   // `next dev` would otherwise write an AGENTS.md into docs/.
   agentRules: false,
+  redirects: async () => [{ source: '/docs/react/plugins', destination: '/docs/plugins', permanent: true }],
 };
 
 export default withMDX(config);

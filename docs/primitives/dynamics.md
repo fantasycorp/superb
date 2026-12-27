@@ -43,7 +43,7 @@ the other way for a meter. `prepare` allocates whatever a node needs;
 The parts these are made of (`Detector`, `GainCurve`, `Ballistics`,
 `Lookahead`, `Highpass`, `Bandpass`) are public in `superb::dsp`, for
 writing your own as a plugin or a node: see
-[Building a compressor or a limiter](../react/plugins.md#building-a-compressor-or-a-limiter).
+[Building a compressor or a limiter](../plugins/sound.md#building-a-compressor-or-a-limiter).
 
 ## Usage
 

@@ -492,7 +492,9 @@ impl WindowHandler for View {
 }
 
 /// Opens an application window showing `content` (a [`Screen`] or a
-/// [`Content`]) and runs until it closes (or `close_after` passes).
+/// [`Content`]) and runs until it closes (or `close_after` passes). On
+/// macOS the app gets a menu bar, and quitting it (Cmd-Q, the Dock, logging
+/// out) closes the window, so this returns and the caller can save.
 pub fn standalone(
     title: &str,
     width: f64,
@@ -507,7 +509,127 @@ pub fn standalone(
         View::new(ctx, content, close_after, None, "window")
     })
     .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    let _menu = menu::MenuBar::install(title);
     window.run_until_closed().map_err(|e| e.to_string())
+}
+
+/// What makes a program with a window an app on macOS: a menu bar, and
+/// quitting that ends in the caller of [`standalone`] rather than in
+/// `exit`.
+#[cfg(target_os = "macos")]
+mod menu {
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel};
+    use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{
+        NSApplication, NSApplicationDelegate, NSApplicationTerminateReply, NSMenu, NSMenuItem,
+        NSWindowStyleMask,
+    };
+    use objc2_foundation::NSString;
+
+    define_class!(
+        // SAFETY: NSObject asks nothing of its subclasses, and this one has
+        // no fields and no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        struct Quit;
+
+        // SAFETY: NSObjectProtocol has no requirements of its own.
+        unsafe impl NSObjectProtocol for Quit {}
+
+        // SAFETY: the method has the signature AppKit declares.
+        unsafe impl NSApplicationDelegate for Quit {
+            #[unsafe(method(applicationShouldTerminate:))]
+            fn should_terminate(&self, app: &NSApplication) -> NSApplicationTerminateReply {
+                let mut closing = false;
+                for window in app.windows().iter() {
+                    let open = window.isVisible() || window.isMiniaturized();
+                    if open && window.styleMask().contains(NSWindowStyleMask::Closable) {
+                        window.performClose(None);
+                        closing = true;
+                    }
+                }
+                if closing {
+                    // The window closing ends the run loop, and the program
+                    // goes on after `standalone`.
+                    super::wake_app();
+                    NSApplicationTerminateReply::TerminateCancel
+                } else {
+                    NSApplicationTerminateReply::TerminateNow
+                }
+            }
+        }
+    );
+
+    /// The menu bar, and the delegate NSApplication holds only weakly.
+    /// Dropping it takes the delegate away again.
+    pub(super) struct MenuBar {
+        app: Retained<NSApplication>,
+        _quit: Retained<Quit>,
+    }
+
+    impl MenuBar {
+        /// Gives the application its menus, named after `title`. `None`
+        /// when the program has set up its own, or off the main thread.
+        pub(super) fn install(title: &str) -> Option<Self> {
+            let mtm = MainThreadMarker::new()?;
+            let app = NSApplication::sharedApplication(mtm);
+            if app.mainMenu().is_some() || app.delegate().is_some() {
+                return None;
+            }
+            let bar = NSMenu::new(mtm);
+            // macOS shows the first menu under the app's own name.
+            let first = submenu(&bar, title, mtm);
+            let about = format!("About {title}");
+            item(&first, &about, sel!(orderFrontStandardAboutPanel:), "", mtm);
+            first.addItem(&NSMenuItem::separatorItem(mtm));
+            item(&first, &format!("Hide {title}"), sel!(hide:), "h", mtm);
+            first.addItem(&NSMenuItem::separatorItem(mtm));
+            item(&first, &format!("Quit {title}"), sel!(terminate:), "q", mtm);
+            let window = submenu(&bar, "Window", mtm);
+            item(&window, "Minimize", sel!(performMiniaturize:), "m", mtm);
+            item(&window, "Close", sel!(performClose:), "w", mtm);
+            app.setMainMenu(Some(&bar));
+
+            // SAFETY: `init` is NSObject's, which takes nothing and returns
+            // the object.
+            let quit: Retained<Quit> = unsafe { msg_send![Quit::alloc(mtm), init] };
+            app.setDelegate(Some(ProtocolObject::from_ref(&*quit)));
+            Some(MenuBar { app, _quit: quit })
+        }
+    }
+
+    impl Drop for MenuBar {
+        fn drop(&mut self) {
+            self.app.setDelegate(None);
+            self.app.setMainMenu(None);
+        }
+    }
+
+    fn submenu(bar: &NSMenu, title: &str, mtm: MainThreadMarker) -> Retained<NSMenu> {
+        let title = NSString::from_str(title);
+        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &title);
+        let holder = NSMenuItem::new(mtm);
+        holder.setTitle(&title);
+        holder.setSubmenu(Some(&menu));
+        bar.addItem(&holder);
+        menu
+    }
+
+    fn item(menu: &NSMenu, title: &str, action: Sel, key: &str, mtm: MainThreadMarker) {
+        // SAFETY: every action passed here is one NSApplication or NSWindow
+        // implements and that takes the sender, as a menu item sends it.
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                Some(action),
+                &NSString::from_str(key),
+            )
+        };
+        menu.addItem(&item);
+    }
 }
 
 /// A host window (standing in for a DAW) with the screen opened as a child

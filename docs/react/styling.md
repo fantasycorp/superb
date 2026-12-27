@@ -1,4 +1,6 @@
-# Styling with Tailwind
+# Styling
+
+Tailwind classes on every component: how they work here, and which ones the renderer draws.
 
 Every `@fantasycorp/superb` primitive and component takes `className` (Tailwind
 classes) and `style` (React Native-style objects or arrays). When both set
