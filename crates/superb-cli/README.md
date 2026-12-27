@@ -10,7 +10,7 @@ superb plugin new "My Plugin"  # a plugin with a React editor
 cd my-plugin
 superb dev                     # the editor in a window, reloading on save
 superb dev --ableton           # ... or inside Ableton Live (macOS)
-superb bundle                  # VST3, Audio Unit and CLAP bundles
+superb bundle                  # VST3, Audio Unit and CLAP bundles, or a .app of a program
 superb install                 # copy them where DAWs look
 ```
 

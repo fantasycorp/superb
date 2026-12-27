@@ -24,7 +24,6 @@ Put this in `src/main.rs`:
 
 ```rust,no_run
 use superb::prelude::*;
-use superb::primitives::transport::LoopRange;
 use superb::sequence;
 
 fn main() -> Result<()> {
@@ -49,8 +48,6 @@ fn main() -> Result<()> {
     insert::add(&mut session, bass, Effect::Compressor)?;
 
     // Hear it, around and around.
-    let whole = LoopRange::new(TimePosition::ZERO, session.memory.end_position())?;
-    session::loop_range(&mut session, Some(whole))?;
     transport::looping(&mut session, true)?;
     devices::output(&mut session, None)?;                         // the default output
     transport::start(&mut session)?;
@@ -205,5 +202,5 @@ cargo run
 Play, drag a fader, move a clip: each drag is one undo step.
 
 **Next:** [React UI](react/index.md) covers the components, and
-[Where a screen runs](react/run.md) has reloading on save, Tauri and the
-browser.
+[Where a screen runs](react/run.md) has reloading on save, making an app
+to give to people, Tauri and the browser.

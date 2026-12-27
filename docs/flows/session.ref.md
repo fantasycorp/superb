@@ -379,7 +379,8 @@ pub fn loop_range(session: &mut Session, range: Option<LoopRange>) -> Result<()>
 ```
 
 Sets or clears the loop range in the memory and on the running engine. Turn
-looping on with `transport::looping`.
+looping on with `transport::looping`, which covers the whole session while
+no range is set.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably

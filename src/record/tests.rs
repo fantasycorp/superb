@@ -103,6 +103,48 @@ fn a_recording_becomes_a_clip_on_every_armed_track() {
 }
 
 #[test]
+fn a_recording_runs_past_the_end_of_a_looping_session() {
+    let mut session = session::create(session::scratch("rec-loop"), R, 64).unwrap();
+    let vox = track::add(&mut session, "vox", TrackKind::Audio).unwrap();
+    let mut tone = PlanarBuffer::new(2, 128);
+    tone.fill(0.5);
+    crate::clip::add(&mut session, vox, tone, TimePosition::ZERO).unwrap();
+    transport::looping(&mut session, true).unwrap();
+    track::arm(&mut session, vox, true).unwrap();
+    let (mut mic, blocks) = capture_queue(1, 64, 16).unwrap();
+    let source = Source::Queue {
+        blocks,
+        channels: 1,
+    };
+    start(&mut session, source).unwrap();
+    session::steps::render_blocks(&mut session, 5).unwrap(); // 320 frames
+    assert_eq!(
+        transport::playhead(&session),
+        TimePosition::from_samples(320),
+        "no turning back at 128 in the middle of a recording"
+    );
+    // Nor when an edit rebuilds the mixer meanwhile.
+    track::add(&mut session, "keys", TrackKind::Midi).unwrap();
+    session::steps::render_blocks(&mut session, 1).unwrap();
+    assert_eq!(
+        transport::playhead(&session),
+        TimePosition::from_samples(384)
+    );
+    feed(&mut mic, 6, 0.25);
+    stop(&mut session).unwrap();
+
+    // Playing loops again, over the longer session.
+    assert_eq!(session.memory.end_position().samples(), 384);
+    transport::rewind(&mut session).unwrap();
+    transport::start(&mut session).unwrap();
+    session::steps::render_blocks(&mut session, 7).unwrap(); // 448 frames
+    assert_eq!(
+        transport::playhead(&session),
+        TimePosition::from_samples(64)
+    );
+}
+
+#[test]
 fn clips_get_distinct_names_and_empty_recordings_leave_no_clip() {
     let mut session = session::create(session::scratch("rec"), R, 64).unwrap();
     let vox = track::add(&mut session, "vox", TrackKind::Audio).unwrap();

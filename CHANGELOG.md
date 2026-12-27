@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own dynamics are rebuilt on them. `examples/plugins/compressor` is a
   plugin made from them.
 
+- `superb bundle` packs a program with a window (`superb::ui::app`) as a
+  macOS app: `My DAW.app`, with Hermes inside, an icon, signed and, with
+  `--notarize`, notarized. Its name, id and icon go under
+  `[package.metadata.superb]` in `Cargo.toml`.
+- A `superb::ui::app` window has a menu bar on macOS: About, Hide, Quit,
+  Minimize and Close.
+
 ### Changed
 
 - Audio Units with a `Param::choice` or `Param::toggle` pass `auval`: they
@@ -41,8 +48,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The `daw`, `react_window` and `tauri` examples loop. They turned looping
-  on without a loop range, so they played once and went silent.
+- Quitting a `superb::ui::app` program on macOS closes its window, so
+  `App::run` returns and the session can be saved. Quitting from the Dock
+  ended the program on the spot.
+- `superb --version` prints the version; it was an error.
+- `transport::looping`, and the Loop button of a React screen, loop the
+  whole session when no loop range is set. They did nothing before, so the
+  `daw`, `react_window` and `tauri` examples played once and went silent. A
+  recording still runs past the end.
 
 ## [0.4.2] - 2026-12-26
 

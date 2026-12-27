@@ -5,7 +5,6 @@
 //! cd examples/tauri/ui && bun run build && cd .. && cargo run
 
 use superb::prelude::*;
-use superb::primitives::transport::LoopRange;
 use superb::sequence;
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -28,8 +27,6 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if let Err(e) = devices::output(&mut session, None) {
         eprintln!("no audio output ({e}); the transport still runs");
     }
-    let whole = LoopRange::new(TimePosition::ZERO, session.memory.end_position())?;
-    session::loop_range(&mut session, Some(whole))?;
     transport::looping(&mut session, true)?;
 
     tauri::Builder::default()

@@ -917,12 +917,13 @@ pub fn meter_change(
 }
 
 /// Sets or clears the loop range in the memory and on the running engine.
-/// Turn looping on with [`transport::looping`](crate::transport::looping).
+/// Turn looping on with [`transport::looping`](crate::transport::looping),
+/// which covers the whole session while no range is set.
 ///
 /// Made of: push `SetLoopRange` → `EngineHandle::send(SetLoop)`.
 pub fn loop_range(session: &mut Session, range: Option<LoopRange>) -> Result<()> {
     edit(session, SetLoopRange::new(range))?;
-    session.engine.send(EngineCommand::SetLoop(range))
+    steps::send_loop(session)
 }
 
 /// Reverts the last edit. Returns `false` if there was nothing to undo.

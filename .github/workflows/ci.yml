@@ -149,6 +149,10 @@ jobs:
         run: |
           (cd packages/react && bun run bundle:hermes)
           cargo test --features ui,bridge --lib ui::app
+      # A program outside the workspace, packed and opened: it finds Hermes
+      # inside its own bundle, and quitting it returns from `run`.
+      - name: Pack an app
+        run: scripts/pack_app_check.sh
       - name: pluginval (VST3)
         run: |
           curl -sSLo pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip

@@ -118,9 +118,11 @@ transport::rewind(&mut session)?;
 pub fn looping(session: &mut Session, on: bool) -> Result<()>
 ```
 
-Turns looping over the session's loop range on or off (set the range with
-`session::loop_range`). State, like mute: saved with the session, applied at
-the engine's next block, not an undo step.
+Turns looping on or off. It covers the whole session, from the start to the
+end of the last clip, or the range set with `session::loop_range`. A
+recording does not loop over the whole session, only over a range that was
+set. State, like mute: saved with the session, applied at the engine's next
+block, not an undo step.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably

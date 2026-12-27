@@ -224,6 +224,11 @@ fn begin(session: &mut Session, capture: Option<(CaptureConsumer, usize, bool)>)
             (Some(capture), keys)
         }
     };
+    if session.memory.loop_range().is_none() {
+        // Looping over the whole session would turn back at its old end,
+        // in the middle of the recording.
+        session.engine.send(EngineCommand::SetLoop(None))?;
+    }
     if started_at != playhead {
         session.engine.send(EngineCommand::Seek(started_at))?;
     }

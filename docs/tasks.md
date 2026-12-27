@@ -50,7 +50,8 @@ Each link goes to the reference: signature, arguments, errors and undo. The
 |---|---|
 | play and stop | [`transport::start`, `stop`](flows/transport.ref.md) |
 | move the playhead, or read it | [`transport::seek`, `rewind`, `playhead`](flows/transport.ref.md) |
-| loop | [`session::loop_range`](flows/session.ref.md), then [`transport::looping`](flows/transport.ref.md) |
+| loop the whole session | [`transport::looping`](flows/transport.ref.md) |
+| loop part of it | the same, after [`session::loop_range`](flows/session.ref.md) |
 | turn the click on | [`metronome::on`, `level`](flows/metronome.ref.md) |
 | hear it through the speakers | [`devices::output`](flows/devices.ref.md) |
 | get the audio with no sound card | [`session::steps::render_blocks`](flows/session.md#steps) |
@@ -95,6 +96,7 @@ Each link goes to the reference: signature, arguments, errors and undo. The
 | write an effect or an instrument | [`dsp::Effect`, `dsp::Voice`](plugins/sound.md) |
 | export VST3, Audio Unit and CLAP | [`export_plugin!`](plugins/sound.md#an-effect) and [`superb bundle`](cli.md#superb-bundle) |
 | show a session in React | [`superb::ui::app`, or Tauri](react/run.md) |
+| give that app to people | [`superb bundle`](react/run.md#give-it-to-people) |
 | show it in another Rust UI | [`superb::state`](react/index.md#another-ui-toolkit) |
 
 ## Only in the primitives
