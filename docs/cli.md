@@ -55,7 +55,7 @@ Running it again when Hermes is up to date does nothing.
 ## `superb plugin new`
 
 ```sh
-superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]
+superb plugin new NAME [--instrument | --note-effect] [--vendor NAME] [--superb-path PATH]
 ```
 
 ```sh
@@ -66,6 +66,7 @@ superb plugin new "Glass Keys" --instrument                 # a synth, in glass-
 | option | does |
 |---|---|
 | `--instrument` | makes a synth that plays MIDI notes, not an effect |
+| `--note-effect` | makes an arpeggiator that takes notes and sends notes |
 | `--vendor NAME` | the maker's name DAWs show, and the start of the plugin's id; "Your Company" if you leave it out |
 | `--superb-path PATH` | uses a local checkout of Superb, for working on Superb itself |
 

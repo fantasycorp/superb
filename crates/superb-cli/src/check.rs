@@ -1,5 +1,6 @@
 //! Checking a bundle: load it through Superb's own VST3 or CLAP host and
-//! play it (a chord through an instrument, a tone through an effect), then
+//! play it (a chord through an instrument or a note effect, a tone through
+//! an effect), then
 //! run whichever outside validators are installed: `pluginval` (VST3, Audio
 //! Unit), `clap-validator` (CLAP), `auval` (Audio Unit, macOS).
 
@@ -17,11 +18,26 @@ use superb::primitives::SampleRate;
 use crate::plugin::Info;
 use crate::{on_path, run_checked, Result};
 
-/// Loads `bundle` back and plays it; fails if it stays silent.
+/// What a plugin is played, and what should come of it.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Effect,
+    Instrument,
+    /// Sends notes and makes no sound. Superb's hosts do not read the notes
+    /// back, so all there is to see here is that it runs.
+    NoteEffect,
+}
+
+/// Loads `bundle` back and plays it; fails if an effect or an instrument
+/// stays silent.
 pub fn load_and_play(bundle: &Path, format: &str, info: &Info) -> Result<()> {
     let (descriptor, instance) = load(bundle, format, Some(&info.id))?;
-    let effect = info.kind == "effect";
-    report(&descriptor, instance, effect)
+    let kind = match info.kind.as_str() {
+        "effect" => Kind::Effect,
+        "note-effect" => Kind::NoteEffect,
+        _ => Kind::Instrument,
+    };
+    report(&descriptor, instance, kind)
 }
 
 /// Loads the first plugin in a bundle (by `id` when given).
@@ -54,9 +70,10 @@ fn load(
     }
 }
 
-/// Plays a C minor chord (an instrument) or a 220 Hz tone at -12 dBFS (an
-/// effect) for a quarter of a second and returns the output's peak.
-fn play(instance: &mut dyn PluginInstance, effect: bool) -> Result<f32> {
+/// Plays a C minor chord (an instrument or a note effect) or a 220 Hz tone
+/// at -12 dBFS (an effect) for a quarter of a second and returns the output's peak.
+fn play(instance: &mut dyn PluginInstance, kind: Kind) -> Result<f32> {
+    let effect = kind == Kind::Effect;
     let rate = SampleRate::HZ_48K;
     let frames = 480;
     instance.activate(rate, frames)?;
@@ -72,7 +89,13 @@ fn play(instance: &mut dyn PluginInstance, effect: bool) -> Result<f32> {
     } else {
         PlanarBuffer::new(0, frames)
     };
-    let mut output = PlanarBuffer::new(2, frames);
+    // A note effect may have no audio output at all.
+    let channels = if kind == Kind::NoteEffect {
+        instance.ports().outputs
+    } else {
+        2
+    };
+    let mut output = PlanarBuffer::new(channels, frames);
     let mut peak = 0.0f32;
     for block in 0..25 {
         let ctx = ProcessContext {
@@ -87,7 +110,7 @@ fn play(instance: &mut dyn PluginInstance, effect: bool) -> Result<f32> {
             input: None,
         };
         instance.process(&ctx, &input, &mut output);
-        for ch in 0..2 {
+        for ch in 0..channels {
             peak = output.channel(ch).iter().fold(peak, |p, s| p.max(s.abs()));
         }
     }
@@ -98,10 +121,14 @@ fn play(instance: &mut dyn PluginInstance, effect: bool) -> Result<f32> {
 fn report(
     descriptor: &PluginDescriptor,
     mut instance: Box<dyn PluginInstance>,
-    effect: bool,
+    kind: Kind,
 ) -> Result<()> {
-    let peak = play(instance.as_mut(), effect)?;
-    let what = if effect { "a tone" } else { "a chord" };
+    let peak = play(instance.as_mut(), kind)?;
+    let what = if kind == Kind::Effect {
+        "a tone"
+    } else {
+        "a chord"
+    };
     println!(
         "  {} by {} {} ({:?}), {} parameters",
         descriptor.name,
@@ -110,6 +137,10 @@ fn report(
         descriptor.format,
         instance.params().len()
     );
+    if kind == Kind::NoteEffect {
+        println!("  loaded back and ran {what} through it (the notes it sends are not checked)");
+        return Ok(());
+    }
     if peak <= 0.0 {
         return Err(format!("{}: it loaded, but {what} made no sound", descriptor.name).into());
     }
@@ -130,8 +161,14 @@ pub fn validate(bundle: &Path) -> Result<()> {
     match extension.as_str() {
         "vst3" | "clap" => {
             let (descriptor, instance) = load(bundle, &extension, None)?;
-            let effect = descriptor.is_audio_effect() && !descriptor.is_instrument();
-            report(&descriptor, instance, effect)?;
+            let kind = if descriptor.is_note_effect() {
+                Kind::NoteEffect
+            } else if descriptor.is_audio_effect() && !descriptor.is_instrument() {
+                Kind::Effect
+            } else {
+                Kind::Instrument
+            };
+            report(&descriptor, instance, kind)?;
         }
         "component" => {}
         _ => return Err("not a .vst3, .component or .clap bundle".into()),

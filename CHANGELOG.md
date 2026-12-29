@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Plugins that send notes. A `dsp::NoteEffect` takes notes and sends notes
+  through a `NoteOutput`; `NoteFx` makes it a `Processor`, exported as a
+  VST3 with an event output bus, a CLAP note effect with a note output port
+  and an Audio Unit MIDI processor (`aumi`). Every note sent is ended, also
+  on a reset, bypass, stop or panic. Any `Processor` can send notes through
+  the new `note_output` and `process_notes`; existing ones compile as they
+  are. `superb plugin new --note-effect` starts one.
+
+- The parts an arpeggiator is made of, in `superb::dsp`: `HeldNotes`,
+  `StepClock` (steps on the host's grid) and `NoteGate` (note lengths).
+  `examples/plugins/arpeggiator` is a plugin made from them.
+
+- `Event::to_midi`, and `PluginDescriptor::is_note_effect`.
+
 - A plugin's own meters: an `Effect` (or `Processor`) names values in
   `METERS` and answers `meter(index)` after each block, `superb` writes
   them to `params.gen.ts`, and `<Meter meter={meters.reduction} max={20}
@@ -25,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plugin made from them.
 
 ### Changed
+
+- `dsp::Kind` has a third variant, `NoteEffect`: a `match` on it needs one
+  more arm.
 
 - Audio Units with a `Param::choice` or `Param::toggle` pass `auval`: they
   claimed to turn any value into text and did not. A choice of two is now

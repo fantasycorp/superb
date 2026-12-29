@@ -35,6 +35,7 @@ pub fn info_json<P: Processor + Default>() -> CString {
         match info.kind {
             Kind::Effect => "effect",
             Kind::Instrument => "instrument",
+            Kind::NoteEffect => "note-effect",
         },
         formats.join(",")
     );

@@ -1,6 +1,6 @@
 # Sound
 
-How to write an effect or an instrument with `superb::dsp`: parameters, presets, and the code that makes the sound.
+How to write an effect, an instrument or a note effect with `superb::dsp`: parameters, presets, and the code that makes the sound.
 
 ## Pick a trait
 
@@ -8,6 +8,7 @@ How to write an effect or an instrument with `superb::dsp`: parameters, presets,
 |---|---|---|
 | an effect: audio in, audio out | [`Effect`](#an-effect) | `Fx<MyEffect>` |
 | an instrument: notes in, audio out | [`Voice`](#an-instrument), for one note | `Poly<MyVoice, 8>`, for eight at once |
+| a note effect: notes in, notes out | [`NoteEffect`](#a-note-effect) | `NoteFx<MyNoteEffect>` |
 | something else, block by block | [`Processor`](#anything-else) | your type itself |
 
 What you write runs unchanged in three places: a plugin
@@ -112,6 +113,77 @@ export_plugin!(Poly<GlassVoice, 8>);
 `Note` has the `pitch`, the frequency in `hz` with pitch bend applied,
 `velocity` from 0 to 1, whether it is still `held`, `bend` and `pressure`.
 For a stereo voice, write `next_stereo` instead of `next`.
+
+## A note effect
+
+A note effect takes notes and sends notes, such as an arpeggiator. `event`
+receives each incoming event at its frame, and `process` runs the frames
+between them.
+
+```rust
+use superb::dsp::*;
+
+#[derive(Default)]
+pub struct Arp {
+    held: HeldNotes,
+    clock: StepClock,
+    gate: NoteGate,
+    position: usize,
+}
+
+impl NoteEffect for Arp {
+    fn info() -> Info {
+        Info::note_effect("Arp", "com.acmeaudio.arp").vendor("Acme Audio")
+    }
+
+    fn event(&mut self, event: Event, _p: &Params, out: &mut NoteOutput) {
+        if !self.held.hear(&event) {
+            out.send(event); // not a key: the mod wheel, pitch bend
+        }
+    }
+
+    fn process(&mut self, frames: usize, p: &Params, out: &mut NoteOutput) {
+        for step in self.clock.steps(0.25, frames, p) { // sixteenths
+            let keys = self.held.sorted();
+            if !keys.is_empty() {
+                let note = keys[self.position % keys.len()];
+                self.gate.play(step.frame, note, step.frames * 0.5, out);
+                self.position += 1;
+            }
+        }
+        self.gate.run(frames, out);
+    }
+}
+
+export_plugin!(NoteFx<Arp>);
+```
+
+| part | what it does |
+|---|---|
+| `HeldNotes` | the keys that are down, in the order played (`played`) and from low to high (`sorted`) |
+| `StepClock` | the steps in this stretch of the block, on the DAW's own grid while it plays, through tempo changes, seeks and loops; it runs on by itself while the DAW is stopped |
+| `NoteGate` | plays a note for a number of frames and ends it on time, however many blocks later |
+| `NoteOutput` | where the notes go: note-ons, note-offs, controllers, pitch bend and pressure, each at its frame |
+
+No note is left hanging. `NoteOutput` keeps track of what is sounding and
+always has room for its note-offs. Everything ends when the DAW resets the
+plugin, bypasses the Audio Unit or sends "all notes off", or when the plugin
+panics. When the DAW stops, the notes sent from `process` end; those sent
+from `event` wait for their key.
+
+Where DAWs put one:
+
+| format | place |
+|---|---|
+| Audio Unit | a MIDI effect (`aumi`), in Logic's MIDI FX slot |
+| CLAP | a note effect, with a note input, a note output and no audio |
+| VST3 | an instrument with a silent output, as VST3 has no such category: put it on its own track and send that track's MIDI to the instrument that should play |
+
+A note effect cannot be used in a Superb session
+([not built yet](../../DESIGN.md)). An instrument or an effect can send notes too:
+implement `Processor`'s `note_output` and `process_notes`.
+[`arpeggiator`](../../examples/plugins/arpeggiator/src/lib.rs) is a whole
+plugin.
 
 ## Parameters
 
@@ -289,7 +361,7 @@ assert!(left.iter().any(|s| s.abs() > 0.01), "a note makes sound");
 
 ## Anything else
 
-`Processor` is the trait underneath both. You receive each block's samples
+`Processor` is the trait underneath them all. You receive each block's samples
 and its events (notes, parameter changes, controllers), each with the
 frame it lands on, and do everything yourself. See
 [`Processor` on docs.rs](https://docs.rs/superb/latest/superb/dsp/trait.Processor.html).

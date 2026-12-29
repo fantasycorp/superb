@@ -178,6 +178,9 @@ fn load_plugin(
     };
     if !fits {
         let needs = match role {
+            _ if instance.descriptor().is_note_effect() => {
+                "it is a note effect, and a session does not take a plugin's notes yet".into()
+            }
             Role::Insert => format!("an insert needs {channels} of each"),
             Role::Instrument => format!("an instrument needs {channels} outputs"),
         };

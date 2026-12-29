@@ -100,6 +100,12 @@ impl PluginDescriptor {
     pub fn is_audio_effect(&self) -> bool {
         self.features.iter().any(|f| f == "audio-effect")
     }
+
+    /// `true` if the plugin tags itself as a note effect: notes in, notes
+    /// out, no sound of its own.
+    pub fn is_note_effect(&self) -> bool {
+        self.features.iter().any(|f| f == "note-effect")
+    }
 }
 
 /// A plugin parameter's id: the plugin's own numbering (a CLAP

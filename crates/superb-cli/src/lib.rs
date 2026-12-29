@@ -3,7 +3,8 @@
 //! The `superb` and `cargo-superb` binaries are this library's [`main`].
 //!
 //! ```text
-//! superb plugin new "My Drive" [--instrument]  a plugin crate with a React editor
+//! superb plugin new "My Drive"                 a plugin crate with a React editor
+//!                   [--instrument | --note-effect]
 //! superb app new "My DAW"                     a DAW with a React screen
 //! superb bundle [DIR]                         build, bundle, sign, check a plugin or an app
 //! superb install [DIR]                        ... and copy into the plugin folders
@@ -30,7 +31,8 @@ const HELP: &str = "\
 superb: build, bundle, sign and check Superb plugins and apps (cargo superb works too)
 
 USAGE
-  superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]
+  superb plugin new NAME [--instrument | --note-effect] [--vendor NAME]
+                    [--superb-path PATH]
   superb app new NAME [--superb-path PATH]
   superb bundle [DIR] [OPTIONS]
   superb install [DIR] [OPTIONS]
@@ -82,6 +84,8 @@ SETUP
 PLUGIN NEW AND APP NEW OPTIONS
   --instrument         plugin: a synth that plays MIDI notes (default: an
                        effect)
+  --note-effect        plugin: notes in, notes out: an arpeggiator to start
+                       from
   --vendor NAME        plugin: the maker name DAWs show and group the plugin under
                        (default: \"Your Company\"; change it before shipping)
   --superb-path PATH   use a local checkout of Superb instead of the release

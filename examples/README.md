@@ -31,6 +31,7 @@ such as `devices`.
 | [`plugins/drive`](plugins/drive/src/lib.rs) | `dsp::Effect`, presets | a drive effect with no editor | `superb install examples/plugins/drive` |
 | [`plugins/drive-ui`](plugins/drive-ui) | `superb::ui`, `@fantasycorp/superb` | the drive with a React editor: knobs, presets, a meter | `superb dev examples/plugins/drive-ui` |
 | [`plugins/compressor`](plugins/compressor/src/lib.rs) | `dsp::Detector`, `GainCurve`, `Ballistics`, `Effect::METERS` | a bus compressor made from the dynamics parts, with a side chain and a React editor that shows its gain reduction | `superb dev examples/plugins/compressor` |
+| [`plugins/arpeggiator`](plugins/arpeggiator/src/lib.rs) | `dsp::NoteEffect`, `HeldNotes`, `StepClock`, `NoteGate` | an arpeggiator that sends its notes to the DAW, on the song's grid, with no editor | `superb install examples/plugins/arpeggiator` |
 
 `superb` is the [command line](../docs/cli.md): `cargo install superb-cli`,
 then `superb setup`. `react_window` needs `superb setup` too.

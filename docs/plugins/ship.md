@@ -68,7 +68,8 @@ a paid Apple Developer account.
 ## Check
 
 `superb bundle` already loads each VST3 and CLAP bundle and plays audio
-through it. To run the formats' own validators too:
+through it. It runs a note effect but does not check the notes it sends. To
+run the formats' own validators too:
 
 ```sh
 superb validate "target/bundles/Tape Drive.vst3" "target/bundles/Tape Drive.clap"

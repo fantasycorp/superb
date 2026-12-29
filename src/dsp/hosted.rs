@@ -82,7 +82,7 @@ pub(crate) struct Hosted {
     descriptor: PluginDescriptor,
     specs: &'static [Param],
     params: Vec<ParamInfo>,
-    effect: bool,
+    kind: Kind,
     active: bool,
     queued: Vec<Event>,
     events: Vec<Event>,
@@ -93,12 +93,16 @@ impl Hosted {
     fn new(processor: Box<dyn Processor>) -> Self {
         let info = processor.info();
         let specs = processor.params();
-        let effect = info.kind == Kind::Effect;
         let mut descriptor = PluginDescriptor::new(PluginFormat::Processor, info.id, info.name);
         descriptor.vendor = info.vendor.into();
         descriptor.version = info.version.into();
         descriptor.features = vec![
-            if effect { "audio-effect" } else { "instrument" }.into(),
+            match info.kind {
+                Kind::Effect => "audio-effect",
+                Kind::Instrument => "instrument",
+                Kind::NoteEffect => "note-effect",
+            }
+            .into(),
             "stereo".into(),
         ];
         let params = specs
@@ -133,7 +137,7 @@ impl Hosted {
             descriptor,
             specs,
             params,
-            effect,
+            kind: info.kind,
             active: false,
             queued: Vec::new(),
             events: Vec::new(),
@@ -205,8 +209,9 @@ impl PluginInstance for Hosted {
 
     fn ports(&self) -> AudioPortLayout {
         AudioPortLayout {
-            inputs: if self.effect { 2 } else { 0 },
-            outputs: 2,
+            inputs: if self.kind == Kind::Effect { 2 } else { 0 },
+            // A note effect makes no sound, so a session has no place for it.
+            outputs: if self.kind == Kind::NoteEffect { 0 } else { 2 },
         }
     }
 
@@ -327,7 +332,7 @@ impl PluginInstance for Hosted {
         let channels = output.channels();
         for ch in 0..channels {
             let out = &mut output.channel_mut(ch)[..frames];
-            if self.effect && ch < input.channels() {
+            if self.kind == Kind::Effect && ch < input.channels() {
                 out.copy_from_slice(&input.channel(ch)[..frames]);
             } else {
                 out.fill(0.0);

@@ -89,6 +89,56 @@
 //! # Ok::<(), superb::primitives::SuperbError>(())
 //! ```
 //!
+//! A plugin that sends notes instead of sound is a [`NoteEffect`], and
+//! [`NoteFx`] makes it a [`Processor`]. Its parts: [`HeldNotes`] knows the
+//! keys that are down, [`StepClock`] says when the host's next step falls,
+//! and [`NoteGate`] ends each note on time. An arpeggiator is all three:
+//!
+//! ```
+//! use superb::dsp::*;
+//!
+//! #[derive(Default)]
+//! struct Arp { held: HeldNotes, clock: StepClock, gate: NoteGate, position: usize }
+//!
+//! impl NoteEffect for Arp {
+//!     fn event(&mut self, event: Event, _: &Params, out: &mut NoteOutput) {
+//!         if !self.held.hear(&event) {
+//!             out.send(event); // not a key: the mod wheel, pitch bend
+//!         }
+//!     }
+//!
+//!     fn process(&mut self, frames: usize, p: &Params, out: &mut NoteOutput) {
+//!         for step in self.clock.steps(0.25, frames, p) {
+//!             let keys = self.held.sorted();
+//!             if !keys.is_empty() {
+//!                 let note = keys[self.position % keys.len()];
+//!                 self.gate.play(step.frame, note, step.frames * 0.5, out);
+//!                 self.position += 1;
+//!             }
+//!         }
+//!         self.gate.run(frames, out);
+//!     }
+//! }
+//!
+//! // Two keys, a sixteenth (6000 frames at 120 BPM) apart.
+//! let mut arp = NoteFx::<Arp>::new();
+//! arp.activate(48_000.0, 8_000)?;
+//! let mut notes = NoteOutput::with_capacity(64);
+//! notes.start(8_000);
+//! let keys = [Event::note_on(0, 64, 0.8), Event::note_on(0, 60, 0.8)];
+//! arp.process_notes(&mut [&mut vec![0.0; 8_000][..]], &keys, &mut notes);
+//! assert_eq!(
+//!     notes.events(),
+//!     [Event::note_on(0, 60, 0.8), Event::note_off(3_000, 60), Event::note_on(6_000, 64, 0.8)]
+//! );
+//! # Ok::<(), superb::primitives::SuperbError>(())
+//! ```
+//!
+//! Any [`Processor`] can send notes: answer
+//! [`note_output`](Processor::note_output) and write
+//! [`process_notes`](Processor::process_notes). The host sees to it that
+//! every note sent is ended.
+//!
 //! Real-time rules: [`Processor::activate`] may allocate; [`Processor::process`]
 //! never does, for [`Poly`] and the blocks here.
 
@@ -116,6 +166,9 @@ mod effect;
 pub mod export;
 pub(crate) mod hosted;
 mod node;
+mod note_effect;
+mod note_output;
+mod note_parts;
 mod param;
 #[cfg(any(
     feature = "vst3-export",
@@ -150,6 +203,9 @@ pub use crate::primitives::graph::dynamics_parts::{
 pub use blocks::{Adsr, DryWet, Lowpass, Saw, Smooth};
 pub use effect::{Compressor, DeEsser, Effect, Fx, Gate, Leveler, Limiter, MAX_CHANNELS};
 pub use node::{InstrumentControls, InstrumentNode};
+pub use note_effect::{NoteEffect, NoteFx};
+pub use note_output::NoteOutput;
+pub use note_parts::{HeldNotes, NoteGate, Step, StepClock, Steps};
 pub use param::{Controllers, Param, Params, Preset, Transport, Unit};
 pub use subtractive::{Subtractive, SubtractiveVoice};
 pub use voice::{sort_by_frame, Event, Info, Kind, Note, Poly, Processor, Voice};

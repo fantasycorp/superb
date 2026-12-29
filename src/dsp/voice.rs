@@ -1,5 +1,6 @@
 //! Voices, polyphony, and the trait a host drives.
 
+use crate::dsp::note_output::NoteOutput;
 use crate::dsp::param::{check, Param, Params, Preset, Transport};
 use crate::primitives::Result;
 
@@ -10,6 +11,8 @@ pub enum Kind {
     Instrument,
     /// Changes sound passing through.
     Effect,
+    /// Turns notes into other notes, before an instrument plays them.
+    NoteEffect,
 }
 
 /// Static facts about a plugin.
@@ -26,7 +29,7 @@ pub struct Info {
     pub vendor: &'static str,
     /// Version, as hosts show it.
     pub version: &'static str,
-    /// Instrument or effect.
+    /// Instrument, effect or note effect.
     pub kind: Kind,
     /// Audio Unit manufacturer code: four characters, at least one of them
     /// upper case (Apple keeps all-lower-case codes). All zero means one
@@ -55,6 +58,11 @@ impl Info {
     /// An effect called `name` with the stable `id`.
     pub const fn effect(name: &'static str, id: &'static str) -> Self {
         Self::instrument(name, id).kind(Kind::Effect)
+    }
+
+    /// A note effect called `name` with the stable `id`.
+    pub const fn note_effect(name: &'static str, id: &'static str) -> Self {
+        Self::instrument(name, id).kind(Kind::NoteEffect)
     }
 
     /// The same, of another kind.
@@ -347,6 +355,68 @@ impl Event {
         })
     }
 
+    /// The event as a three-byte MIDI message, the way back from
+    /// [`from_midi`](Self::from_midi), or `None` for [`Event::Param`]. The
+    /// last byte of a channel's pressure (status `0xD0`), which has only
+    /// two, is 0.
+    pub fn to_midi(&self) -> Option<[u8; 3]> {
+        let seven = |v: f32| (v.clamp(0.0, 1.0) * 127.0).round() as u8;
+        let status = |kind: u8, channel: u8| kind | (channel & 0x0F);
+        Some(match *self {
+            Event::NoteOn {
+                pitch,
+                velocity,
+                channel,
+                ..
+            } => {
+                // Velocity 0 would end the note.
+                let velocity = seven(velocity).max(1);
+                [status(0x90, channel), pitch & 0x7F, velocity]
+            }
+            Event::NoteOff { pitch, channel, .. } => [status(0x80, channel), pitch & 0x7F, 0],
+            Event::AllNotesOff { .. } => [0xB0, 123, 0],
+            Event::Controller {
+                channel,
+                number,
+                value,
+                ..
+            } => [status(0xB0, channel), number & 0x7F, seven(value)],
+            Event::Pressure {
+                channel,
+                pitch: Some(pitch),
+                value,
+                ..
+            } => [status(0xA0, channel), pitch & 0x7F, seven(value)],
+            Event::Pressure {
+                channel,
+                pitch: None,
+                value,
+                ..
+            } => [status(0xD0, channel), seven(value), 0],
+            Event::PitchBend { channel, value, .. } => {
+                let bend = (value.clamp(-1.0, 1.0) * 8192.0).round() as i32 + 8192;
+                let bend = bend.min(0x3FFF);
+                let (low, high) = ((bend & 0x7F) as u8, (bend >> 7) as u8);
+                [status(0xE0, channel), low, high]
+            }
+            Event::Param { .. } => return None,
+        })
+    }
+
+    /// The same event at another frame.
+    pub(crate) fn at(mut self, to: u32) -> Self {
+        match &mut self {
+            Event::NoteOn { frame, .. }
+            | Event::NoteOff { frame, .. }
+            | Event::AllNotesOff { frame }
+            | Event::Param { frame, .. }
+            | Event::Controller { frame, .. }
+            | Event::PitchBend { frame, .. }
+            | Event::Pressure { frame, .. } => *frame = to,
+        }
+        self
+    }
+
     /// Where in the block it happens.
     pub fn frame(&self) -> u32 {
         match *self {
@@ -376,7 +446,8 @@ pub fn sort_by_frame(events: &mut [Event]) {
 
 /// What a host drives, block by block: a plugin as an object. [`Poly`]
 /// implements it for any [`Voice`], [`Fx`](super::Fx) for any
-/// [`Effect`](super::Effect); a host (a Superb track, a VST3, AU or CLAP
+/// [`Effect`](super::Effect), [`NoteFx`](super::NoteFx) for any
+/// [`NoteEffect`](super::NoteEffect); a host (a Superb track, a VST3, AU or CLAP
 /// wrapper) only ever sees this.
 pub trait Processor: Send {
     /// Name, id and kind.
@@ -419,6 +490,27 @@ pub trait Processor: Send {
     /// The presets the plugin ships with.
     fn presets(&self) -> &'static [Preset] {
         &[]
+    }
+
+    /// Whether it sends notes; hosts then offer a note output, and
+    /// [`process_notes`](Processor::process_notes) fills it. Any kind of
+    /// plugin may: a synth that plays along, a drum trigger. False by
+    /// default.
+    fn note_output(&self) -> bool {
+        false
+    }
+
+    /// [`process`](Processor::process), with somewhere to send notes: what
+    /// hosts call. `notes` has been started for this block
+    /// ([`NoteOutput::start`]). By default it sends none.
+    fn process_notes(
+        &mut self,
+        outputs: &mut [&mut [f32]],
+        events: &[Event],
+        notes: &mut NoteOutput,
+    ) {
+        let _ = notes;
+        self.process(outputs, events);
     }
 
     /// The names of the values its editor can show as meters, besides the
@@ -874,6 +966,27 @@ mod tests {
             })
         );
         assert_eq!(Event::from_midi(0, 0xF8, 0, 0), None);
+    }
+
+    #[test]
+    fn events_become_the_midi_they_came_from() {
+        for bytes in [
+            [0x93, 60, 1],
+            [0x83, 60, 0],
+            [0xA1, 60, 77],
+            [0xBF, 64, 127],
+            [0xD2, 99, 0],
+            [0xE0, 0, 0],
+            [0xE0, 1, 64],
+            [0xE5, 127, 127],
+            [0xB0, 123, 0],
+        ] {
+            let event = Event::from_midi(0, bytes[0], bytes[1], bytes[2]).unwrap();
+            assert_eq!(event.to_midi(), Some(bytes), "{event:?}");
+        }
+        assert_eq!(Event::pitch_bend(0, 1.0).to_midi(), Some([0xE0, 127, 127]));
+        assert_eq!(Event::note_on(0, 60, 0.001).to_midi(), Some([0x90, 60, 1]));
+        assert_eq!(Event::param(0, 0, 1.0).to_midi(), None);
     }
 
     /// Left only.

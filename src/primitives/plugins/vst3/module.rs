@@ -95,6 +95,8 @@ pub(crate) fn features_from(sub_categories: &str) -> Vec<String> {
         let tag = match part {
             "Fx" => "audio-effect".to_string(),
             "Instrument" => "instrument".to_string(),
+            // Superb's own word: VST3 has none for these.
+            "Note Effect" => "note-effect".to_string(),
             other => other.to_ascii_lowercase(),
         };
         if !features.contains(&tag) {
@@ -355,6 +357,10 @@ mod tests {
             ["audio-effect", "delay", "stereo"]
         );
         assert_eq!(features_from("Instrument|Synth"), ["instrument", "synth"]);
+        assert_eq!(
+            features_from("Instrument|Note Effect"),
+            ["instrument", "note-effect"]
+        );
         assert!(features_from("").is_empty());
     }
 }

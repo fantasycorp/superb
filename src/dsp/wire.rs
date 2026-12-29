@@ -19,7 +19,7 @@ pub struct PluginSnapshot {
     pub vendor: String,
     /// Its version.
     pub version: String,
-    /// `"effect"` or `"instrument"`.
+    /// `"effect"`, `"instrument"` or `"note-effect"`.
     pub kind: String,
     /// Its parameters, in declaration order.
     pub params: Vec<PluginParamState>,

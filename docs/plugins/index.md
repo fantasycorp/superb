@@ -31,7 +31,8 @@ cd tape-drive
 superb dev
 ```
 
-Add `--instrument` for a synth that plays notes.
+Add `--instrument` for a synth that plays notes, or `--note-effect` for an
+arpeggiator that sends them.
 
 `--vendor` is the maker's name DAWs show. It also starts the plugin's id
 (`com.acmeaudio.tape_drive`), which hosts save in projects, so choose it
@@ -132,6 +133,8 @@ installers are [not built yet](../../DESIGN.md).
 
 Whole plugins to read: [`subtractive`](../../examples/plugins/subtractive/src/lib.rs)
 (a synth), [`drive`](../../examples/plugins/drive/src/lib.rs) (an effect),
-[`drive-ui`](../../examples/plugins/drive-ui) (the effect with an editor) and
+[`drive-ui`](../../examples/plugins/drive-ui) (the effect with an editor),
 [`compressor`](../../examples/plugins/compressor/src/lib.rs) (a bus
-compressor whose editor shows its gain reduction).
+compressor whose editor shows its gain reduction) and
+[`arpeggiator`](../../examples/plugins/arpeggiator/src/lib.rs) (a note
+effect).
