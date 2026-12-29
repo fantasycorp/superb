@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-28
+
+One command makes a DAW with a window, and one opens it. `superb`,
+`superb-cli` and `tauri-plugin-superb` are 0.5.1; only the `superb` command
+changed. `@fantasycorp/superb` stays at 0.2.0.
+
+To get it, run `cargo install superb-cli`.
+
 ### Added
 
 - `superb app new "My DAW"` makes an app: a DAW with a React screen, whose
