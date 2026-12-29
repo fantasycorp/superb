@@ -9,7 +9,7 @@ From a real input, with the `devices` feature:
 ```rust,no_run
 use superb::primitives::session::{Input, TrackKind};
 use superb::primitives::{Result, SampleRate, TimePosition};
-use superb::{devices, record, session, track, transport};
+use superb::{devices, record, session, track};
 
 fn main() -> Result<()> {
     let rate = SampleRate::HZ_48K;

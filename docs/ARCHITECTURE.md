@@ -1,8 +1,10 @@
 # Architecture
 
-How Superb is put together, and the rules every module follows. Read
-[TERMINOLOGY.md](TERMINOLOGY.md) first if the DAW words are new to you,
-and [flows.md](flows.md) for the top tier in detail.
+How Superb is put together, and the rules every module follows.
+
+You do not need this page to use Superb; it is for understanding the
+engine or changing it. If the DAW words are new to you, read
+[Terminology](TERMINOLOGY.md) first. [Flows](flows.md) covers the top tier.
 
 ## The big picture
 
@@ -25,7 +27,7 @@ and connects them deliberately.
    undo    ── history                  io         Engine, offline render, WAV, devices
                   session::steps::rebuild ───► mixer      strips, buses, sends, inserts
    automation ─► Arc<AtomicF32> ─────► graph      nodes, schedule, live swap
-                                       plugins    PluginNode, CLAP host
+                                       plugins    PluginNode, CLAP and VST3 hosts
                                        transport  playhead, tempo map
                                        midi       events per block
                                        buffers    planar f32 blocks
@@ -35,6 +37,15 @@ and connects them deliberately.
 
 Primitives depend downward only and never import a flow. Flows import
 primitives and each other, and all of them work on the `Session`.
+
+Four modules sit beside the two tiers. None is needed to use them:
+
+| module | is | feature |
+|---|---|---|
+| `dsp` | writing instruments and effects, and exporting them as plugins | exporting: `vst3-export`, `au-export`, `clap-export` |
+| `sequence` | writing notes as text; it returns plain `MidiNote`s | |
+| `state`, `bridge` | what a screen shows and the commands it sends: `state` for a Rust UI, `bridge` for a React one | `bridge` |
+| `ui` | the renderer that draws React screens in a window, a plugin or a browser canvas | `ui`, `ui-render`, `ui-wasm` |
 
 ## The Session
 
@@ -234,9 +245,10 @@ an error. Writing is WAV only.
 
 **Plugins.** Hosted plugins enter a graph only as `PluginNode`, so
 scheduling, silence, MIDI routing and latency compensation treat them like
-built-ins. The CLAP host is the only FFI in the SDK; every unsafe block
-states its invariant, and the host is tested against an in-process plugin
-so no shared library is needed. `start_processing` is deferred to the
+built-ins. FFI is confined to the hosts, the plugin exporters and the
+renderer (CONTRIBUTING.md lists the modules), and every unsafe block
+states its invariant. The CLAP host is tested against an in-process plugin
+and the VST3 host against a fixture plugin the tests build. `start_processing` is deferred to the
 first `process` and `stop_processing` to `deactivate`. The memory stores
 an `Insert` per effect: which one, its parameter values and a plugin's
 saved preset. `session::steps::rebuild` builds the built-in effects
@@ -273,9 +285,11 @@ new strip; nothing else set on a handle alone is. Structural edits trigger it th
 drives the engine, otherwise at the next start or render. Level edits and
 state changes do not rebuild because they go to the live handles directly.
 
-**Features.** Hardware (`devices`, `midi-io`) and the copyleft decoder
-(`files`) are opt-in so the default build and `cargo test` need nothing
-but Rust. The CLAP host (`clap`) is on by default and can be turned off.
+**Features.** Hardware (`devices`, `midi-io`), the copyleft decoder
+(`files`), VST3 hosting (`vst3`), plugin export (`*-export`) and every
+screen feature (`bridge`, `ui`, `ui-render`, `ui-wasm`) are opt-in so the
+default build and `cargo test` need nothing but Rust. The CLAP host
+(`clap`) is on by default and can be turned off.
 
 ## Where does new code go?
 

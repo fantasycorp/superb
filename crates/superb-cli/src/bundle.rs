@@ -1,12 +1,13 @@
 //! `superb bundle`, `install` and `dev`: build the editor and the
 //! library, lay out one bundle per format, embed Hermes, sign, notarize,
-//! check, install.
+//! check, install. A crate that is an app goes to [`app`].
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Deserialize;
 
+use crate::app::{self, Settings};
 use crate::plugin::Info;
 #[cfg(target_os = "macos")]
 use crate::run_quiet;
@@ -20,11 +21,31 @@ pub struct Made {
 }
 
 /// The crate to build, as `cargo metadata` sees it.
-struct Crate {
+pub(crate) struct Crate {
     manifest: PathBuf,
-    /// The library's file stem (`drive_ui`).
-    lib: String,
-    target_dir: PathBuf,
+    /// The plugin library's file stem (`drive_ui`); `None` in a crate that
+    /// is no plugin.
+    lib: Option<String>,
+    /// The programs the crate builds.
+    bins: Vec<String>,
+    /// The program `cargo run` picks among several.
+    default_run: Option<String>,
+    /// Whether it is a Tauri app, which Tauri packs.
+    tauri: bool,
+    pub(crate) package: String,
+    pub(crate) version: String,
+    /// `[package.metadata.superb]`.
+    pub(crate) settings: Settings,
+    pub(crate) target_dir: PathBuf,
+}
+
+/// What to build of a crate.
+#[derive(Clone, Copy)]
+pub(crate) enum Product<'a> {
+    /// The plugin's dynamic library, by file stem.
+    Library(&'a str),
+    /// A program, by name.
+    Program(&'a str),
 }
 
 #[derive(Deserialize)]
@@ -35,8 +56,18 @@ struct Metadata {
 
 #[derive(Deserialize)]
 struct Package {
+    name: String,
+    version: String,
     manifest_path: PathBuf,
     targets: Vec<Target>,
+    default_run: Option<String>,
+    dependencies: Vec<Dependency>,
+    metadata: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct Dependency {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -59,7 +90,7 @@ impl Crate {
     fn at(dir: &Path) -> Result<Self> {
         let manifest = dir.join("Cargo.toml").canonicalize().map_err(|e| {
             format!(
-                "{}: {e} (is it a plugin crate?)",
+                "{}: {e} (is it a plugin's or an app's crate?)",
                 dir.join("Cargo.toml").display()
             )
         })?;
@@ -83,19 +114,29 @@ impl Crate {
             .find(|p| p.manifest_path == manifest)
             .or(meta.packages.first())
             .ok_or("no package")?;
-        let lib = package
-            .targets
-            .iter()
-            .find(|t| t.kind.iter().any(|k| k == "cdylib"))
-            .ok_or_else(|| {
-                format!(
-                    "{}: a plugin is a dynamic library: add crate-type = [\"cdylib\", \"lib\"] under [lib]",
-                    manifest.display()
-                )
-            })?;
+        let of_kind = |kind: &'static str| {
+            package
+                .targets
+                .iter()
+                .filter(move |t| t.kind.iter().any(|k| k == kind))
+        };
+        let settings = package
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("superb"))
+            .map(|m| serde_json::from_value(m.clone()))
+            .transpose()
+            .map_err(|e| format!("[package.metadata.superb] in Cargo.toml: {e}"))?
+            .unwrap_or_default();
         Ok(Self {
+            lib: of_kind("cdylib").next().map(|t| t.name.replace('-', "_")),
+            bins: of_kind("bin").map(|t| t.name.clone()).collect(),
+            default_run: package.default_run.clone(),
+            tauri: package.dependencies.iter().any(|d| d.name == "tauri"),
+            package: package.name.clone(),
+            version: package.version.clone(),
+            settings,
             manifest,
-            lib: lib.name.replace('-', "_"),
             // A build folder set relative to a config file comes back as
             // `a/../../target`: made and resolved, it prints as a path.
             target_dir: std::fs::create_dir_all(&meta.target_directory)
@@ -104,23 +145,62 @@ impl Crate {
         })
     }
 
-    fn dir(&self) -> &Path {
+    pub(crate) fn dir(&self) -> &Path {
         self.manifest.parent().unwrap_or(Path::new("."))
     }
 
-    fn ui(&self) -> Option<PathBuf> {
+    pub(crate) fn ui(&self) -> Option<PathBuf> {
         let ui = self.dir().join("ui");
         ui.join("package.json").is_file().then_some(ui)
     }
 
-    /// Builds the library for `triple` (or the host) and returns its path.
-    fn build(&self, release: bool, triple: Option<&str>) -> Result<PathBuf> {
+    /// Whether this is a program to pack, not a plugin.
+    pub(crate) fn is_app(&self) -> bool {
+        self.lib.is_none() && !self.bins.is_empty()
+    }
+
+    /// The plugin library's file stem, or why there is none.
+    fn plugin(&self) -> Result<&str> {
+        self.lib.as_deref().ok_or_else(|| {
+            if self.is_app() {
+                "this crate is an app, not a plugin: superb dev opens it, and superb bundle packs it"
+                    .into()
+            } else {
+                format!(
+                    "{}: a plugin is a dynamic library: add crate-type = [\"cdylib\", \"lib\"] under [lib]",
+                    self.manifest.display()
+                )
+                .into()
+            }
+        })
+    }
+
+    /// The program an app is: the only one, or the one `cargo run` picks.
+    pub(crate) fn program(&self) -> Result<String> {
+        if self.tauri {
+            return Err("this is a Tauri app, and Tauri packs it: cargo tauri build".into());
+        }
+        match (&self.default_run, self.bins.as_slice()) {
+            (Some(name), _) => Ok(name.clone()),
+            (None, [only]) => Ok(only.clone()),
+            (None, several) => Err(format!(
+                "which of {} is the app? Set default-run = \"{}\" under [package] in Cargo.toml",
+                several.join(", "),
+                several.first().map_or("name", String::as_str)
+            )
+            .into()),
+        }
+    }
+
+    /// Builds `what` for `triple` (or the host) and returns its path.
+    fn build(&self, what: Product, release: bool, triple: Option<&str>) -> Result<PathBuf> {
         let mut build = cargo(&self.manifest);
-        build
-            .arg("build")
-            .arg("--lib")
-            .arg("--manifest-path")
-            .arg(&self.manifest);
+        build.arg("build");
+        match what {
+            Product::Library(_) => build.arg("--lib"),
+            Product::Program(name) => build.args(["--bin", name]),
+        };
+        build.arg("--manifest-path").arg(&self.manifest);
         if release {
             build.arg("--release");
             // A shipped binary should not carry the build machine's paths
@@ -147,41 +227,48 @@ impl Crate {
             dir.push(triple);
         }
         dir.push(if release { "release" } else { "debug" });
-        Ok(dir.join(format!(
-            "{}{}{}",
-            std::env::consts::DLL_PREFIX,
-            self.lib,
-            std::env::consts::DLL_SUFFIX
-        )))
+        Ok(dir.join(match what {
+            Product::Library(name) => format!(
+                "{}{name}{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_SUFFIX
+            ),
+            Product::Program(name) => format!("{name}{}", std::env::consts::EXE_SUFFIX),
+        }))
     }
 
-    /// Builds the library, as one universal binary when asked (macOS).
+    /// Builds the plugin library, as one universal binary when asked (macOS).
     fn library(&self, release: bool, universal: bool) -> Result<PathBuf> {
+        self.product(Product::Library(self.plugin()?), release, universal)
+    }
+
+    /// Builds `what`, as one universal binary when asked (macOS).
+    pub(crate) fn product(&self, what: Product, release: bool, universal: bool) -> Result<PathBuf> {
         if !universal {
-            return self.build(release, None);
+            return self.build(what, release, None);
         }
         if !cfg!(target_os = "macos") {
             return Err("--universal is for macOS".into());
         }
         self.ready_for_universal()?;
-        let arm = self.build(release, Some("aarch64-apple-darwin"))?;
-        let intel = self.build(release, Some("x86_64-apple-darwin"))?;
+        let arm = self.build(what, release, Some("aarch64-apple-darwin"))?;
+        let intel = self.build(what, release, Some("x86_64-apple-darwin"))?;
         let out = self
             .target_dir
             .join("universal")
             .join(if release { "release" } else { "debug" });
         std::fs::create_dir_all(&out)?;
-        let lib = out.join(arm.file_name().ok_or("no file name")?);
+        let both = out.join(arm.file_name().ok_or("no file name")?);
         run_checked(
             Command::new("lipo")
                 .arg("-create")
                 .arg(&arm)
                 .arg(&intel)
                 .arg("-output")
-                .arg(&lib),
+                .arg(&both),
             "lipo",
         )?;
-        Ok(lib)
+        Ok(both)
     }
 }
 
@@ -211,7 +298,7 @@ impl Crate {
         if self.ui().is_some() {
             let lib = hermes_build().join("lib/libhermesvm.dylib");
             if !lib.is_file() {
-                return Err("the React editor runs on Hermes, which is not built yet: \
+                return Err("the React editor runs on Hermes, which is not here yet: \
                      run superb setup (once)"
                     .into());
             }
@@ -227,7 +314,7 @@ impl Crate {
             if !both {
                 return Err(format!(
                     "the React editor runs on Hermes, and {} is built for {} only; \
-                     superb setup rebuilds it for Apple silicon and Intel (once)",
+                     superb setup --force gets it for Apple silicon and Intel (once)",
                     lib.display(),
                     archs.trim()
                 )
@@ -238,11 +325,11 @@ impl Crate {
     }
 }
 
-/// Builds the React editor in `ui/` into `ui/dist/editor.js`.
-fn build_ui(ui: &Path) -> Result<()> {
+/// Installs what the React code in `ui/` depends on.
+fn install_ui(ui: &Path) -> Result<()> {
     if !on_path("bun") {
         return Err(format!(
-            "{} has a React editor; building it needs Bun (https://bun.sh)",
+            "{} holds a React screen; building it needs Bun (https://bun.sh)",
             ui.display()
         )
         .into());
@@ -250,7 +337,48 @@ fn build_ui(ui: &Path) -> Result<()> {
     run_checked(
         Command::new("bun").arg("install").current_dir(ui),
         "bun install",
-    )?;
+    )
+}
+
+/// Builds an app's screen into `ui/dist/app.js`.
+pub(crate) fn build_app_ui(ui: &Path) -> Result<()> {
+    install_ui(ui)?;
+    run_checked(&mut app_screen(ui, "build")?, "building the screen")
+}
+
+/// What builds an app's screen (`does` is `build`), or keeps building it
+/// on every save (`dev`): the script of that name in `ui/package.json`,
+/// else `superb-editor` on `ui/app.tsx`.
+fn app_screen(ui: &Path, does: &str) -> Result<Command> {
+    let package: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(ui.join("package.json"))?)
+            .map_err(|e| format!("{}: {e}", ui.join("package.json").display()))?;
+    let mut bun = Command::new("bun");
+    if package.pointer(&format!("/scripts/{does}")).is_some() {
+        bun.args(["run", does]);
+    } else if ui.join("app.tsx").is_file() {
+        bun.args([
+            "x",
+            "superb-editor",
+            does,
+            "app.tsx",
+            "--out",
+            "dist/app.js",
+        ]);
+    } else {
+        return Err(format!(
+            "{}: no app.tsx, and package.json has no {does} script to run instead",
+            ui.display()
+        )
+        .into());
+    }
+    bun.current_dir(ui);
+    Ok(bun)
+}
+
+/// Builds the React editor in `ui/` into `ui/dist/editor.js`.
+fn build_ui(ui: &Path) -> Result<()> {
+    install_ui(ui)?;
     run_checked(
         Command::new("bun").args(["run", "build"]).current_dir(ui),
         "building the editor (bun run build)",
@@ -309,9 +437,19 @@ fn write_params(ui: &Path, info: &Info) -> Result<bool> {
     Ok(true)
 }
 
-/// `superb bundle`.
+/// `superb bundle`: an app, or a plugin in each format.
+pub fn bundle(opts: &Options) -> Result<()> {
+    let krate = Crate::at(&opts.dir())?;
+    if krate.is_app() {
+        return app::pack(&krate, opts);
+    }
+    run(opts).map(|_| ())
+}
+
+/// Bundles a plugin.
 pub fn run(opts: &Options) -> Result<Vec<Made>> {
     let krate = Crate::at(&opts.dir())?;
+    krate.plugin()?;
     let release = !opts.flag("--debug");
     let universal = opts.flag("--universal");
     let scratch = krate.target_dir.join("superb-probe");
@@ -369,19 +507,11 @@ pub fn run(opts: &Options) -> Result<Vec<Made>> {
 
     #[cfg(target_os = "macos")]
     {
-        let identity = opts
-            .value("--sign")
-            .map(String::from)
-            .or_else(|| std::env::var("SUPERB_SIGN_IDENTITY").ok())
-            .unwrap_or_else(|| "-".into());
-        let profile = opts
-            .value("--notarize")
-            .map(String::from)
-            .or_else(|| std::env::var("SUPERB_NOTARY_PROFILE").ok());
+        let signing = Signing::from(opts);
         for bundle in &made {
-            sign(&bundle.path, &identity)?;
-            if let Some(profile) = &profile {
-                notarize(&bundle.path, &identity, profile)?;
+            sign(&bundle.path, &signing.identity, None)?;
+            if let Some(profile) = &signing.profile {
+                notarize(&bundle.path, &signing.identity, profile)?;
             }
         }
     }
@@ -457,7 +587,7 @@ fn layout(out: &Path, format: &str, info: &Info, library: &Path, release: bool) 
 }
 
 /// Escapes text for a property list.
-fn xml(text: &str) -> String {
+pub(crate) fn xml(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -511,7 +641,7 @@ fn plist(format: &str, info: &Info) -> String {
     )
 }
 
-/// Where Hermes was built: `$HERMES_BUILD` or `~/.superb/hermes/build`.
+/// Where Hermes is: `$HERMES_BUILD` or `~/.superb/hermes/build`.
 fn hermes_build() -> PathBuf {
     std::env::var_os("HERMES_BUILD").map_or_else(
         || {
@@ -565,7 +695,7 @@ fn drop_build_rpaths(binary: &Path) -> Result<()> {
         for old in left {
             let mut tool = Command::new("install_name_tool");
             tool.arg("-delete_rpath").arg(&old).arg(binary);
-            run_checked(&mut tool, "install_name_tool")?;
+            run_quiet(&mut tool, "install_name_tool")?;
         }
     }
     Err(format!(
@@ -639,7 +769,7 @@ pub fn hermes_beside(binary: &Path, frameworks: &[&Path], hermes: Hermes) -> Res
             let mut fix = Command::new("install_name_tool");
             fix.arg("-id").arg(format!("@rpath/{lib}"));
             fix.arg(&dst);
-            run_checked(&mut fix, "install_name_tool")?;
+            run_quiet(&mut fix, "install_name_tool")?;
         }
         if hermes == Hermes::Lean {
             tool.arg("-change")
@@ -651,19 +781,47 @@ pub fn hermes_beside(binary: &Path, frameworks: &[&Path], hermes: Hermes) -> Res
         }
     }
     tool.arg(binary);
-    run_checked(&mut tool, "install_name_tool")
+    run_quiet(&mut tool, "install_name_tool")
+}
+
+/// How to sign, from the options or the environment.
+#[cfg(target_os = "macos")]
+pub(crate) struct Signing {
+    /// A Developer ID, or `-` for ad hoc.
+    pub(crate) identity: String,
+    /// The notarytool keychain profile, to notarize.
+    pub(crate) profile: Option<String>,
+}
+
+#[cfg(target_os = "macos")]
+impl From<&Options> for Signing {
+    fn from(opts: &Options) -> Self {
+        let pick = |option: &str, var: &str| {
+            opts.value(option)
+                .map(String::from)
+                .or_else(|| std::env::var(var).ok())
+        };
+        Self {
+            identity: pick("--sign", "SUPERB_SIGN_IDENTITY").unwrap_or_else(|| "-".into()),
+            profile: pick("--notarize", "SUPERB_NOTARY_PROFILE"),
+        }
+    }
 }
 
 /// Signs a bundle's libraries, then the bundle: ad hoc with `-`, else with
 /// a Developer ID, the hardened runtime and a secure timestamp (what
-/// notarization asks for).
+/// notarization asks for). `entitlements` are what the hardened runtime
+/// lets an app do; a plugin has none, its host's apply.
 #[cfg(target_os = "macos")]
-fn sign(bundle: &Path, identity: &str) -> Result<()> {
+pub(crate) fn sign(bundle: &Path, identity: &str, entitlements: Option<&Path>) -> Result<()> {
     let codesign = |path: &Path| {
         let mut c = Command::new("codesign");
         c.args(["--force", "--sign", identity]);
         if identity != "-" {
             c.args(["--timestamp", "--options", "runtime"]);
+        }
+        if let Some(file) = entitlements.filter(|_| path == bundle) {
+            c.arg("--entitlements").arg(file);
         }
         c.arg(path);
         run_quiet(&mut c, &format!("codesign {}", path.display()))
@@ -685,7 +843,7 @@ fn sign(bundle: &Path, identity: &str) -> Result<()> {
 
 /// Sends a bundle to Apple's notary service and staples the ticket.
 #[cfg(target_os = "macos")]
-fn notarize(bundle: &Path, identity: &str, profile: &str) -> Result<()> {
+pub(crate) fn notarize(bundle: &Path, identity: &str, profile: &str) -> Result<()> {
     if identity == "-" {
         return Err(
             "notarizing needs a Developer ID: pass --sign \"Developer ID Application: ...\"".into(),
@@ -786,12 +944,16 @@ pub fn install(made: &[Made]) -> Result<()> {
 /// whenever it changes. When the Rust changes it builds again, writes the
 /// parameter table and opens the window anew; a build that fails leaves
 /// the window as it was. Ends when the window is closed. With
-/// `--ableton`, [`dev_in_ableton`] instead.
+/// `--ableton`, [`dev_in_ableton`] instead; in an app's crate, [`dev_app`].
 pub fn dev(opts: &Options) -> Result<()> {
     if opts.flag("--ableton") {
         return dev_in_ableton(opts);
     }
     let krate = Crate::at(&opts.dir())?;
+    if krate.is_app() {
+        return dev_app(&krate);
+    }
+    krate.plugin()?;
     let ui = krate
         .ui()
         .ok_or("superb dev needs a React editor in ui/ (superb plugin new NAME makes one)")?;
@@ -800,7 +962,7 @@ pub fn dev(opts: &Options) -> Result<()> {
     // was never built does not compile. The watcher is up before the
     // parameter table is written, so it picks up a new one.
     build_ui(&ui)?;
-    let _watch = Killed(watch_ui(&ui)?);
+    let _watch = watch(Command::new("bun").args(["run", "dev"]).current_dir(&ui))?;
     let mut program = build_dev(&krate, &ui)?;
     let js = ui.join("dist/editor.js").canonicalize()?;
     let mut window = open_dev(&krate, &program, &js)?;
@@ -848,6 +1010,71 @@ pub fn dev(opts: &Options) -> Result<()> {
     }
 }
 
+/// `superb dev` in an app's crate: builds the screen, keeps rebuilding it
+/// as files in `ui/` change (a debug build of the app reloads it), and runs
+/// the app. The window may hold work, so nothing here closes it: after a
+/// Rust change the new build opens once the person closes the old one, and
+/// what the app does after `App::run`, such as saving, is done by then.
+/// Ends when the window is closed with no change waiting.
+fn dev_app(krate: &Crate) -> Result<()> {
+    let name = krate.program()?;
+    let ui = krate
+        .ui()
+        .ok_or("superb dev needs a React screen in ui/ (superb app new NAME makes one)")?;
+    let mut stamp = rust_stamp(krate.dir());
+    // The screen first: `app_js!` reads it while the program compiles.
+    build_app_ui(&ui)?;
+    let _watch = watch(&mut app_screen(&ui, "dev")?)?;
+    let build = || krate.product(Product::Program(&name), false, false);
+    let open = |program: &Path| -> Result<std::process::Child> {
+        with_hermes(Command::new(program).current_dir(krate.dir()))?
+            .spawn()
+            .map_err(|e| format!("{}: {e}", program.display()).into())
+    };
+    let mut window = open(&build()?)?;
+    println!("Saving a file in ui/ reloads the screen. Close the window to stop.");
+    let mut changed = false;
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if let Some(status) = window.try_wait()? {
+            if !changed {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("{name} failed").into())
+                };
+            }
+            // Again: Windows does not let a running program be replaced,
+            // and the build made while it ran may have failed.
+            let program = loop {
+                stamp = rust_stamp(krate.dir());
+                match build() {
+                    Ok(program) => break program,
+                    Err(e) => eprintln!("superb dev: {e}; save a change to try again"),
+                }
+                while rust_stamp(krate.dir()) == stamp {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            };
+            changed = false;
+            window = open(&program)?;
+            continue;
+        }
+        let now = rust_stamp(krate.dir());
+        if now == stamp {
+            continue;
+        }
+        // Taken before building: a save while it builds builds once more.
+        stamp = now;
+        changed = true;
+        println!("The Rust changed: building");
+        match build() {
+            Ok(_) => println!("Built. Close the window, and it opens again with the change."),
+            Err(e) => eprintln!("superb dev: {e}; the window still runs the last build"),
+        }
+    }
+}
+
 /// Builds the plugin and its `dev` example, and writes `params.gen.ts`
 /// from the plugin. Returns the example's program.
 fn build_dev(krate: &Crate, ui: &Path) -> Result<PathBuf> {
@@ -890,9 +1117,9 @@ fn built_example(messages: &str, name: &str) -> Option<PathBuf> {
         .executable
 }
 
-/// Runs the `dev` example's window, drawing the editor built at `js`.
-fn open_dev(krate: &Crate, program: &Path, js: &Path) -> Result<Killed> {
-    // The dev window links Hermes from where `superb setup` built it.
+/// Tells a program where Hermes is: it is started here, not by `cargo
+/// run`, so nothing else does. `superb setup` put it there.
+fn with_hermes(program: &mut Command) -> Result<&mut Command> {
     let build = hermes_build();
     let var = if cfg!(target_os = "macos") {
         "DYLD_FALLBACK_LIBRARY_PATH"
@@ -905,26 +1132,29 @@ fn open_dev(krate: &Crate, program: &Path, js: &Path) -> Result<Killed> {
     if let Some(old) = std::env::var_os(var) {
         paths.extend(std::env::split_paths(&old));
     }
-    Command::new(program)
-        .current_dir(krate.dir())
-        .env("SUPERB_EDITOR_JS", js)
-        .env(var, std::env::join_paths(paths)?)
+    Ok(program.env(var, std::env::join_paths(paths)?))
+}
+
+/// Runs the `dev` example's window, drawing the editor built at `js`.
+fn open_dev(krate: &Crate, program: &Path, js: &Path) -> Result<Killed> {
+    let mut window = Command::new(program);
+    window.current_dir(krate.dir()).env("SUPERB_EDITOR_JS", js);
+    with_hermes(&mut window)?
         .spawn()
         .map(Killed)
         .map_err(|e| format!("{}: {e}", program.display()).into())
 }
 
-/// `bun run dev` in `ui/`: rebuilds `ui/dist/editor.js` on every save. It
+/// Starts what rebuilds a screen on every save (`bun run dev` in `ui/`). It
 /// reads a pipe from here and stops when that closes, so it never outlives
 /// this process.
-fn watch_ui(ui: &Path) -> Result<std::process::Child> {
-    Command::new("bun")
-        .args(["run", "dev"])
-        .current_dir(ui)
+fn watch(rebuilds: &mut Command) -> Result<Killed> {
+    rebuilds
         .env("SUPERB_DEV_PIPE", "1")
         .stdin(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("bun run dev: {e}").into())
+        .map(Killed)
+        .map_err(|e| format!("bun: {e}").into())
 }
 
 /// Ableton Live's bundle id, the same for every edition and version.
@@ -932,10 +1162,10 @@ const LIVE: &str = "com.ableton.live";
 
 /// `superb dev --ableton`: builds a debug plugin, installs it into this
 /// user's plugin folders and opens Ableton Live, then keeps the editor
-/// rebuilding as files in `ui/` change. A debug build's editor runs from
-/// `ui/dist/editor.js` on disk and reloads it, inside Live too. When the
-/// Rust changes, it builds and installs again; Live keeps the build it
-/// loaded until the plugin is added to a track again. Runs until stopped.
+/// rebuilding as files in `ui/` change, until stopped. A debug build's
+/// editor runs from `ui/dist/editor.js` on disk and reloads it, inside Live
+/// too. A Rust change needs Live quit and the command run again: Live keeps
+/// the first build it loaded until it quits.
 fn dev_in_ableton(opts: &Options) -> Result<()> {
     if !cfg!(target_os = "macos") {
         return Err(
@@ -965,44 +1195,21 @@ fn dev_in_ableton(opts: &Options) -> Result<()> {
         .into());
     }
     if running {
-        println!(
-            "Live was already open: Settings > Plug-Ins > Rescan finds {name}, and a copy \
-             already on a track keeps its old build until you add it again."
-        );
+        println!("Live was already open: quit and reopen it to be sure it runs this build.");
     } else {
         println!("Opening Live: add {name} from Plug-Ins > {vendor} to a track.");
     }
+    println!("After a Rust change, quit Live and run this command again.");
 
-    let _watch = match krate.ui() {
-        Some(ui) => {
-            println!("Saving a file in ui/ reloads the editor inside Live.");
-            Some(Killed(watch_ui(&ui)?))
-        }
-        None => None,
+    let Some(ui) = krate.ui() else {
+        return Ok(());
     };
-    println!("Changing the Rust builds and installs {name} again. Ctrl-C stops.");
-    let mut stamp = rust_stamp(krate.dir());
-    loop {
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        let now = rust_stamp(krate.dir());
-        if now == stamp {
-            continue;
-        }
-        // Taken before building: a save while it builds builds once more.
-        stamp = now;
-        println!("The Rust changed: building {name} again");
-        // In a process of its own: this one has the first build loaded, and
-        // macOS would check that again instead of the new one.
-        let mut again = Command::new(std::env::current_exe()?);
-        again.arg("install").args(debug.args_without("--ableton"));
-        match run_checked(&mut again, "building the plugin") {
-            Ok(()) => println!(
-                "{name} is installed. Live keeps the build it loaded: remove {name} from \
-                 the track and add it again (or reopen Live)."
-            ),
-            Err(e) => eprintln!("superb dev: {e}"),
-        }
-    }
+    println!("Saving a file in ui/ reloads the editor inside Live. Ctrl-C stops.");
+    let mut watch = watch(Command::new("bun").args(["run", "dev"]).current_dir(&ui))?;
+    // Held here: waiting on a child closes its input, which stops this one.
+    let _pipe = watch.0.stdin.take();
+    let status = watch.0.wait()?;
+    Err(format!("bun run dev stopped ({status})").into())
 }
 
 /// A child process stopped when this is dropped.

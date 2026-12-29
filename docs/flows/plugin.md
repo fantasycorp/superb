@@ -1,6 +1,9 @@
 # plugin
 
-Find the plugins on this machine, and work the ones on your tracks. CLAP, and VST3 effects with the `vst3` feature.
+Use other people's plugins in your DAW: find them, put them on tracks, set their parameters, open their windows.
+
+CLAP works by default; add the `vst3` feature for VST3. To write a plugin of
+your own, see [Plugins](../plugins/index.md).
 
 ## Example
 
@@ -49,65 +52,102 @@ fn main() -> Result<()> {
 }
 ```
 
+## An instrument plugin
+
+An effect is an insert. An instrument goes on a MIDI track and plays its
+notes:
+
+```rust,no_run
+use superb::prelude::*;
+use superb::primitives::session::PluginRef;
+use superb::sequence;
+
+fn main() -> Result<()> {
+    let mut session = session::new()?;
+    let keys = track::add(&mut session, "Keys", TrackKind::Midi)?;
+
+    let found = plugin::scan(None)?;
+    let Some(synth) = found.iter().find(|p| p.is_instrument()) else {
+        println!("no instrument is installed");
+        return Ok(());
+    };
+    track::instrument(&mut session, keys, Instrument::Plugin(PluginRef::from(synth)))?;
+    clip::add(&mut session, keys, sequence::notes("C4+E4+G4 - - -", 1.0)?, TimePosition::ZERO)?;
+
+    // Its parameters are read and set with the track, not an insert.
+    for p in track::instrument_plugin_params(&mut session, keys)? {
+        println!("{}  {}  {}..{}", p.id, p.name, p.min, p.max);
+    }
+    Ok(())
+}
+```
+
+## Open a plugin's window
+
+For VST3 plugins. Your UI makes a window and hands over its native handle:
+
+```rust,ignore
+use superb::primitives::plugins::EditorParent;
+
+if plugin::has_editor(&mut session, reverb)? {
+    let mut editor = plugin::create_editor(&mut session, reverb)?;
+    let (width, height) = editor.size();
+    // Make a window that size in your UI toolkit, then:
+    editor.attach(EditorParent::ns_view(view))?;   // an NSView; EditorParent::hwnd on Windows
+    // Before you close the window:
+    editor.detach();
+}
+```
+
+Then call `plugin::changes` on your UI's timer, so a knob turned in that
+window reaches the session.
+
 ## Verbs
 
 | verb | does | undo |
 |---|---|---|
-| `scan(Option<&Progress>) -> Vec<PluginDescriptor>` | every CLAP plugin installed, and those under `CLAP_PATH`; with the `vst3` feature also every VST3 plugin, and those under `VST3_PATH`; a `Progress` counts bundles and can cancel | |
+| `scan(Option<&Progress>) -> Vec<PluginDescriptor>` | every plugin installed, plus those under `CLAP_PATH` and `VST3_PATH`; a `Progress` counts them and can cancel | |
 | `insert::add(session, track, Effect::Plugin(PluginRef::from(&descriptor)))` | loads the plugin and puts it on the track | one |
+| `insert::remove`, `move_to`, `bypass` | as for any insert | one, one, state |
 | `params(session, insert) -> Vec<ParamInfo>` | id, name, range and default of each parameter | |
 | `param(session, insert, id, value)` | heard at the plugin's next block | drag |
 | `value(session, insert, id) -> f64` | read from the plugin, now | |
-| `changes(session, insert) -> Vec<PluginChange>` | what the plugin changed itself since last asked: `Touched`, `Value`, `Released` | drag, per value |
-| `missing(session) -> Vec<(InsertId, SuperbError)>` | the plugin inserts that could not be loaded, and why | |
-| `processor::<P>() -> PluginRef` | a processor you wrote with `superb::dsp` (`Fx<MyEffect>`, `Poly<MyVoice, N>`) as a plugin, no bundle: put it on a track with `insert::add(.., r.into())` or `track::instrument` | |
-| `insert::remove`, `move_to`, `bypass` | as for any insert | one, one, state |
+| `changes(session, insert) -> Vec<PluginChange>` | what the plugin changed itself since you last asked: `Touched`, `Value`, `Released` | drag, per value |
+| `service(session) -> Vec<Serviced>` | does what plugins ask for: reloads one whose channels, latency or parameters changed | one, for values |
+| `has_editor(session, insert) -> bool`, `create_editor(session, insert)` | the plugin's own window | |
+| `missing(session) -> Vec<(InsertId, SuperbError)>` | plugins that could not be loaded, and why | |
+| `processor::<P>() -> PluginRef` | a sound you wrote with `superb::dsp`, as a plugin with no bundle ([Sound](../plugins/sound.md#use-it-in-a-session)) | |
 
 Every signature, argument, error and undo step: [plugin reference](plugin.ref.md).
 
 ## Notes
 
-* A processor from `plugin::processor` is stored by its `Info::id`. A
-  saved session that uses it opens with it in a program that called
-  `plugin::processor` for that type first; anywhere else its insert is
-  silent and listed by `missing`, like a plugin not on disk.
+### On your UI's timer
 
-* A plugin is loaded once, when its insert is added or at the first
-  rebuild after `session::open`. Every later rebuild of the mixer hands
-  the running instance to the new mixer between two blocks, so its state
-  and its tails carry on and nothing is loaded again.
-* `session::save` asks each plugin for its state and writes it to a file
-  of its own, `plugins/<insert id>.state` (`Layout::plugin_state`), not
-  into `memory.json`: the bytes are the plugin's, and can be large.
-  `insert::remove` and archiving a track take the state too before the
-  plugin is let go, so undo and `track::restore` bring it back as it was.
-  The file of an insert that is gone is deleted at the next save.
-* A control drawn for a plugin has two directions. `param` sets, and
-  `changes` says what the plugin did itself: a knob turned in its own
-  view. Ask for `changes` on the UI's timer. A value
-  it reports is taken into the memory as `param` would put it, so it is
-  saved, and undo sends the plugin back to the value before.
-* The state file holds the plugin at one moment. Parameter values in the
-  memory are applied on top of it when the plugin is loaded, and
-  automation, when it is built, is applied on top of both. A change can
-  already be placed on a frame inside a block (`ParamChange::at`), which
-  is what automation will use.
-* A plugin that cannot be loaded when a session is opened does not stop
-  the session: its insert is kept, saved as it was, left out of the mixer
-  and listed by `missing`. `insert::add` of a plugin that cannot be
-  loaded is refused.
-* `export::bounce` and `export::stems` run a second instance of each
-  plugin, brought to the state the running one has, so a bounce does not
-  disturb what is playing.
-* An insert needs as many input and output channels as the session
-  (stereo). An instrument is a MIDI track's source instead
-  (`track::instrument` with `Instrument::Plugin`): it needs as many
-  outputs as the session has channels, and gets silence on any input.
-* `service` acts on what plugins ask for: a reload (channels, latency or
-  parameter list changed; VST3 `restartComponent`, CLAP `request_restart`
-  or `params.rescan`) loads a new instance from the saved state; values
-  the plugin moved itself go into the memory as one undo step. Call it
-  regularly (each UI frame).
-* To host another format, or load from somewhere else, replace
-  `session.plugin_loader`: a function from a `PluginRef` to a
-  `Box<dyn PluginInstance>`.
+- Call `service` for the session, and `changes` for each plugin whose
+  controls are on screen. A value a plugin reports goes into the session,
+  so it is saved and can be undone.
+
+### Loading and saving
+
+- A plugin is loaded once and keeps running while the mixer is rebuilt
+  around it, so its tails and its state carry on.
+- `session::save` writes each plugin's state to a file of its own,
+  `plugins/<insert id>.state`. Undo, and restoring a track, bring a plugin
+  back as it was.
+- A plugin missing from this machine does not stop a session from opening.
+  Its insert is kept, silent, and listed by `missing`. Adding one that
+  cannot be loaded is an error.
+- A processor from `plugin::processor` is saved by its `Info::id`. The
+  program that opens the session must have called `plugin::processor` for
+  that type first.
+- A bounce runs a second copy of each plugin in the same state, so it does
+  not disturb what is playing.
+
+### Limits
+
+- An effect needs as many inputs and outputs as the session (stereo). An
+  instrument needs as many outputs.
+- Side chains and extra outputs are not connected yet.
+- To load plugins from somewhere else, or host another format, replace
+  `session.plugin_loader`.

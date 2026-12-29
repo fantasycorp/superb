@@ -1,19 +1,21 @@
 //! `superb` (also `cargo superb`): everything between a plugin crate and
-//! a plugin a DAW loads. The `superb` and `cargo-superb` binaries are this
-//! library's [`main`].
+//! a plugin a DAW loads, and between a program and an app to give away.
+//! The `superb` and `cargo-superb` binaries are this library's [`main`].
 //!
 //! ```text
 //! superb plugin new "My Drive"                 a plugin crate with a React editor
 //!                   [--instrument | --note-effect]
-//! superb bundle [DIR]                         build, bundle, sign, check
+//! superb app new "My DAW"                     a DAW with a React screen
+//! superb bundle [DIR]                         build, bundle, sign, check a plugin or an app
 //! superb install [DIR]                        ... and copy into the plugin folders
 //! superb validate [BUNDLE...]                 load and play, then any validators on PATH
-//! superb dev [DIR] [--ableton]                the editor in a window (or in Live), reloading on save
-//! superb setup                                build Hermes for React editors (once)
+//! superb dev [DIR] [--ableton]                the editor (or the app) in a window, reloading on save
+//! superb setup                                get Hermes for React editors (once)
 //! ```
 //!
 //! Run `superb help` for the options.
 
+mod app;
 mod bundle;
 mod check;
 mod new;
@@ -26,16 +28,18 @@ type Error = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, Error>;
 
 const HELP: &str = "\
-superb: build, bundle, sign and check Superb plugins (cargo superb works too)
+superb: build, bundle, sign and check Superb plugins and apps (cargo superb works too)
 
 USAGE
   superb plugin new NAME [--instrument | --note-effect] [--vendor NAME]
                     [--superb-path PATH]
+  superb app new NAME [--superb-path PATH]
   superb bundle [DIR] [OPTIONS]
   superb install [DIR] [OPTIONS]
   superb validate BUNDLE...
   superb dev [DIR] [--ableton]
-  superb setup [--force]
+  superb setup [--from-source] [--force]
+  superb --version
 
 BUNDLE AND INSTALL OPTIONS
   --debug              a debug build (release by default)
@@ -49,26 +53,45 @@ BUNDLE AND INSTALL OPTIONS
                        build folder, usually <DIR>/target/bundles)
   --no-check           skip loading each bundle back and playing it
 
+  In a program's crate, one that opens a window with superb::ui::app,
+  superb bundle packs an app instead (macOS): NAME.app, with everything it
+  needs inside. The options are the same, without --format. Its name, id
+  and icon go in Cargo.toml:
+    [package.metadata.superb]
+    name = \"My DAW\"
+    id = \"com.you.my-daw\"
+    icon = \"icon.png\"   (square, 1024 by 1024, or an .icns)
+
 DEV
   superb dev opens the editor in a window of its own, with a test signal
   through the plugin, and reloads it whenever a file in ui/ changes. A
   Rust change builds the plugin again, writes params.gen.ts from its
   PARAMS and opens the window anew.
+  In an app's crate it opens the app, and a file saved in ui/ reloads its
+  screen. After a Rust change, close the window: it opens again with it.
   --ableton            macOS: install a debug build into the plugin folders
                        and open Ableton Live instead. Saving a file in ui/
-                       reloads the editor inside Live; a Rust change is
-                       built and installed again, and Live picks it up once
-                       the plugin is added to a track again.
+                       reloads the editor inside Live. After a Rust change,
+                       quit Live and run it again.
 
-PLUGIN NEW OPTIONS
-  --instrument         a synth that plays MIDI notes (default: an effect)
-  --note-effect        notes in, notes out: an arpeggiator to start from
-  --vendor NAME        the maker name DAWs show and group the plugin under
+SETUP
+  superb setup puts Hermes, the JavaScript engine React editors run on, in
+  ~/.superb/hermes, once per machine. On macOS it downloads it ready-made;
+  elsewhere it builds it, which needs git, cmake and ninja.
+  --from-source        build it on macOS too
+  --force              do it again even if it is already there
+
+PLUGIN NEW AND APP NEW OPTIONS
+  --instrument         plugin: a synth that plays MIDI notes (default: an
+                       effect)
+  --note-effect        plugin: notes in, notes out: an arpeggiator to start
+                       from
+  --vendor NAME        plugin: the maker name DAWs show and group the plugin under
                        (default: \"Your Company\"; change it before shipping)
   --superb-path PATH   use a local checkout of Superb instead of the release
                        on crates.io (for working on Superb itself)
 
-DIR is a plugin crate (default: the current folder). A crate with a ui/
+DIR is the crate (default: the current folder). A crate with a ui/
 folder holding a package.json gets its React editor built first.
 ";
 
@@ -103,14 +126,22 @@ fn run(args: Vec<String>) -> Result<()> {
     };
     if command == "plugin" {
         return match rest.split_first() {
-            Some((sub, rest)) if sub == "new" => new::run(&Options::parse(rest)?),
+            Some((sub, rest)) if sub == "new" => new::plugin(&Options::parse(rest)?),
             _ => Err("superb plugin new NAME makes a plugin; see superb help".into()),
+        };
+    }
+    if command == "app" {
+        return match rest.split_first() {
+            Some((sub, rest)) if sub == "new" => new::app(&Options::parse(rest)?),
+            _ => Err("superb app new NAME makes an app; see superb help".into()),
         };
     }
     let opts = Options::parse(rest)?;
     match command.as_str() {
-        "new" => Err("it is superb plugin new NAME now".into()),
-        "bundle" => bundle::run(&opts).map(|_| ()),
+        "new" => {
+            Err("superb plugin new NAME makes a plugin, and superb app new NAME an app".into())
+        }
+        "bundle" => bundle::bundle(&opts),
         "install" => {
             let made = bundle::run(&opts)?;
             bundle::install(&made)
@@ -132,9 +163,13 @@ fn run(args: Vec<String>) -> Result<()> {
             Ok(())
         }
         "dev" => bundle::dev(&opts),
-        "setup" => setup(opts.flag("--force")),
+        "setup" => setup(rest),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
+            Ok(())
+        }
+        "version" | "--version" | "-V" => {
+            println!("superb {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         other => Err(format!("no command '{other}'; see superb help").into()),
@@ -198,17 +233,7 @@ impl Options {
         opts
     }
 
-    /// The options as a command line again, without `flag`.
-    pub(crate) fn args_without(&self, flag: &str) -> Vec<String> {
-        let mut args = self.positional.clone();
-        args.extend(self.flags.iter().filter(|f| *f != flag).cloned());
-        for (name, value) in &self.values {
-            args.push(format!("{name}={value}"));
-        }
-        args
-    }
-
-    /// The plugin crate: the first positional argument, or here.
+    /// The crate: the first positional argument, or here.
     pub(crate) fn dir(&self) -> PathBuf {
         self.positional
             .first()
@@ -216,16 +241,13 @@ impl Options {
     }
 }
 
-/// Builds Hermes (the JavaScript engine React editors run on) into
-/// `~/.superb/hermes`.
-fn setup(force: bool) -> Result<()> {
+/// Puts Hermes (the JavaScript engine React editors run on) into
+/// `~/.superb/hermes`: hermes.sh, which reads the options in `args`.
+fn setup(args: &[String]) -> Result<()> {
     let mut sh = Command::new("sh");
     sh.arg("-c").arg(include_str!("hermes.sh")).arg("hermes.sh");
-    if force {
-        sh.arg("--force");
-    }
-    if !sh.status()?.success() {
-        return Err("building Hermes failed".into());
+    if !sh.args(args).status()?.success() {
+        return Err("Hermes is not set up".into());
     }
     Ok(())
 }
@@ -242,7 +264,8 @@ pub(crate) fn run_checked(command: &mut Command, what: &str) -> Result<()> {
 }
 
 /// Runs `command` with its output held back, and shows it only when the
-/// command fails. Only signing uses it, on macOS.
+/// command fails: Apple's tools warn about signatures that are about to be
+/// made again. Only macOS needs it.
 #[cfg(target_os = "macos")]
 pub(crate) fn run_quiet(command: &mut Command, what: &str) -> Result<()> {
     let out = command
@@ -270,6 +293,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn asking_for_the_version_or_help_is_not_an_error() {
+        for ask in ["--version", "-V", "version", "--help", "-h", "help"] {
+            assert!(run(vec![ask.into()]).is_ok(), "{ask}");
+        }
+        assert!(run(vec!["nope".into()]).is_err());
+    }
+
+    #[test]
     fn options_split_into_positional_flags_and_values() {
         let args: Vec<String> = ["plug", "--debug", "--format", "vst3,clap", "--sign=Dev"]
             .iter()
@@ -281,12 +312,5 @@ mod tests {
         assert_eq!(opts.value("--format"), Some("vst3,clap"));
         assert_eq!(opts.value("--sign"), Some("Dev"));
         assert!(Options::parse(&["--out".to_string()]).is_err());
-
-        let again = opts.args_without("--debug");
-        assert_eq!(again, ["plug", "--format=vst3,clap", "--sign=Dev"]);
-        let again = Options::parse(&again).unwrap();
-        assert_eq!(again.dir(), opts.dir());
-        assert_eq!(again.value("--sign"), Some("Dev"));
-        assert!(!again.flag("--debug"));
     }
 }

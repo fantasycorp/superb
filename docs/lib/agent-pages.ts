@@ -1,13 +1,21 @@
 import { source } from '@/lib/source';
 
 /**
- * Pages an agent should read, in reading order: the task index, each flow's
- * page (a whole program) followed by its generated reference, the rules, the
- * words, the primitive contracts, what is not built, then every example
- * program in full.
+ * Pages an agent should read, in reading order: the overview, the first
+ * programs, the task index, making plugins, the command line, each flow's
+ * page (a whole program) followed by its generated reference, React screens,
+ * the rules, the words, the primitive contracts, what is not built, then
+ * every example program in full.
  */
 const ORDER = [
+  '',
   'quick-start',
+  'tasks',
+  'plugins',
+  'plugins/sound',
+  'plugins/editor',
+  'plugins/ship',
+  'cli',
   'flows',
   'flows/session',
   'flows/session.ref',
@@ -36,11 +44,11 @@ const ORDER = [
   'flows/devices',
   'flows/devices.ref',
   'react',
-  'react/theming',
-  'react/styling',
+  'react/run',
   'react/components',
   'react/hooks',
-  'react/plugins',
+  'react/styling',
+  'react/theming',
   'architecture',
   'terminology',
   'primitives',

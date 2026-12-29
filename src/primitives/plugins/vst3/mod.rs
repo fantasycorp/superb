@@ -1,4 +1,4 @@
-//! VST3 hosting: audio effects, behind the `vst3` feature.
+//! VST3 hosting: effects, instruments and their windows, behind the `vst3` feature.
 //!
 //! With the feature, `Vst3Module` loads a `.vst3` bundle (the layout of
 //! the platform: `Contents/MacOS`, `Contents/<arch>-win` or
@@ -10,12 +10,11 @@
 //! id as 32 hex digits, which [`PluginDescriptor::id`](super::PluginDescriptor::id) and a session's
 //! `PluginRef::id` hold.
 //!
-//! What is hosted: the main audio input and output bus of an effect, note
-//! events on its first event bus, sample-accurate parameter changes,
-//! transport, latency, and state (the processor's and the controller's,
-//! with `setComponentState` after a load). Not yet: instruments as track
-//! sources, editors, side chains and other extra buses, and acting on
-//! `restartComponent` (`Vst3Plugin::take_restart_flags` records it).
+//! What is hosted: the main audio input and output bus, note events on the
+//! first event bus, sample-accurate parameter changes, transport, latency,
+//! the plugin's own window, and state (the processor's and the
+//! controller's, with `setComponentState` after a load). Not yet: side
+//! chains and other extra buses.
 //!
 //! **Parameters are in plain units**, the plugin's own (dB, ms, Hz):
 //! [`ParamInfo`](super::ParamInfo) ranges, values read and values set are

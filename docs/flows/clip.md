@@ -1,6 +1,6 @@
 # clip
 
-Clips: audio or MIDI on a track. Add, move, split, trim, fade, mute, archive; notes in a MIDI clip.
+Clips: audio or notes on a track. Add, move, split, trim, fade, and edit notes.
 
 ## Example
 
@@ -51,7 +51,7 @@ fn main() -> Result<()> {
 
 | verb | does | undo |
 |---|---|---|
-| `add(session, track, content, at) -> ClipId` | `content`: an audio key (`&str`, `String`, path) or `Vec<MidiNote>`; `at` (here and below): a `TimePosition`, a `BeatPosition`, a `Bbt` or `At::bar(n)`, through the tempo map | one |
+| `add(session, track, content, at) -> ClipId` | `content`: samples, an imported file or notes ([below](#what-a-clip-plays)); `at`, here and below: a `TimePosition`, a `BeatPosition`, a `Bbt` or `At::bar(n)` | one |
 | `move_to(session, clip, track, at)` | to a position, on its own track or another | drag |
 | `split(session, clip, at) -> ClipId` | the left keeps the id, the right comes back | one |
 | `trim(session, clip, start, end)` | move the edges; what is underneath stays put | drag |

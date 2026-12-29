@@ -1,12 +1,11 @@
 # @fantasycorp/superb
 
-React components, hooks, Tailwind utility styling, and shadcn-extended theming
-for [Superb](https://github.com/fantasycorp/superb/blob/main/README.md) DAWs and audio plugins, rendered natively by
-`superb::ui`, the `ui` feature of the `superb` crate (Hermes + Taffy + Parley + Vello + baseview).
+React components for DAWs and audio plugins made with
+[Superb](https://github.com/fantasycorp/superb/blob/main/README.md): transport, timeline, mixer, knobs and meters,
+styled with Tailwind.
 
-Superb's Rust SDK stays 100% usable on its own without any UI. `@fantasycorp/superb`
-is an optional UI layer connected through the off-by-default `bridge` feature
-(`superb::bridge::attach`).
+The same screen runs in a native window, in a plugin, in a Tauri app and in
+a browser.
 
 ## Install
 
@@ -16,17 +15,19 @@ bun add @fantasycorp/superb react
 
 The package ships TypeScript source and its `superb-editor` bundler runs
 on [Bun](https://bun.sh), so build with Bun (or a bundler that compiles
-TypeScript). To make a plugin, start from the Rust side, which sets all
-of this up:
+TypeScript). To make a plugin or an app, start from the Rust side, which
+sets all of this up:
 
 ```sh
 cargo install superb-cli
 superb setup                 # once per machine: the Hermes engine
 superb plugin new "My Drive" # a plugin crate with a React editor in ui/
-cd my-drive && superb dev    # the editor in a window, reloading on save
+superb app new "My DAW"      # or a DAW of your own, with its screen in ui/
+cd my-drive && superb dev    # opens either one, reloading on save
 ```
 
-See the [plugin guide](https://github.com/fantasycorp/superb/blob/main/docs/react/plugins.md).
+See [Plugins](https://github.com/fantasycorp/superb/blob/main/docs/plugins/index.md)
+and [Add a screen](https://github.com/fantasycorp/superb/blob/main/docs/quick-start.md#add-a-screen).
 
 ## Quick start
 
@@ -67,8 +68,8 @@ The same file runs natively (`superb-editor build app.tsx`, then
 app.tsx --web` and
 [`tauri-plugin-superb`](https://github.com/fantasycorp/superb/tree/main/crates/tauri-plugin-superb)),
 or in a browser (the same `--web` build, with `createRoot({ link })`).
-`createRoot` sees where it runs and connects itself. See the
-[quick start](https://github.com/fantasycorp/superb/blob/main/docs/react/index.md#quick-start).
+`createRoot` sees where it runs and connects itself. See
+[Where a screen runs](https://github.com/fantasycorp/superb/blob/main/docs/react/run.md).
 
 ## Theming & Tailwind `className`
 
@@ -98,11 +99,13 @@ bun run bundle:hermes   # builds /tmp/superb-react/app.js
 
 ## Documentation
 
-- [Overview & Quick Start](https://github.com/fantasycorp/superb/blob/main/docs/react/index.md)
-- [Theming & shadcn Tokens](https://github.com/fantasycorp/superb/blob/main/docs/react/theming.md)
-- [Styling with Tailwind](https://github.com/fantasycorp/superb/blob/main/docs/react/styling.md)
-- [Components Reference](https://github.com/fantasycorp/superb/blob/main/docs/react/components.md)
-- [Hooks, Gestures & Custom Controls](https://github.com/fantasycorp/superb/blob/main/docs/react/hooks.md)
+- [Overview](https://github.com/fantasycorp/superb/blob/main/docs/react/index.md)
+- [Where a screen runs](https://github.com/fantasycorp/superb/blob/main/docs/react/run.md): a window, Tauri, a browser
+- [Components](https://github.com/fantasycorp/superb/blob/main/docs/react/components.md)
+- [Hooks](https://github.com/fantasycorp/superb/blob/main/docs/react/hooks.md)
+- [Styling](https://github.com/fantasycorp/superb/blob/main/docs/react/styling.md)
+- [Theming](https://github.com/fantasycorp/superb/blob/main/docs/react/theming.md)
+- [A plugin's editor](https://github.com/fantasycorp/superb/blob/main/docs/plugins/editor.md)
 
 ## Browser (WASM + HTML `<canvas>`)
 

@@ -57,6 +57,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it is bypassed. It came back with the old values while the host and the
   editor showed the new ones.
 
+## [0.5.1] - 2026-12-28
+
+One command makes a DAW with a window, and one opens it. `superb`,
+`superb-cli` and `tauri-plugin-superb` are 0.5.1; only the `superb` command
+changed. `@fantasycorp/superb` stays at 0.2.0.
+
+To get it, run `cargo install superb-cli`.
+
+### Added
+
+- `superb app new "My DAW"` makes an app: a DAW with a React screen, whose
+  session is kept in `~/superb/My DAW`. It is ready for `superb dev` and
+  `superb bundle`.
+- `superb dev` opens an app, and reloads its screen when a file in `ui/`
+  is saved. After a Rust change it never closes the window, which may hold
+  work: close it, and the app opens again with the change.
+
+### Changed
+
+- `superb plugin new` refuses a name with a quote, backslash, brace or
+  angle bracket, which made a crate that did not compile.
+
+## [0.5.0] - 2026-12-27
+
+A program with a window can be given to people: `superb bundle` packs it as
+a Mac app. Loop works without choosing a range first. `superb`,
+`superb-cli` and `tauri-plugin-superb` are 0.5.0; `@fantasycorp/superb`
+stays at 0.2.0.
+
+To upgrade, set `superb` to `"0.5"` in `Cargo.toml` and run
+`cargo install superb-cli`. No code changes are needed.
+
+### Added
+
+- `superb bundle` packs a program with a window (`superb::ui::app`) as a
+  macOS app: `My DAW.app`, with Hermes inside, an icon, signed and, with
+  `--notarize`, notarized. Its name, id and icon go under
+  `[package.metadata.superb]` in `Cargo.toml`.
+- A `superb::ui::app` window has a menu bar on macOS: About, Hide, Quit,
+  Minimize and Close.
+
+### Changed
+
+- The documentation is reorganised around what you came to do: a quick
+  start with three programs, a guide to making plugins, a page for every
+  `superb` command, and a page on where a React screen runs. The task index
+  moved from `docs/quick-start.md` to `docs/tasks.md`.
+
+### Fixed
+
+- Quitting a `superb::ui::app` program on macOS closes its window, so
+  `App::run` returns and the session can be saved. Quitting from the Dock
+  ended the program on the spot.
+- `superb --version` prints the version; it was an error.
+- `transport::looping`, and the Loop button of a React screen, loop the
+  whole session when no loop range is set. They did nothing before, so the
+  `daw`, `react_window` and `tauri` examples played once and went silent. A
+  recording still runs past the end.
+
+## [0.4.2] - 2026-12-26
+
+Setting up for React editors on a Mac takes seconds, and plugins with one
+load on older Macs. `superb`, `superb-cli` and `tauri-plugin-superb` are
+0.4.2; `@fantasycorp/superb` stays at 0.2.0.
+
+### Fixed
+
+- Plugins with a React editor carry a Hermes that runs on macOS 11 and
+  later. `superb setup` built it for the macOS of the machine it ran on, so
+  such a plugin could fail to load on an older Mac. To ship the fixed one,
+  run `cargo install superb-cli`, `superb setup` and `superb bundle` again.
+
+### Changed
+
+- `superb setup` downloads Hermes ready-made on macOS, in seconds and
+  without Git, CMake or Ninja, and checks its SHA-256. Elsewhere, or when
+  the download is not there, it builds it as before; `--from-source` builds
+  it on macOS too.
+- `superb dev --ableton` no longer rebuilds the plugin when the Rust
+  changes. Live runs the first build it loaded until it quits, so the new
+  one was never picked up, and the advice to remove the plugin and add it
+  again was wrong. After a Rust change, quit Live and run the command
+  again. The editor still reloads inside Live on save, and `superb dev`
+  still rebuilds and reopens its own window.
+
+## [0.4.1] - 2026-12-25
+
+A fix for plugins and apps with a React editor. `superb`, `superb-cli` and
+`tauri-plugin-superb` are 0.4.1; `@fantasycorp/superb` stays at 0.2.0.
+
+### Fixed
+
+- `cargo test` and `cargo run` work in a plugin or app that uses the `ui`
+  feature. They stopped before running anything, with "Library not loaded:
+  @rpath/libhermesvm.dylib", unless the library path was set by hand.
+
 ## [0.4.0] - 2026-12-23
 
 One React app now runs in a native window, in Tauri and in a browser, and

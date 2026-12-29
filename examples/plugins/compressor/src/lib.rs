@@ -136,8 +136,6 @@ pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
 
 export_plugin!(BusCompressorPlugin, editor = editor);
 
-// The editor links Hermes, so running these needs it on the library path:
-// DYLD_FALLBACK_LIBRARY_PATH=~/.superb/hermes/build/lib:~/.superb/hermes/build/jsi
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,7 +7,8 @@ import { metaSchema, pageSchema } from 'fumadocs-core/source/schema';
 const docs = defineDocs({
   dir: 'content/docs',
   docs: {
-    schema: pageSchema,
+    // `source` is the file in the repository the page was made from.
+    schema: pageSchema.extend({ source: pageSchema.shape.description }),
     postprocess: {
       includeProcessedMarkdown: true,
     },

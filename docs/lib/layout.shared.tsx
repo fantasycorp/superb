@@ -9,6 +9,6 @@ export function baseOptions(): BaseLayoutProps {
     themeSwitch: {
       enabled: false,
     },
-    githubUrl: gitConfig.user ? `https://github.com/${gitConfig.user}/${gitConfig.repo}` : undefined,
+    githubUrl: `https://github.com/${gitConfig.user}/${gitConfig.repo}`,
   };
 }

@@ -34,10 +34,30 @@ fn hermes() {
         .include(format!("{build}/public"))
         .warnings(false)
         .compile("superb_hermes_shim");
-    for dir in ["lib", "jsi"] {
-        println!("cargo:rustc-link-search=native={build}/{dir}");
+    // Cargo hands `cargo test` and `cargo run` a build script's library folder
+    // only when it is inside `target/`, and an rpath set here reaches this
+    // crate's own programs, not those of a crate that depends on it. So the
+    // two libraries are copied into OUT_DIR and linked from there.
+    let out = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR");
+    let extension = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        "dylib"
+    } else {
+        "so"
+    };
+    for (dir, name) in [("lib", "hermesvm"), ("jsi", "jsi")] {
+        let file = format!("lib{name}.{extension}");
+        let built = format!("{build}/{dir}/{file}");
+        println!("cargo:rerun-if-changed={built}");
+        let copy = format!("{out}/{file}");
+        // A new file, never a write over the old one: macOS kills a program
+        // whose signed library changes under it.
+        let _ = std::fs::remove_file(&copy);
+        if let Err(e) = std::fs::copy(&built, &copy) {
+            panic!("feature ui: {built}: {e}. Run `superb setup` again");
+        }
         println!("cargo:rustc-link-arg=-Wl,-rpath,{build}/{dir}");
     }
+    println!("cargo:rustc-link-search=native={out}");
     // For tests that compile JavaScript with this build's hermesc.
     println!("cargo:rustc-env=SUPERB_HERMES_BUILD={build}");
     println!("cargo:rustc-link-lib=dylib=hermesvm");

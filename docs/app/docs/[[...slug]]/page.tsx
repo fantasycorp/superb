@@ -30,9 +30,7 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
         <ViewOptionsPopover
           markdownUrl={markdownUrl}
           githubUrl={
-            gitConfig.user
-              ? `https://github.com/${gitConfig.user}/${gitConfig.repo}/blob/${gitConfig.branch}/docs/${page.path}`
-              : undefined
+            `https://github.com/${gitConfig.user}/${gitConfig.repo}/blob/${gitConfig.branch}/${page.data.source}`
           }
         />
       </div>

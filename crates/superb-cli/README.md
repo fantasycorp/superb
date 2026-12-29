@@ -1,7 +1,7 @@
 # superb-cli
 
 The `superb` command: everything between writing a plugin and
-loading it in a DAW.
+loading it in a DAW, or a DAW of your own and giving it to people.
 
 ```sh
 cargo install superb-cli
@@ -14,10 +14,16 @@ superb bundle                  # VST3, Audio Unit and CLAP bundles
 superb install                 # copy them where DAWs look
 ```
 
-`bundle` builds the editor and the library, lays out one bundle per
-format, embeds Hermes, signs (`--sign`, `--notarize` for Developer ID
-and notarization), then loads each bundle back and plays a tone through
-it. `superb --help` lists every option.
+```sh
+superb app new "My DAW"        # an app: a DAW with a React screen
+cd my-daw
+superb dev                     # opens it, reloading the screen on save
+superb bundle                  # packs My DAW.app (macOS)
+```
+
+Every command and option:
+[Command line](https://github.com/fantasycorp/superb/blob/main/docs/cli.md), or `superb --help`. How to write a
+plugin: [Plugins](https://github.com/fantasycorp/superb/blob/main/docs/plugins/index.md).
 
 The package is `superb-cli`. It installs two commands that do the same
 thing: `superb`, and `cargo-superb`, which Cargo runs as `cargo superb`.
