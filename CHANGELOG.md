@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A bypassed Audio Unit instrument is silent and leaves no note hanging. A key
+  or sustain pedal let go during the bypass used to sound on after it, and the
+  output buffers were left as they were, with old samples in them. Bypass
+  now ends every note; a key held through it sounds again when next played.
+
 ## [0.6.0] - 2026-12-29
 
 Plugins can send notes, show their own meters, and be built from the parts

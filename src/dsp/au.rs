@@ -2056,14 +2056,15 @@ mod macos {
             (None, None)
         };
 
-        let events = &eng.events;
+        let events = &mut eng.events;
         let processor = &mut eng.processor;
         let notes = &mut eng.notes;
         let shared = &inst.shared;
         notes.start(frames);
-        if inst.note_output && eng.was_bypassed != eng.bypass {
-            // Going in, the plugin forgets its keys; either way what was
-            // sounding ends, as whoever started it will not end it.
+        if (inst.note_output || !inst.effect) && eng.was_bypassed != eng.bypass {
+            // Going in, the plugin forgets its keys, as it will not see them
+            // let go; either way the notes it sent end, as whoever started
+            // them will not end them.
             if eng.bypass {
                 shared.guard((), || processor.reset());
             }
@@ -2073,7 +2074,7 @@ mod macos {
         if eng.bypass {
             // Nothing is processed, but the parameters still move: the
             // plugin comes back with the values the host shows.
-            for event in events {
+            for event in events.iter() {
                 if let Event::Param { id, value, .. } = *event {
                     shared.guard((), || {
                         processor.set_param(id, value);
@@ -2082,8 +2083,26 @@ mod macos {
                     notes.send(*event);
                 }
             }
+            // So do an instrument's pedals, wheels and pressure: a sustain
+            // pedal that comes up now must not hold the notes played later.
+            // A block of no frames takes them in and renders nothing.
+            if !inst.effect && !inst.note_effect {
+                events.retain(|event| {
+                    matches!(
+                        event,
+                        Event::Controller { .. } | Event::PitchBend { .. } | Event::Pressure { .. }
+                    )
+                });
+                if !events.is_empty() {
+                    shared.guard((), || {
+                        let mut unheard = NoteOutput::default();
+                        processor.process_notes(&mut [&mut [], &mut []], events, &mut unheard);
+                    });
+                }
+            }
         }
-        if eng.bypass && inst.note_effect {
+        if eng.bypass && !inst.effect {
+            // No input to let through: silence.
             for plane in [p0, p1].into_iter().flatten() {
                 plane.fill(0.0);
             }
@@ -2629,6 +2648,7 @@ mod macos {
         use super::*;
         use crate::dsp::note_effect::fixture::Fifths;
         use crate::dsp::NoteFx;
+        use crate::primitives::realtime::assert_no_alloc;
 
         /// Reads a packet list back: the frame and bytes of each packet.
         unsafe extern "C" fn take_midi(
@@ -2673,6 +2693,14 @@ mod macos {
             );
         }
 
+        unsafe fn bypass<P: Processor>(raw: *mut c_void, on: u32) {
+            let on: *const u32 = &on;
+            assert_eq!(
+                au_set_property::<P>(raw, PROP_BYPASS_EFFECT, SCOPE_GLOBAL, 0, on.cast(), 4),
+                NO_ERR
+            );
+        }
+
         pub unsafe fn exercise_note_output() {
             type Unit = NoteFx<Fifths>;
             let raw = factory::<Unit>(ptr::null(), None);
@@ -2699,14 +2727,7 @@ mod macos {
                 callback: Some(take_midi),
                 user_data: user_data.cast(),
             };
-            let bypass = |on: u32| {
-                let id = PROP_BYPASS_EFFECT;
-                let on: *const u32 = &on;
-                assert_eq!(
-                    au_set_property::<Unit>(raw, id, SCOPE_GLOBAL, 0, on.cast(), 4),
-                    NO_ERR
-                );
-            };
+            let bypass = |on| bypass::<Unit>(raw, on);
             assert_eq!(
                 au_set_property::<Unit>(
                     raw,
@@ -2790,28 +2811,69 @@ mod macos {
 
         /// Renders 64 frames in stereo and returns the last one, on the left.
         unsafe fn render_last<P: Processor>(raw: *mut c_void) -> f32 {
+            // Not silence: what a host's buffers hold is anything.
+            let mut planes = [[9.0f32; 64]; 2];
+            render_into::<P>(raw, planes.each_mut().map(|plane| plane.as_mut_ptr()))
+        }
+
+        /// [`render_last`] into the buffers the unit lends.
+        unsafe fn render_last_lent<P: Processor>(raw: *mut c_void) -> f32 {
+            render_into::<P>(raw, [ptr::null_mut(); 2])
+        }
+
+        unsafe fn render_into<P: Processor>(raw: *mut c_void, planes: [*mut f32; 2]) -> f32 {
             #[repr(C)]
             struct Stereo {
                 number_buffers: u32,
                 buffers: [AudioBuffer; 2],
             }
-            let mut planes = [[0.0f32; 64]; 2];
-            let buffers = planes.each_mut().map(|plane| AudioBuffer {
-                number_channels: 1,
-                data_byte_size: size_of::<[f32; 64]>() as u32,
-                data: plane.as_mut_ptr().cast(),
-            });
             let mut list = Stereo {
                 number_buffers: 2,
-                buffers,
+                buffers: planes.map(|plane| AudioBuffer {
+                    number_channels: 1,
+                    data_byte_size: size_of::<[f32; 64]>() as u32,
+                    data: plane.cast(),
+                }),
             };
             let time: AudioTimeStamp = std::mem::zeroed();
             let data = (&mut list as *mut Stereo).cast();
-            assert_eq!(
-                au_render::<P>(raw, ptr::null_mut(), &time, 0, 64, data),
-                NO_ERR
-            );
-            planes[0][63]
+            let status =
+                assert_no_alloc(|| au_render::<P>(raw, ptr::null_mut(), &time, 0, 64, data));
+            assert_eq!(status, NO_ERR);
+            list.buffers[0].data.cast::<f32>().add(63).read()
+        }
+
+        /// Plays `before`, sends `during` while the instrument is bypassed
+        /// and `after` once it is not, each as status and two data bytes.
+        /// Returns the output of the four blocks: before, bypassed into the
+        /// host's buffers, bypassed into the unit's own, and after.
+        pub unsafe fn exercise_midi_while_bypassed<P: Processor + Default + 'static>(
+            before: &[[u32; 3]],
+            during: &[[u32; 3]],
+            after: &[[u32; 3]],
+        ) -> [f32; 4] {
+            let raw = factory::<P>(ptr::null(), None);
+            assert_eq!(au_open::<P>(raw, ptr::null_mut()), NO_ERR);
+            assert_eq!(au_initialize::<P>(raw), NO_ERR);
+            let send = |events: &[[u32; 3]]| {
+                for &[status, first, second] in events {
+                    assert_eq!(au_midi_event::<P>(raw, status, first, second, 0), NO_ERR);
+                }
+            };
+            send(before);
+            // Leaves the sound in the unit's own buffers too.
+            let heard = render_last_lent::<P>(raw);
+            bypass::<P>(raw, 1);
+            send(during);
+            let bypassed = render_last::<P>(raw);
+            let lent = render_last_lent::<P>(raw);
+            bypass::<P>(raw, 0);
+            send(after);
+            let last = render_last::<P>(raw);
+
+            assert_eq!(au_uninitialize::<P>(raw), NO_ERR);
+            assert_eq!(au_close::<P>(raw), NO_ERR);
+            [heard, bypassed, lent, last]
         }
 
         /// Turns the first parameter from 1 to a quarter while `P` is
@@ -2833,14 +2895,7 @@ mod macos {
                     NO_ERR
                 );
             }
-            let bypass = |on: u32| {
-                let id = PROP_BYPASS_EFFECT;
-                let on: *const u32 = &on;
-                assert_eq!(
-                    au_set_property::<P>(raw, id, SCOPE_GLOBAL, 0, on.cast(), 4),
-                    NO_ERR
-                );
-            };
+            let bypass = |on| bypass::<P>(raw, on);
             assert_eq!(au_initialize::<P>(raw), NO_ERR);
             assert_eq!(au_midi_event::<P>(raw, 0x90, 60, 127, 0), NO_ERR);
             let before = render_last::<P>(raw);
@@ -2853,6 +2908,8 @@ mod macos {
             );
             render_last::<P>(raw);
             bypass(0);
+            // The bypass ended the note.
+            assert_eq!(au_midi_event::<P>(raw, 0x90, 60, 127, 0), NO_ERR);
             let after = render_last::<P>(raw);
 
             assert_eq!(au_uninitialize::<P>(raw), NO_ERR);
@@ -3117,6 +3174,60 @@ mod tests {
         };
         // A voice plays at half its level.
         assert_eq!((effect, instrument), ((1.0, 0.25), (0.5, 0.125)));
+    }
+
+    /// Plays 0.5 for as long as its key, or the sustain pedal, is down.
+    #[cfg(target_os = "macos")]
+    #[derive(Default)]
+    struct Held;
+
+    #[cfg(target_os = "macos")]
+    impl crate::dsp::Voice for Held {
+        const PARAMS: &'static [crate::dsp::Param] = &[];
+        fn next(&mut self, note: &crate::dsp::Note, _: &crate::dsp::Params) -> Option<f32> {
+            note.held.then_some(1.0)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_key_let_go_while_bypassed_is_silent_after() {
+        use macos::test_helpers::exercise_midi_while_bypassed;
+        // SAFETY: the unit is driven as a host drives it.
+        let [before, _, _, after] = unsafe {
+            exercise_midi_while_bypassed::<crate::dsp::Poly<Held, 2>>(
+                &[[0x90, 60, 127]],
+                &[[0x80, 60, 0]],
+                &[],
+            )
+        };
+        assert_eq!((before, after), (0.5, 0.0));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_bypassed_instrument_is_silent() {
+        use macos::test_helpers::exercise_midi_while_bypassed;
+        // SAFETY: the unit is driven as a host drives it.
+        let [before, bypassed, lent, _] = unsafe {
+            exercise_midi_while_bypassed::<crate::dsp::Poly<Held, 2>>(&[[0x90, 60, 127]], &[], &[])
+        };
+        assert_eq!((before, bypassed, lent), (0.5, 0.0, 0.0));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_pedal_let_go_while_bypassed_holds_no_note_after() {
+        use macos::test_helpers::exercise_midi_while_bypassed;
+        // SAFETY: the unit is driven as a host drives it.
+        let [before, _, _, after] = unsafe {
+            exercise_midi_while_bypassed::<crate::dsp::Poly<Held, 2>>(
+                &[[0xB0, 64, 127], [0x90, 60, 127]],
+                &[[0xB0, 64, 0]],
+                &[[0x90, 62, 127], [0x80, 62, 0]],
+            )
+        };
+        assert_eq!((before, after), (0.5, 0.0));
     }
 
     #[cfg(target_os = "macos")]
