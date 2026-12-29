@@ -24,13 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own dynamics are rebuilt on them. `examples/plugins/compressor` is a
   plugin made from them.
 
-- `superb app new "My DAW"` makes an app: a DAW with a React screen, whose
-  session is kept in `~/superb/My DAW`. It is ready for `superb dev` and
-  `superb bundle`.
-- `superb dev` opens an app, and reloads its screen when a file in `ui/`
-  is saved. After a Rust change it never closes the window, which may hold
-  work: close it, and the app opens again with the change.
-
 ### Changed
 
 - Audio Units with a `Param::choice` or `Param::toggle` pass `auval`: they
@@ -40,6 +33,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The limiter holds a peak's full reduction until the peak is out; it used
   to start letting go one frame early (a change of a few thousandths of a
   dB). Moving the de-esser's frequency no longer clears its filter.
+
+## [0.5.1] - 2026-12-28
+
+One command makes a DAW with a window, and one opens it. `superb`,
+`superb-cli` and `tauri-plugin-superb` are 0.5.1; only the `superb` command
+changed. `@fantasycorp/superb` stays at 0.2.0.
+
+To get it, run `cargo install superb-cli`.
+
+### Added
+
+- `superb app new "My DAW"` makes an app: a DAW with a React screen, whose
+  session is kept in `~/superb/My DAW`. It is ready for `superb dev` and
+  `superb bundle`.
+- `superb dev` opens an app, and reloads its screen when a file in `ui/`
+  is saved. After a Rust change it never closes the window, which may hold
+  work: close it, and the app opens again with the change.
+
+### Changed
 
 - `superb plugin new` refuses a name with a quote, backslash, brace or
   angle bracket, which made a crate that did not compile.
