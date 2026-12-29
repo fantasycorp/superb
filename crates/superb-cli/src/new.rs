@@ -8,7 +8,7 @@ use crate::{Options, Result};
 
 /// The `@fantasycorp/superb` releases a new editor takes from npm: the one
 /// this CLI was released with, and its fixes.
-const REACT: &str = "^0.2.0";
+const REACT: &str = "^0.3.0";
 
 /// Where `superb` comes from in a new crate.
 enum Source {

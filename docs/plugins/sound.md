@@ -179,6 +179,12 @@ Where DAWs put one:
 | CLAP | a note effect, with a note input, a note output and no audio |
 | VST3 | an instrument with a silent output, as VST3 has no such category: put it on its own track and send that track's MIDI to the instrument that should play |
 
+In Ableton Live, which loads the VST3, go to the instrument's track and set
+**MIDI From** to the note effect's track, then set the list under it to the
+plugin's name. Live starts that list on "Post FX", which sends the notes that
+went into the plugin, so the instrument plays the chord and not the arpeggio.
+Arm the instrument's track, or set its Monitor to In.
+
 A note effect cannot be used in a Superb session
 ([not built yet](../../DESIGN.md)). An instrument or an effect can send notes too:
 implement `Processor`'s `note_output` and `process_notes`.

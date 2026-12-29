@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+Plugins can send notes, show their own meters, and be built from the parts
+Superb's own dynamics are made of. `superb`, `superb-cli` and
+`tauri-plugin-superb` are 0.6.0, and `@fantasycorp/superb` is 0.3.0.
+
+To update, run `cargo install superb-cli`, set `superb = "0.6"` in your
+`Cargo.toml`, and run `bun add @fantasycorp/superb@^0.3.0` where your editor
+or screen is. Two changes can stop Rust code from compiling: a `match` on
+`dsp::Kind` needs an arm for `NoteEffect`, and a `ui::HighRate` you build
+yourself needs `values`.
+
 ### Added
 
 - Plugins that send notes. A `dsp::NoteEffect` takes notes and sends notes
