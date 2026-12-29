@@ -15,17 +15,19 @@ bun add @fantasycorp/superb react
 
 The package ships TypeScript source and its `superb-editor` bundler runs
 on [Bun](https://bun.sh), so build with Bun (or a bundler that compiles
-TypeScript). To make a plugin, start from the Rust side, which sets all
-of this up:
+TypeScript). To make a plugin or an app, start from the Rust side, which
+sets all of this up:
 
 ```sh
 cargo install superb-cli
 superb setup                 # once per machine: the Hermes engine
 superb plugin new "My Drive" # a plugin crate with a React editor in ui/
-cd my-drive && superb dev    # the editor in a window, reloading on save
+superb app new "My DAW"      # or a DAW of your own, with its screen in ui/
+cd my-drive && superb dev    # opens either one, reloading on save
 ```
 
-See [Plugins](https://github.com/fantasycorp/superb/blob/main/docs/plugins/index.md).
+See [Plugins](https://github.com/fantasycorp/superb/blob/main/docs/plugins/index.md)
+and [Add a screen](https://github.com/fantasycorp/superb/blob/main/docs/quick-start.md#add-a-screen).
 
 ## Quick start
 

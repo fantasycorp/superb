@@ -1,13 +1,14 @@
 //! `superb` (also `cargo superb`): everything between a plugin crate and
-//! a plugin a DAW loads, and between a program and an app to give away. The `superb` and `cargo-superb` binaries are this
-//! library's [`main`].
+//! a plugin a DAW loads, and between a program and an app to give away.
+//! The `superb` and `cargo-superb` binaries are this library's [`main`].
 //!
 //! ```text
 //! superb plugin new "My Drive" [--instrument]  a plugin crate with a React editor
+//! superb app new "My DAW"                     a DAW with a React screen
 //! superb bundle [DIR]                         build, bundle, sign, check a plugin or an app
 //! superb install [DIR]                        ... and copy into the plugin folders
 //! superb validate [BUNDLE...]                 load and play, then any validators on PATH
-//! superb dev [DIR] [--ableton]                the editor in a window (or in Live), reloading on save
+//! superb dev [DIR] [--ableton]                the editor (or the app) in a window, reloading on save
 //! superb setup                                get Hermes for React editors (once)
 //! ```
 //!
@@ -30,6 +31,7 @@ superb: build, bundle, sign and check Superb plugins and apps (cargo superb work
 
 USAGE
   superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]
+  superb app new NAME [--superb-path PATH]
   superb bundle [DIR] [OPTIONS]
   superb install [DIR] [OPTIONS]
   superb validate BUNDLE...
@@ -63,6 +65,8 @@ DEV
   through the plugin, and reloads it whenever a file in ui/ changes. A
   Rust change builds the plugin again, writes params.gen.ts from its
   PARAMS and opens the window anew.
+  In an app's crate it opens the app, and a file saved in ui/ reloads its
+  screen. After a Rust change, close the window: it opens again with it.
   --ableton            macOS: install a debug build into the plugin folders
                        and open Ableton Live instead. Saving a file in ui/
                        reloads the editor inside Live. After a Rust change,
@@ -75,9 +79,10 @@ SETUP
   --from-source        build it on macOS too
   --force              do it again even if it is already there
 
-PLUGIN NEW OPTIONS
-  --instrument         a synth that plays MIDI notes (default: an effect)
-  --vendor NAME        the maker name DAWs show and group the plugin under
+PLUGIN NEW AND APP NEW OPTIONS
+  --instrument         plugin: a synth that plays MIDI notes (default: an
+                       effect)
+  --vendor NAME        plugin: the maker name DAWs show and group the plugin under
                        (default: \"Your Company\"; change it before shipping)
   --superb-path PATH   use a local checkout of Superb instead of the release
                        on crates.io (for working on Superb itself)
@@ -117,13 +122,21 @@ fn run(args: Vec<String>) -> Result<()> {
     };
     if command == "plugin" {
         return match rest.split_first() {
-            Some((sub, rest)) if sub == "new" => new::run(&Options::parse(rest)?),
+            Some((sub, rest)) if sub == "new" => new::plugin(&Options::parse(rest)?),
             _ => Err("superb plugin new NAME makes a plugin; see superb help".into()),
+        };
+    }
+    if command == "app" {
+        return match rest.split_first() {
+            Some((sub, rest)) if sub == "new" => new::app(&Options::parse(rest)?),
+            _ => Err("superb app new NAME makes an app; see superb help".into()),
         };
     }
     let opts = Options::parse(rest)?;
     match command.as_str() {
-        "new" => Err("it is superb plugin new NAME now".into()),
+        "new" => {
+            Err("superb plugin new NAME makes a plugin, and superb app new NAME an app".into())
+        }
         "bundle" => bundle::bundle(&opts),
         "install" => {
             let made = bundle::run(&opts)?;

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `superb app new "My DAW"` makes an app: a DAW with a React screen, whose
+  session is kept in `~/superb/My DAW`. It is ready for `superb dev` and
+  `superb bundle`.
+- `superb dev` opens an app, and reloads its screen when a file in `ui/`
+  is saved. After a Rust change it never closes the window, which may hold
+  work: close it, and the app opens again with the change.
+
+### Changed
+
+- `superb plugin new` refuses a name with a quote, backslash, brace or
+  angle bracket, which made a crate that did not compile.
+
 ## [0.5.0] - 2026-12-27
 
 A program with a window can be given to people: `superb bundle` packs it as

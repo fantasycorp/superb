@@ -1,7 +1,7 @@
 # superb-cli
 
 The `superb` command: everything between writing a plugin and
-loading it in a DAW.
+loading it in a DAW, or a DAW of your own and giving it to people.
 
 ```sh
 cargo install superb-cli
@@ -10,8 +10,15 @@ superb plugin new "My Plugin"  # a plugin with a React editor
 cd my-plugin
 superb dev                     # the editor in a window, reloading on save
 superb dev --ableton           # ... or inside Ableton Live (macOS)
-superb bundle                  # VST3, Audio Unit and CLAP bundles, or a .app of a program
+superb bundle                  # VST3, Audio Unit and CLAP bundles
 superb install                 # copy them where DAWs look
+```
+
+```sh
+superb app new "My DAW"        # an app: a DAW with a React screen
+cd my-daw
+superb dev                     # opens it, reloading the screen on save
+superb bundle                  # packs My DAW.app (macOS)
 ```
 
 Every command and option:

@@ -1,8 +1,9 @@
-//! `superb plugin new`: a plugin crate with a React editor that
-//! bundles as it is.
+//! `superb plugin new`, a plugin crate with a React editor, and `superb
+//! app new`, a DAW with a React screen. Both run and bundle as they are.
 
 use std::path::{Path, PathBuf};
 
+use crate::app::title;
 use crate::{Options, Result};
 
 /// The `@fantasycorp/superb` releases a new editor takes from npm: the one
@@ -19,6 +20,13 @@ enum Source {
 }
 
 impl Source {
+    fn from(opts: &Options) -> Result<Self> {
+        Ok(match opts.value("--superb-path") {
+            Some(path) => Source::Path(Path::new(path).canonicalize()?),
+            None => Source::Registry,
+        })
+    }
+
     fn rust(&self) -> String {
         match self {
             Source::Path(root) => format!("path = {:?}", root.display().to_string()),
@@ -40,7 +48,6 @@ impl Source {
     }
 }
 
-/// `superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]`.
 /// A display name as a crate name: lower case, words joined by `-`. None
 /// when it has no letters or starts with something else.
 fn package_name(shown: &str) -> Option<String> {
@@ -60,86 +67,139 @@ fn package_name(shown: &str) -> Option<String> {
         .then_some(out)
 }
 
-pub fn run(opts: &Options) -> Result<()> {
+/// What a new crate is called, and where it goes.
+#[derive(Debug, PartialEq, Eq)]
+struct Names {
+    /// What people see: `Tape Drive`.
+    title: String,
+    /// The crate, and its folder: `tape-drive`.
+    package: String,
+    dir: PathBuf,
+}
+
+impl Names {
+    /// From what was typed: a name, or a path ending in one.
+    fn new(typed: &str) -> Result<Self> {
+        let given = PathBuf::from(typed);
+        let shown = given
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("the name must end in a folder name")?
+            .trim();
+        // It is written into Rust, TOML and TSX as it is.
+        if shown.contains(['"', '\\', '{', '}', '<', '>']) {
+            return Err(format!("{shown}: a name cannot hold \" \\ {{ }} < or >").into());
+        }
+        let package = package_name(shown)
+            .ok_or_else(|| format!("{shown}: a name needs letters, and starts with one"))?;
+        Ok(Self {
+            title: if shown == package {
+                title(&package)
+            } else {
+                shown.into()
+            },
+            dir: given.with_file_name(&package),
+            package,
+        })
+    }
+
+    /// Writes `files`, each a path in the new folder and its text. Refuses
+    /// a folder that is already there.
+    fn write(&self, files: &[(&str, String)]) -> Result<()> {
+        if self.dir.exists() {
+            return Err(format!("{} already exists", self.dir.display()).into());
+        }
+        for (path, text) in files {
+            let path = self.dir.join(path);
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            std::fs::write(path, text)?;
+        }
+        Ok(())
+    }
+}
+
+const GITIGNORE: &str = "/target\nnode_modules/\nui/dist/\n";
+
+/// `superb plugin new NAME [--instrument] [--vendor NAME] [--superb-path PATH]`.
+pub fn plugin(opts: &Options) -> Result<()> {
     let name = opts
         .positional
         .first()
         .ok_or("name the plugin: superb plugin new \"Tape Drive\"")?;
-    // "Tape Drive" is the name hosts show; tape-drive the crate and folder.
-    let given = PathBuf::from(name);
-    let shown = given
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or("the name must end in a folder name")?
-        .trim()
-        .to_string();
-    let package = package_name(&shown).ok_or(
-        "a plugin name needs letters, and starts with one: superb plugin new \"Tape Drive\"",
-    )?;
-    let dir = given.with_file_name(&package);
-    if dir.exists() {
-        return Err(format!("{} already exists", dir.display()).into());
-    }
-    let source = match opts.value("--superb-path") {
-        Some(path) => Source::Path(Path::new(path).canonicalize()?),
-        None => Source::Registry,
-    };
+    let names = Names::new(name)?;
+    let source = Source::from(opts)?;
     let instrument = opts.flag("--instrument");
     let vendor = opts.value("--vendor").unwrap_or("Your Company");
-    let title = if shown == package {
-        title_case(&package)
-    } else {
-        shown.clone()
-    };
-    let ty = type_name(&package);
+    let package = &names.package;
+    let ty = type_name(package);
     let lib = package.replace('-', "_");
 
-    std::fs::create_dir_all(dir.join("src"))?;
-    std::fs::write(dir.join("Cargo.toml"), cargo_toml(&package, &source))?;
-    std::fs::write(
-        dir.join("src/lib.rs"),
-        lib_rs(&ty, &title, vendor, &lib, instrument),
-    )?;
-    std::fs::write(dir.join(".gitignore"), "/target\nnode_modules/\nui/dist/\n")?;
-    // Every plugin gets a React editor in ui/.
-    std::fs::create_dir_all(dir.join("ui"))?;
-    std::fs::create_dir_all(dir.join("examples"))?;
-    std::fs::write(dir.join("examples/dev.rs"), dev_rs(&ty, &lib, instrument))?;
-    std::fs::write(dir.join("ui/package.json"), package_json(&package, &source))?;
-    std::fs::write(dir.join("ui/tsconfig.json"), TSCONFIG)?;
-    std::fs::write(dir.join("ui/editor.tsx"), editor_tsx(instrument))?;
-    std::fs::write(dir.join("ui/params.gen.ts"), params_ts(instrument))?;
+    names.write(&[
+        ("Cargo.toml", cargo_toml(package, &source)),
+        (
+            "src/lib.rs",
+            lib_rs(&ty, &names.title, vendor, &lib, instrument),
+        ),
+        (".gitignore", GITIGNORE.into()),
+        ("examples/dev.rs", dev_rs(&ty, &lib, instrument)),
+        // Every plugin gets a React editor in ui/.
+        (
+            "ui/package.json",
+            package_json(&format!("{package}-editor"), "editor.tsx", &source),
+        ),
+        ("ui/tsconfig.json", TSCONFIG.into()),
+        ("ui/editor.tsx", editor_tsx(instrument)),
+        ("ui/params.gen.ts", params_ts(instrument)),
+    ])?;
     println!(
         "Made {} ({}).",
-        dir.display(),
+        names.dir.display(),
         if instrument {
             "an instrument"
         } else {
             "an effect"
         }
     );
-    println!("  cd {} && superb bundle", dir.display());
+    println!("  cd {} && superb bundle", names.dir.display());
     println!("  superb dev     the editor in a window, reloading on save");
     println!("  (React editors run on Hermes: superb setup, once per machine)");
     Ok(())
 }
 
-fn title_case(package: &str) -> String {
-    package
-        .split(['-', '_'])
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut c = w.chars();
-            c.next()
-                .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+/// `superb app new NAME [--superb-path PATH]`.
+pub fn app(opts: &Options) -> Result<()> {
+    let name = opts
+        .positional
+        .first()
+        .ok_or("name the app: superb app new \"My DAW\"")?;
+    let names = Names::new(name)?;
+    let source = Source::from(opts)?;
+    names.write(&[
+        ("Cargo.toml", app_toml(&names, &source)),
+        ("src/main.rs", main_rs(&names.title)),
+        (".gitignore", GITIGNORE.into()),
+        (
+            "ui/package.json",
+            package_json(
+                &format!("{}-ui", names.package),
+                "app.tsx --out dist/app.js",
+                &source,
+            ),
+        ),
+        ("ui/tsconfig.json", TSCONFIG.into()),
+        ("ui/app.tsx", APP_TSX.into()),
+    ])?;
+    println!("Made {} (an app).", names.dir.display());
+    println!("  cd {} && superb dev", names.dir.display());
+    println!("  superb bundle  packs it to give to people (macOS)");
+    println!("  (its screen runs on Hermes: superb setup, once per machine)");
+    Ok(())
 }
 
 fn type_name(package: &str) -> String {
-    title_case(package).replace(' ', "")
+    title(package).replace(' ', "")
 }
 
 fn cargo_toml(package: &str, source: &Source) -> String {
@@ -164,6 +224,109 @@ lto = "thin"
         source.rust()
     )
 }
+
+fn app_toml(names: &Names, source: &Source) -> String {
+    let Names { title, package, .. } = names;
+    format!(
+        r#"[package]
+name = "{package}"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# devices: the sound card. ui and bridge: the React screen in ui/, drawn
+# natively (Hermes, from `superb setup`).
+superb = {{ {}, features = ["devices", "ui", "bridge"] }}
+
+# What `superb bundle` puts on the app.
+[package.metadata.superb]
+name = "{title}"
+# Before you sign it for other people, an id nobody else uses:
+# id = "com.you.{}"
+# A square picture, 1024 by 1024:
+# icon = "icon.png"
+
+[profile.release]
+lto = "thin"
+"#,
+        source.rust(),
+        package.replace('_', "-")
+    )
+}
+
+fn main_rs(title: &str) -> String {
+    format!(
+        r#"//! {title}: a DAW. This program owns the session; `ui/app.tsx` draws it.
+//! `superb dev` opens it, and `superb bundle` packs it as an app.
+
+use superb::prelude::*;
+use superb::sequence;
+use superb::session::{{Layout, Root, Session}};
+
+fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {{
+    let mut session = song()?;
+    if let Err(e) = devices::output(&mut session, None) {{
+        eprintln!("no sound: {{e}}");
+    }}
+
+    // Opens the window, and gives the session back when it closes.
+    let mut session = superb::ui::app(superb::app_js!())
+        .title("{title}")
+        .size(1100, 720)
+        .run(session)?;
+    session::save(&mut session)?;
+    Ok(())
+}}
+
+/// The song in `~/superb/{title}`, made on the first run.
+fn song() -> Result<Session> {{
+    let folder = Root::default().folder("{title}");
+    let layout = Layout::new(&folder);
+    let mut session = if layout.memory().exists() {{
+        session::open(&folder, 256)?
+    }} else {{
+        let mut session = session::create(&folder, SampleRate::HZ_48K, 256)?;
+        let bass = track::add(&mut session, "Bass", TrackKind::Midi)?;
+        track::instrument(&mut session, bass, Instrument::Subtractive)?;
+        let riff = sequence::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5)?;
+        clip::add(&mut session, bass, riff, TimePosition::ZERO)?;
+        transport::looping(&mut session, true)?;
+        session
+    }};
+    // Mute, solo, looping and the playhead are kept too.
+    session::state_file(&mut session, Some(layout.state()))?;
+    Ok(session)
+}}
+"#
+    )
+}
+
+const APP_TSX: &str = r#"// The whole screen: React, styled with Tailwind classes, drawn natively.
+// `superb dev` reloads it on save.
+import {
+  Arrangement, createRoot, DeviceChain, Mixer,
+  ThemeProvider, themes, Transport, useSelection, View,
+} from "@fantasycorp/superb";
+
+function App() {
+  const { track } = useSelection();
+  return (
+    <ThemeProvider theme={themes.hardware}>
+      <View className="flex-1 gap-3 bg-background p-3">
+        <Transport />
+        <Arrangement className="flex-1" />
+        <View className="flex-row gap-3">
+          <Mixer height={110} />
+          {track !== null ? <DeviceChain track={track} /> : null}
+        </View>
+      </View>
+    </ThemeProvider>
+  );
+}
+
+createRoot().render(<App />);
+"#;
 
 fn lib_rs(ty: &str, title: &str, vendor: &str, lib: &str, instrument: bool) -> String {
     let id = format!(
@@ -290,15 +453,16 @@ fn main() {{
     )
 }
 
-fn package_json(package: &str, source: &Source) -> String {
+/// `entry` is what `superb-editor` builds, with its options.
+fn package_json(name: &str, entry: &str, source: &Source) -> String {
     format!(
         r#"{{
-  "name": "{package}-editor",
+  "name": "{name}",
   "private": true,
   "type": "module",
   "scripts": {{
-    "build": "superb-editor build editor.tsx",
-    "dev": "superb-editor dev editor.tsx"
+    "build": "superb-editor build {entry}",
+    "dev": "superb-editor dev {entry}"
   }},
   "dependencies": {{
     "@fantasycorp/superb": "{}",
@@ -397,8 +561,33 @@ mod tests {
 
     #[test]
     fn names_become_titles_and_types() {
-        assert_eq!(title_case("my-big_drive"), "My Big Drive");
+        assert_eq!(title("my-big_drive"), "My Big Drive");
         assert_eq!(type_name("my-big_drive"), "MyBigDrive");
+    }
+
+    #[test]
+    fn a_name_is_a_title_a_crate_and_a_folder() {
+        let names = Names::new("songs/My DAW").unwrap();
+        assert_eq!(names.title, "My DAW");
+        assert_eq!(names.package, "my-daw");
+        assert_eq!(names.dir, Path::new("songs/my-daw"));
+        assert_eq!(Names::new("my-daw").unwrap().title, "My Daw");
+        assert!(Names::new("My \"DAW\"").is_err());
+        assert!(Names::new("808").is_err());
+    }
+
+    #[test]
+    fn a_new_app_is_named_for_bundling() {
+        let names = Names::new("My DAW").unwrap();
+        let toml = app_toml(&names, &Source::Registry);
+        assert!(toml.contains("[package.metadata.superb]\nname = \"My DAW\"\n"));
+        assert!(toml.contains("# id = \"com.you.my-daw\""));
+        assert!(!toml.contains("[lib]"));
+        let main = main_rs("My DAW");
+        assert!(main.contains(".title(\"My DAW\")"));
+        assert!(main.contains("Root::default().folder(\"My DAW\")"));
+        let ui = package_json("my-daw-ui", "app.tsx --out dist/app.js", &Source::Registry);
+        assert!(ui.contains("superb-editor dev app.tsx --out dist/app.js"));
     }
 
     #[test]
