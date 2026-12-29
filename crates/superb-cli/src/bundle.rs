@@ -44,8 +44,7 @@ pub(crate) struct Crate {
 pub(crate) enum Product<'a> {
     /// The plugin's dynamic library, by file stem.
     Library(&'a str),
-    /// A program, by name (packed on macOS only).
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// A program, by name.
     Program(&'a str),
 }
 
@@ -164,7 +163,7 @@ impl Crate {
     fn plugin(&self) -> Result<&str> {
         self.lib.as_deref().ok_or_else(|| {
             if self.is_app() {
-                "this crate is an app, not a plugin: cargo run opens it, and superb bundle packs it"
+                "this crate is an app, not a plugin: superb dev opens it, and superb bundle packs it"
                     .into()
             } else {
                 format!(
@@ -341,34 +340,40 @@ fn install_ui(ui: &Path) -> Result<()> {
     )
 }
 
-/// Builds an app's screen into `ui/dist/app.js`: with the `build` script of
-/// `ui/package.json` when it has one, else from `ui/app.tsx`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// Builds an app's screen into `ui/dist/app.js`.
 pub(crate) fn build_app_ui(ui: &Path) -> Result<()> {
     install_ui(ui)?;
+    run_checked(&mut app_screen(ui, "build")?, "building the screen")
+}
+
+/// What builds an app's screen (`does` is `build`), or keeps building it
+/// on every save (`dev`): the script of that name in `ui/package.json`,
+/// else `superb-editor` on `ui/app.tsx`.
+fn app_screen(ui: &Path, does: &str) -> Result<Command> {
     let package: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(ui.join("package.json"))?)
             .map_err(|e| format!("{}: {e}", ui.join("package.json").display()))?;
     let mut bun = Command::new("bun");
-    if package.pointer("/scripts/build").is_some() {
-        bun.args(["run", "build"]);
+    if package.pointer(&format!("/scripts/{does}")).is_some() {
+        bun.args(["run", does]);
     } else if ui.join("app.tsx").is_file() {
         bun.args([
             "x",
             "superb-editor",
-            "build",
+            does,
             "app.tsx",
             "--out",
             "dist/app.js",
         ]);
     } else {
         return Err(format!(
-            "{}: no app.tsx, and package.json has no build script to run instead",
+            "{}: no app.tsx, and package.json has no {does} script to run instead",
             ui.display()
         )
         .into());
     }
-    run_checked(bun.current_dir(ui), "building the screen")
+    bun.current_dir(ui);
+    Ok(bun)
 }
 
 /// Builds the React editor in `ui/` into `ui/dist/editor.js`.
@@ -939,12 +944,15 @@ pub fn install(made: &[Made]) -> Result<()> {
 /// whenever it changes. When the Rust changes it builds again, writes the
 /// parameter table and opens the window anew; a build that fails leaves
 /// the window as it was. Ends when the window is closed. With
-/// `--ableton`, [`dev_in_ableton`] instead.
+/// `--ableton`, [`dev_in_ableton`] instead; in an app's crate, [`dev_app`].
 pub fn dev(opts: &Options) -> Result<()> {
     if opts.flag("--ableton") {
         return dev_in_ableton(opts);
     }
     let krate = Crate::at(&opts.dir())?;
+    if krate.is_app() {
+        return dev_app(&krate);
+    }
     krate.plugin()?;
     let ui = krate
         .ui()
@@ -954,7 +962,7 @@ pub fn dev(opts: &Options) -> Result<()> {
     // was never built does not compile. The watcher is up before the
     // parameter table is written, so it picks up a new one.
     build_ui(&ui)?;
-    let _watch = Killed(watch_ui(&ui)?);
+    let _watch = watch(Command::new("bun").args(["run", "dev"]).current_dir(&ui))?;
     let mut program = build_dev(&krate, &ui)?;
     let js = ui.join("dist/editor.js").canonicalize()?;
     let mut window = open_dev(&krate, &program, &js)?;
@@ -1002,6 +1010,71 @@ pub fn dev(opts: &Options) -> Result<()> {
     }
 }
 
+/// `superb dev` in an app's crate: builds the screen, keeps rebuilding it
+/// as files in `ui/` change (a debug build of the app reloads it), and runs
+/// the app. The window may hold work, so nothing here closes it: after a
+/// Rust change the new build opens once the person closes the old one, and
+/// what the app does after `App::run`, such as saving, is done by then.
+/// Ends when the window is closed with no change waiting.
+fn dev_app(krate: &Crate) -> Result<()> {
+    let name = krate.program()?;
+    let ui = krate
+        .ui()
+        .ok_or("superb dev needs a React screen in ui/ (superb app new NAME makes one)")?;
+    let mut stamp = rust_stamp(krate.dir());
+    // The screen first: `app_js!` reads it while the program compiles.
+    build_app_ui(&ui)?;
+    let _watch = watch(&mut app_screen(&ui, "dev")?)?;
+    let build = || krate.product(Product::Program(&name), false, false);
+    let open = |program: &Path| -> Result<std::process::Child> {
+        with_hermes(Command::new(program).current_dir(krate.dir()))?
+            .spawn()
+            .map_err(|e| format!("{}: {e}", program.display()).into())
+    };
+    let mut window = open(&build()?)?;
+    println!("Saving a file in ui/ reloads the screen. Close the window to stop.");
+    let mut changed = false;
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if let Some(status) = window.try_wait()? {
+            if !changed {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("{name} failed").into())
+                };
+            }
+            // Again: Windows does not let a running program be replaced,
+            // and the build made while it ran may have failed.
+            let program = loop {
+                stamp = rust_stamp(krate.dir());
+                match build() {
+                    Ok(program) => break program,
+                    Err(e) => eprintln!("superb dev: {e}; save a change to try again"),
+                }
+                while rust_stamp(krate.dir()) == stamp {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            };
+            changed = false;
+            window = open(&program)?;
+            continue;
+        }
+        let now = rust_stamp(krate.dir());
+        if now == stamp {
+            continue;
+        }
+        // Taken before building: a save while it builds builds once more.
+        stamp = now;
+        changed = true;
+        println!("The Rust changed: building");
+        match build() {
+            Ok(_) => println!("Built. Close the window, and it opens again with the change."),
+            Err(e) => eprintln!("superb dev: {e}; the window still runs the last build"),
+        }
+    }
+}
+
 /// Builds the plugin and its `dev` example, and writes `params.gen.ts`
 /// from the plugin. Returns the example's program.
 fn build_dev(krate: &Crate, ui: &Path) -> Result<PathBuf> {
@@ -1044,10 +1117,9 @@ fn built_example(messages: &str, name: &str) -> Option<PathBuf> {
         .executable
 }
 
-/// Runs the `dev` example's window, drawing the editor built at `js`.
-fn open_dev(krate: &Crate, program: &Path, js: &Path) -> Result<Killed> {
-    // The program is started here, not by `cargo run`, so nothing else tells
-    // it where Hermes is: `superb setup` put it there.
+/// Tells a program where Hermes is: it is started here, not by `cargo
+/// run`, so nothing else does. `superb setup` put it there.
+fn with_hermes(program: &mut Command) -> Result<&mut Command> {
     let build = hermes_build();
     let var = if cfg!(target_os = "macos") {
         "DYLD_FALLBACK_LIBRARY_PATH"
@@ -1060,26 +1132,29 @@ fn open_dev(krate: &Crate, program: &Path, js: &Path) -> Result<Killed> {
     if let Some(old) = std::env::var_os(var) {
         paths.extend(std::env::split_paths(&old));
     }
-    Command::new(program)
-        .current_dir(krate.dir())
-        .env("SUPERB_EDITOR_JS", js)
-        .env(var, std::env::join_paths(paths)?)
+    Ok(program.env(var, std::env::join_paths(paths)?))
+}
+
+/// Runs the `dev` example's window, drawing the editor built at `js`.
+fn open_dev(krate: &Crate, program: &Path, js: &Path) -> Result<Killed> {
+    let mut window = Command::new(program);
+    window.current_dir(krate.dir()).env("SUPERB_EDITOR_JS", js);
+    with_hermes(&mut window)?
         .spawn()
         .map(Killed)
         .map_err(|e| format!("{}: {e}", program.display()).into())
 }
 
-/// `bun run dev` in `ui/`: rebuilds `ui/dist/editor.js` on every save. It
+/// Starts what rebuilds a screen on every save (`bun run dev` in `ui/`). It
 /// reads a pipe from here and stops when that closes, so it never outlives
 /// this process.
-fn watch_ui(ui: &Path) -> Result<std::process::Child> {
-    Command::new("bun")
-        .args(["run", "dev"])
-        .current_dir(ui)
+fn watch(rebuilds: &mut Command) -> Result<Killed> {
+    rebuilds
         .env("SUPERB_DEV_PIPE", "1")
         .stdin(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("bun run dev: {e}").into())
+        .map(Killed)
+        .map_err(|e| format!("bun: {e}").into())
 }
 
 /// Ableton Live's bundle id, the same for every edition and version.
@@ -1130,7 +1205,7 @@ fn dev_in_ableton(opts: &Options) -> Result<()> {
         return Ok(());
     };
     println!("Saving a file in ui/ reloads the editor inside Live. Ctrl-C stops.");
-    let mut watch = Killed(watch_ui(&ui)?);
+    let mut watch = watch(Command::new("bun").args(["run", "dev"]).current_dir(&ui))?;
     // Held here: waiting on a child closes its input, which stops this one.
     let _pipe = watch.0.stdin.take();
     let status = watch.0.wait()?;

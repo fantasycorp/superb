@@ -95,6 +95,7 @@ Each link goes to the reference: signature, arguments, errors and undo. The
 | make a plugin | [`superb plugin new`](plugins/index.md) |
 | write an effect or an instrument | [`dsp::Effect`, `dsp::Voice`](plugins/sound.md) |
 | export VST3, Audio Unit and CLAP | [`export_plugin!`](plugins/sound.md#an-effect) and [`superb bundle`](cli.md#superb-bundle) |
+| make an app with a window | [`superb app new`](quick-start.md#add-a-screen) |
 | show a session in React | [`superb::ui::app`, or Tauri](react/run.md) |
 | give that app to people | [`superb bundle`](react/run.md#give-it-to-people) |
 | show it in another Rust UI | [`superb::state`](react/index.md#another-ui-toolkit) |

@@ -13,7 +13,17 @@ The examples use `ui/app.tsx` from the [quick start](index.md#quick-start).
 
 ## In a native window
 
-There is no browser inside: the screen is drawn on the GPU.
+There is no browser inside: the screen is drawn on the GPU. Start a new
+app with one command, and open it with another:
+
+```sh
+superb app new "My DAW"
+cd my-daw
+superb dev
+```
+
+[Add a screen](../quick-start.md#add-a-screen) shows what it makes. To put
+a screen on a program you already have:
 
 ```sh
 cargo add superb --features devices,ui,bridge
@@ -42,12 +52,8 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 open, the error still holds the session: `error.into_session()` gives it
 back, so no work is lost.
 
-**Reload on save:** leave this running beside `cargo run`. A debug build
-follows the file; a release build uses only the copy inside it.
-
-```sh
-bunx superb-editor dev app.tsx --out dist/app.js
-```
+**Reload on save:** `superb dev` opens the program, and reloads the screen
+when you save a file in `ui/`. A release build uses only the copy inside it.
 
 The whole program is [`react_window`](../../examples/ui/react_window.rs).
 
@@ -55,7 +61,7 @@ The whole program is [`react_window`](../../examples/ui/react_window.rs).
 
 macOS only so far. On Windows and Linux, use Tauri.
 
-Name the app in `Cargo.toml`:
+Name the app in `Cargo.toml` (`superb app new` fills in the name):
 
 ```toml
 [package.metadata.superb]
@@ -90,7 +96,8 @@ Two things to know:
   returns. What you do after it, such as saving, always happens.
 * **Sessions:** `session::new()` makes one in a temporary folder. In an app
   people keep, use `session::create` or `open` on a folder from
-  `session::Root`, which is `~/superb` unless you change it.
+  `session::Root`, which is `~/superb` unless you change it. An app from
+  `superb app new` does.
 
 ## In a Tauri app
 

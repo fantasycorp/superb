@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own dynamics are rebuilt on them. `examples/plugins/compressor` is a
   plugin made from them.
 
+- `superb app new "My DAW"` makes an app: a DAW with a React screen, whose
+  session is kept in `~/superb/My DAW`. It is ready for `superb dev` and
+  `superb bundle`.
+- `superb dev` opens an app, and reloads its screen when a file in `ui/`
+  is saved. After a Rust change it never closes the window, which may hold
+  work: close it, and the app opens again with the change.
+
 ### Changed
 
 - Audio Units with a `Param::choice` or `Param::toggle` pass `auval`: they
@@ -33,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The limiter holds a peak's full reduction until the peak is out; it used
   to start letting go one frame early (a change of a few thousandths of a
   dB). Moving the de-esser's frequency no longer clears its filter.
+
+- `superb plugin new` refuses a name with a quote, backslash, brace or
+  angle bracket, which made a crate that did not compile.
 
 ## [0.5.0] - 2026-12-27
 
