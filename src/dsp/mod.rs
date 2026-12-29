@@ -21,6 +21,45 @@
 //! track's inserts run, are here as effects: [`Compressor`], [`Limiter`],
 //! [`Gate`], [`DeEsser`] and [`Leveler`].
 //!
+//! To write your own dynamics, start from the parts those are made of.
+//! [`Detector`] hears a level, [`GainCurve`] says how far to turn it down
+//! and [`Ballistics`] how fast. [`Lookahead`] sees a peak coming,
+//! [`TruePeakMeter`] hears the ones between samples, [`Highpass`] and
+//! [`Bandpass`] choose what the detector listens to, and [`DryWet`] blends
+//! the original back in. A compressor is then a few lines:
+//!
+//! ```
+//! use superb::dsp::*;
+//!
+//! #[derive(Default)]
+//! struct Squeeze { detector: Detector, gain: Ballistics }
+//!
+//! impl Effect for Squeeze {
+//!     const PARAMS: &[Param] = &[Param::db("Threshold", -20.0), Param::new("Ratio", 1.0, 20.0, 4.0)];
+//!
+//!     fn process(&mut self, planes: &mut [&mut [f32]], p: &Params) {
+//!         let [threshold, ratio] = p.values();
+//!         let curve = GainCurve { threshold, ratio, knee: 6.0 };
+//!         for i in 0..planes.first().map_or(0, |plane| plane.len()) {
+//!             let level = self.detector.next(planes.iter().map(|plane| plane[i]), Level::Peak, 100.0, p.rate);
+//!             let reduction = self.gain.next(curve.compress(level), 10.0, 100.0, p.rate);
+//!             let gain = db_to_linear(-reduction);
+//!             planes.iter_mut().for_each(|plane| plane[i] *= gain);
+//!         }
+//!     }
+//! }
+//!
+//! // A full-scale signal settles 15 dB down: 20 over the threshold at 4:1.
+//! let mut fx = Fx::<Squeeze>::new();
+//! fx.activate(48_000.0, 9_600)?;
+//! let mut audio = vec![1.0; 9_600];
+//! fx.process(&mut [&mut audio[..]], &[]);
+//! assert!((linear_to_db(audio[9_599]) + 15.0).abs() < 0.01);
+//! # Ok::<(), superb::primitives::SuperbError>(())
+//! ```
+//!
+//! An instrument is a [`Voice`]:
+//!
 //! ```
 //! use superb::dsp::*;
 //!
@@ -103,7 +142,12 @@ pub use crate::export_clap;
 pub use crate::export_plugin;
 #[cfg(feature = "vst3-export")]
 pub use crate::export_vst3;
-pub use blocks::{Adsr, Lowpass, Saw, Smooth};
+pub use crate::primitives::analysis::meter::TruePeakMeter;
+pub use crate::primitives::buffers::gain::{db_to_linear, linear_to_db};
+pub use crate::primitives::graph::dynamics_parts::{
+    Ballistics, Bandpass, Detector, GainCurve, Highpass, Level, Lookahead,
+};
+pub use blocks::{Adsr, DryWet, Lowpass, Saw, Smooth};
 pub use effect::{Compressor, DeEsser, Effect, Fx, Gate, Leveler, Limiter, MAX_CHANNELS};
 pub use node::{InstrumentControls, InstrumentNode};
 pub use param::{Controllers, Param, Params, Preset, Transport, Unit};

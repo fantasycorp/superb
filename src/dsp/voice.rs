@@ -421,6 +421,19 @@ pub trait Processor: Send {
         &[]
     }
 
+    /// The names of the values its editor can show as meters, besides the
+    /// output level. None by default.
+    fn meters(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Where meter `index` of [`meters`](Processor::meters) is now. Read
+    /// after each block, on the audio thread: must not allocate.
+    fn meter(&self, index: usize) -> f32 {
+        let _ = index;
+        0.0
+    }
+
     /// Whether it takes a stereo side-chain input; hosts then offer one.
     fn sidechain(&self) -> bool {
         false

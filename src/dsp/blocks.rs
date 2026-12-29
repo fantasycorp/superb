@@ -306,6 +306,84 @@ impl Smooth {
     }
 }
 
+/// A Dry/Wet knob around anything: parallel compression, a blended
+/// distortion. The dry side is delayed by the latency you give it, so the
+/// two line up instead of combing, and the knob glides so it does not
+/// click.
+///
+/// ```
+/// use superb::dsp::DryWet;
+///
+/// let mut mix = DryWet::default();
+/// mix.activate(2, 0, 64, 48_000.0);  // no latency, blocks of up to 64
+/// let (mut left, mut right) = (vec![1.0; 64], vec![1.0; 64]);
+/// // Half of the original, half of one turned down to 0.5.
+/// mix.process(&mut [&mut left[..], &mut right[..]], 0.5, |planes| {
+///     planes.iter_mut().for_each(|plane| plane.iter_mut().for_each(|x| *x *= 0.5));
+/// });
+/// assert_eq!((left[0], right[63]), (0.75, 0.75));
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct DryWet {
+    dry: Vec<Vec<f32>>,
+    latency: usize,
+    max_frames: usize,
+    at: usize,
+    rate: f32,
+    amount: Smooth,
+}
+
+impl DryWet {
+    /// Gets ready for up to `channels` channels in blocks of up to
+    /// `max_frames`, around something `latency` frames late. Allocates.
+    pub fn activate(&mut self, channels: usize, latency: u32, max_frames: usize, rate: f32) {
+        self.latency = latency as usize;
+        self.max_frames = max_frames;
+        self.rate = rate;
+        self.dry = vec![vec![0.0; self.latency + max_frames]; channels];
+        self.reset();
+    }
+
+    /// Runs `wet` on `planes`, then blends the original back in: `amount`
+    /// is 0 for only the original, 1 for only what `wet` made.
+    ///
+    /// A block with more channels or frames than
+    /// [`activate`](Self::activate) was told comes out all wet.
+    pub fn process(
+        &mut self,
+        planes: &mut [&mut [f32]],
+        amount: f32,
+        wet: impl FnOnce(&mut [&mut [f32]]),
+    ) {
+        let frames = planes.first().map_or(0, |plane| plane.len());
+        if frames == 0 || frames > self.max_frames || planes.len() > self.dry.len() {
+            return wet(planes);
+        }
+        let length = self.latency + self.max_frames;
+        for (ring, plane) in self.dry.iter_mut().zip(planes.iter()) {
+            for (i, x) in plane.iter().enumerate() {
+                ring[(self.at + i) % length] = *x;
+            }
+        }
+        wet(planes);
+        let from = self.at + length - self.latency;
+        for i in 0..frames {
+            let wet = self.amount.next(amount.clamp(0.0, 1.0), 20.0, self.rate);
+            for (ring, plane) in self.dry.iter().zip(planes.iter_mut()) {
+                plane[i] = ring[(from + i) % length] * (1.0 - wet) + plane[i] * wet;
+            }
+        }
+        self.at = (self.at + frames) % length;
+    }
+
+    /// Forgets the audio it was holding.
+    pub fn reset(&mut self) {
+        self.dry.iter_mut().for_each(|ring| ring.fill(0.0));
+        self.at = 0;
+        self.amount = Default::default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,5 +431,43 @@ mod tests {
         assert!(e.is_done());
         e.reset();
         assert_eq!(e.next(true, 0.0, 0.0, 1.0, 0.0, 48_000.0), Some(1.0));
+    }
+
+    /// Around something late, the dry side arrives with the wet one, in
+    /// blocks of any size.
+    #[test]
+    fn a_dry_wet_lines_the_two_sides_up() {
+        for blocks in [vec![64; 8], vec![1, 63, 17, 64, 5, 64, 64, 30]] {
+            let mut mix = DryWet::default();
+            mix.activate(1, 10, 64, 48_000.0);
+            let mut late = std::collections::VecDeque::from(vec![0.0f32; 10]);
+            let mut heard = 0.0;
+            for frames in blocks {
+                let mut plane: Vec<f32> = (0..frames).map(|i| heard + i as f32).collect();
+                mix.process(&mut [&mut plane[..]], 0.5, |planes| {
+                    for x in planes[0].iter_mut() {
+                        late.push_back(*x);
+                        *x = late.pop_front().unwrap();
+                    }
+                });
+                for (i, x) in plane.iter().enumerate() {
+                    let expected = (heard + i as f32 - 10.0).max(0.0);
+                    assert!((x - expected).abs() < 1e-3, "{x} is not {expected}");
+                }
+                heard += frames as f32;
+            }
+        }
+    }
+
+    #[test]
+    fn a_dry_wet_is_exact_at_its_ends_and_wet_when_a_block_is_too_big() {
+        let double = |planes: &mut [&mut [f32]]| planes[0].iter_mut().for_each(|x| *x *= 2.0);
+        for (amount, frames, expected) in [(0.0, 8, 0.3), (1.0, 8, 0.6), (0.0, 9, 0.6)] {
+            let mut mix = DryWet::default();
+            mix.activate(1, 0, 8, 48_000.0);
+            let mut plane = vec![0.3f32; frames];
+            mix.process(&mut [&mut plane[..]], amount, double);
+            assert!(plane.iter().all(|x| *x == expected), "{amount} {frames}");
+        }
     }
 }

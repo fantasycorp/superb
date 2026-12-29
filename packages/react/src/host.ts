@@ -112,6 +112,8 @@ export function flatten(s: StyleProp): Style {
   return s as Style;
 }
 
+/** A side of a box. */
+export type Edge = "top" | "bottom" | "left" | "right";
 export type Kind = "view" | "text" | "image" | "scroll" | "meter" | "playhead" | "path";
 type NativeProps = {
   focusable?: boolean;
@@ -132,6 +134,12 @@ type NativeProps = {
   /** Path: the outline width, in viewBox units. */
   strokeWidth?: number;
   track?: number;
+  /** Meter: which of the plugin's own meters it shows. */
+  meter?: number;
+  /** Meter: the values at its two ends. */
+  range?: [number, number];
+  /** Meter: the edge it fills from. */
+  from?: Edge;
   meterColors?: [string, string, string];
   beat0?: number;
   pxPerBeat?: number;
@@ -238,6 +246,12 @@ export type HostProps = EventProps & {
   source?: string | { uri: string };
   /** A meter's track. */
   track?: number;
+  /** Which of a plugin's own meters a meter shows. */
+  meter?: number;
+  /** The values at a plugin meter's two ends. */
+  range?: [number, number];
+  /** The edge a plugin meter fills from. */
+  from?: Edge;
   /** Optional [low, mid, high] CSS colours for a meter's bands. */
   meterColors?: [string, string, string];
   /** A playhead's beat at its left edge. */
@@ -313,6 +327,9 @@ const native = (p: HostProps): NativeProps => {
   if (p.pointerEvents === "none") n.pointerEventsNone = true;
   if (p.source) n.source = typeof p.source === "string" ? p.source : p.source.uri;
   if (p.track !== undefined) n.track = p.track;
+  if (p.meter !== undefined) n.meter = p.meter;
+  if (p.range !== undefined) n.range = p.range;
+  if (p.from !== undefined) n.from = p.from;
   if (p.meterColors !== undefined) n.meterColors = p.meterColors;
   if (p.beat0 !== undefined) n.beat0 = p.beat0;
   if (p.pxPerBeat !== undefined) n.pxPerBeat = p.pxPerBeat;

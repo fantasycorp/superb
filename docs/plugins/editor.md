@@ -50,6 +50,7 @@ error here, not a knob that does nothing.
 | `<ParamControls />` | every parameter in a row, for a first version |
 | `<Presets />` | the factory presets, with ‹ and › |
 | `<Meter />` | the output level |
+| `<Meter meter={meters.reduction} max={20} from="top" />` | one of the plugin's [own meters](sound.md#showing-gain-reduction), such as gain reduction |
 | `<PluginError />` | nothing, unless the sound code panicked |
 | `<Image source frames frame />` | one frame of a filmstrip, for knobs you rendered as pictures |
 | `<Path d fill stroke />` | a shape from SVG path data |

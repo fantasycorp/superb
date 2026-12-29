@@ -131,5 +131,7 @@ rely on it. AAX (Pro Tools), AUv3 and
 installers are [not built yet](../../DESIGN.md).
 
 Whole plugins to read: [`subtractive`](../../examples/plugins/subtractive/src/lib.rs)
-(a synth), [`drive`](../../examples/plugins/drive/src/lib.rs) (an effect) and
-[`drive-ui`](../../examples/plugins/drive-ui) (the effect with an editor).
+(a synth), [`drive`](../../examples/plugins/drive/src/lib.rs) (an effect),
+[`drive-ui`](../../examples/plugins/drive-ui) (the effect with an editor) and
+[`compressor`](../../examples/plugins/compressor/src/lib.rs) (a bus
+compressor whose editor shows its gain reduction).

@@ -339,6 +339,20 @@ impl Transform {
     }
 }
 
+/// A side of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    /// The top.
+    Top,
+    /// The bottom.
+    Bottom,
+    /// The left.
+    Left,
+    /// The right.
+    Right,
+}
+
 /// A node's properties other than style.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -354,6 +368,17 @@ pub struct Props {
     /// A meter's track (its raw id in the bridge).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub track: Option<u64>,
+    /// Which of a plugin's own meters a meter shows, by its place in the
+    /// plugin's list, instead of a track's level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meter: Option<u32>,
+    /// The values at a plugin meter's two ends; 0 to 1 when left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<[f32; 2]>,
+    /// The edge a plugin meter fills from: the bottom when it is taller
+    /// than wide, else the left, when left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<Edge>,
     /// Optional [low, mid, high] CSS colours for a meter's bands.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meter_colors: Option<[String; 3]>,
@@ -375,7 +400,7 @@ pub struct Props {
     /// The box a path's coordinates are in: x, y, width, height.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view_box: Option<[f32; 4]>,
-    /// A path's fill colour.
+    /// A path's or a plugin meter's fill colour.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<String>,
     /// A path's outline colour.

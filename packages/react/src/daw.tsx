@@ -9,7 +9,7 @@
 import { createElement, useRef, useState, type ReactNode } from "react";
 import { Fader, Knob, Pressable, ScrollView, Text, View, sendCommand } from "./components";
 import { ClipDrag, LANES, clips as clipViews, grid, hit, rows, size, type Lanes, type Rect } from "./geometry";
-import type { StyleProp, UiEvent } from "./host";
+import type { Edge, StyleProp, UiEvent } from "./host";
 import { useSelection, useSnapshot, useTrack, useTracks, useTransport, type Track } from "./session";
 import { cn, cva, tw, useTailwindTheme, withAlpha } from "./tailwind";
 import { themes } from "./theme";
@@ -110,23 +110,52 @@ export function useClipDrag(lanes: Lanes = LANES) {
   };
 }
 
+export type MeterProps = { className?: string; style?: StyleProp } & (
+  | {
+      /** The track to show. Leave it out in a plugin editor: the meter
+       * shows the plugin's output. */
+      track?: number;
+      colors?: [string, string, string];
+      meter?: undefined;
+    }
+  | {
+      /** One of the plugin's own meters, from `meters` in `params.gen.ts`. */
+      meter: { readonly index: number };
+      /** The value where the bar is empty (0 by default). */
+      min?: number;
+      /** The value where it is full. */
+      max: number;
+      /** The edge it fills from: by default the bottom, or the left when it
+       * is wider than tall. A gain-reduction meter hangs from the top. */
+      from?: Edge;
+      /** The bar's colour: the theme's `meterMid` by default. */
+      color?: string;
+    }
+);
+
 /** A track's level, left and right, drawn by Rust from the high-rate frame
  * (-60 to +6 dB, falling at 24 dB a second). Vertical when taller than wide.
- * Band colours come from the active theme unless overridden by `colors`. */
-export function Meter({
-  track = 0,
-  colors,
-  className,
-  style,
-}: {
-  /** The track to show. Leave it out in a plugin editor: the meter shows
-   * the plugin's output. */
-  track?: number;
-  colors?: [string, string, string];
-  className?: string;
-  style?: StyleProp;
-}) {
+ * Band colours come from the active theme unless overridden by `colors`.
+ *
+ * In a plugin editor, `meter` shows one of the plugin's own meters instead,
+ * as one bar from `min` to `max`: a compressor's gain reduction is
+ * `<Meter meter={meters.reduction} max={20} from="top" />`. */
+export function Meter({ className, style, ...p }: MeterProps) {
   const theme = useTailwindTheme();
+  if (p.meter) {
+    return createElement("meter", {
+      meter: p.meter.index,
+      range: [p.min ?? 0, p.max],
+      from: p.from,
+      fill: p.color ?? theme.meterMid,
+      style: [
+        { width: 8, height: 100, backgroundColor: theme.meterBackground, borderRadius: Math.max(0, theme.radius - 2) },
+        className ? tw(className, theme) : undefined,
+        style,
+      ],
+    });
+  }
+  const { track = 0, colors } = p;
   return createElement("meter", {
     track,
     meterColors: colors ?? [theme.meterLow, theme.meterMid, theme.meterHigh],

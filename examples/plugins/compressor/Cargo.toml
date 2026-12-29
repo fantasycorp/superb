@@ -1,0 +1,18 @@
+[package]
+name = "compressor"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A compressor built from the dynamics parts in superb::dsp, with a React editor that shows its gain reduction."
+license = "Apache-2.0 OR MIT"
+
+[lib]
+# "lib" lets examples/dev.rs use the plugin too.
+crate-type = ["cdylib", "lib"]
+path = "src/lib.rs"
+
+[dependencies]
+superb = { path = "../../..", default-features = false, features = ["vst3-export", "au-export", "clap-export", "ui"] }
+
+# Built on its own (`superb bundle`), never as part of the superb crate.
+[workspace]

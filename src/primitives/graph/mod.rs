@@ -56,6 +56,7 @@ mod audio_graph;
 mod context;
 mod delay;
 pub mod dynamics;
+pub(crate) mod dynamics_parts;
 pub mod live;
 mod node;
 pub mod nodes;

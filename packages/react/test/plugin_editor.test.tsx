@@ -3,7 +3,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import type { ReactElement } from "react";
-import { createRoot, dispatch, Knob, ParamControl, PluginError, Presets, setPlugin, useParam, usePlugin, View, type NativeEvent, type Op } from "../src";
+import { createRoot, dispatch, Knob, Meter, ParamControl, PluginError, Presets, setPlugin, useParam, usePlugin, View, type NativeEvent, type Op } from "../src";
 import type { PluginCommand } from "../generated/PluginCommand";
 import type { PluginSnapshot } from "../generated/PluginSnapshot";
 
@@ -110,6 +110,22 @@ describe("a plugin editor", () => {
     const set = sent[1] as Extract<PluginCommand, { type: "setNormalized" }>;
     expect(set.index).toBe(0);
     expect(set.normalized).toBeCloseTo(1 / 3 + 15 / 150);
+  });
+
+  it("a meter shows the output, or one of the plugin's own meters", () => {
+    render(
+      <View>
+        <Meter />
+        <Meter meter={{ index: 1 }} max={20} from="top" color="#112233" />
+        <Meter meter={{ index: 0 }} min={-6} max={6} />
+      </View>,
+    );
+    const props = [...nodes.values()].filter((n) => n.kind === "meter").map((n) => n.props!);
+    expect(props[0].track).toBe(0);
+    expect(props[0].meter).toBeUndefined();
+    expect(props[1]).toEqual({ meter: 1, range: [0, 20], from: "top", fill: "#112233" });
+    expect(props[2].range).toEqual([-6, 6]);
+    expect(props[2].from).toBeUndefined();
   });
 
   it("a switch flips in one gesture, and presets load by index", () => {

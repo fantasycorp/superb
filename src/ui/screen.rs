@@ -137,6 +137,8 @@ pub struct HighRate {
     pub beats: f64,
     /// Each track's raw id with its left and right peak (linear).
     pub meters: Vec<(u64, f32, f32)>,
+    /// A plugin's own meters, in its order.
+    pub values: Vec<f32>,
 }
 
 /// How fast a meter falls, in dB a second.
@@ -166,6 +168,7 @@ pub struct Screen {
     mods: Mods,
     paints: u64,
     levels: HashMap<u64, (f32, f32)>,
+    values: Vec<f32>,
     beats: f64,
     playing: bool,
 }
@@ -187,6 +190,7 @@ impl Default for Screen {
             mods: Mods::default(),
             paints: 0,
             levels: HashMap::new(),
+            values: Vec::new(),
             beats: 0.0,
             playing: false,
         }
@@ -293,6 +297,7 @@ impl Screen {
             focus: self.focus,
             images: Some(&self.images),
             meters: Some(&self.levels),
+            values: &self.values,
             beats: self.beats,
         };
         paint::paint_with(&self.tree, laid, &extra, painter);
@@ -325,6 +330,19 @@ impl Screen {
                 continue;
             };
             match n.kind {
+                Kind::Meter if n.props.meter.is_some() => {
+                    let index = n.props.meter.unwrap_or(0) as usize;
+                    let value = self.values.get(index).copied().unwrap_or(0.0);
+                    let r = layout::Rect4 {
+                        x: 0.0,
+                        y: 0.0,
+                        w: b.w,
+                        h: b.h,
+                    };
+                    // One side is the bar's length, the other never moves.
+                    let bar = paint::value_bar(&n.props, value, r);
+                    out.push(bar.w + bar.h);
+                }
                 Kind::Meter => {
                     let (l, r) = n
                         .props
@@ -365,6 +383,7 @@ impl Screen {
             next.insert(*track, (held(*l, ol), held(*r, or)));
         }
         self.levels = next;
+        self.values.clone_from(&frame.values);
         self.beats = frame.beats;
         self.playing = frame.playing;
         let after = self.shown();
@@ -383,6 +402,7 @@ impl Screen {
             .filter_map(|(_, n)| n.props.track)
             .collect();
         self.playing
+            || self.values.iter().any(|v| *v != 0.0)
             || seen.iter().any(|t| {
                 self.levels
                     .get(t)
@@ -935,6 +955,7 @@ mod tests {
             playing,
             beats,
             meters: vec![(7, peak, peak), (8, 1.0, 1.0)],
+            values: Vec::new(),
         };
         // Silence while stopped: nothing moves, nothing to draw.
         assert!(!s.high_rate(&frame(false, 0.0, 0.0), 0.016));
@@ -968,6 +989,31 @@ mod tests {
         // Stopped and silent again: the window may stop asking for frames.
         s.paint();
         assert!(!s.high_rate(&HighRate::default(), 1.0));
+    }
+
+    #[test]
+    fn a_plugin_meter_redraws_when_it_moves() {
+        let mut s = Screen::default();
+        s.resize(400.0, 200.0, 1.0);
+        s.commit(
+            r#"[
+            {"op":"create","id":1,"kind":"meter","style":{"width":8,"height":100},"props":{"meter":0,"range":[0,20],"from":"top"}},
+            {"op":"append","parent":0,"child":1}
+        ]"#,
+        )
+        .unwrap();
+        s.paint();
+        let frame = |value| HighRate {
+            values: vec![value],
+            ..HighRate::default()
+        };
+        assert!(s.high_rate(&frame(6.0), 0.016), "keeps frames coming");
+        assert!(s.needs_redraw());
+        s.paint();
+        assert!(s.high_rate(&frame(6.01), 0.016));
+        assert!(!s.needs_redraw(), "a twentieth of a pixel");
+        assert!(!s.high_rate(&frame(0.0), 0.016), "back at rest");
+        assert!(s.needs_redraw());
     }
 
     #[test]
