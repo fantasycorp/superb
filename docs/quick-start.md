@@ -118,48 +118,40 @@ React draws the screen and your Rust program owns the session. This path
 opens a native window, which is tested on macOS; on Windows, use
 [Tauri](react/run.md#in-a-tauri-app).
 
-Start with a folder that holds both:
+Install the `superb` command, and set it up once per machine:
 
 ```sh
 cargo install superb-cli
 superb setup
-cargo new my-daw
+```
+
+Make an app, and open it:
+
+```sh
+superb app new "My DAW"
 cd my-daw
-cargo add superb --features devices,ui,bridge
-mkdir ui
-cd ui
-bun add @fantasycorp/superb react
-bun add --dev typescript @types/react
+superb dev
 ```
 
-`ui/tsconfig.json`, so your code editor understands the screen:
-
-```json
-{
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "jsx": "react-jsx",
-    "strict": true,
-    "skipLibCheck": true,
-    "noEmit": true
-  }
-}
-```
-
-`ui/app.tsx`, the screen:
+`ui/app.tsx` is the screen. Change it, save, and the window follows:
 
 ```tsx
-import { Arrangement, createRoot, Mixer, ThemeProvider, themes, Transport, View } from "@fantasycorp/superb";
+import {
+  Arrangement, createRoot, DeviceChain, Mixer,
+  ThemeProvider, themes, Transport, useSelection, View,
+} from "@fantasycorp/superb";
 
 function App() {
+  const { track } = useSelection();
   return (
     <ThemeProvider theme={themes.hardware}>
       <View className="flex-1 gap-3 bg-background p-3">
         <Transport />
         <Arrangement className="flex-1" />
-        <Mixer height={110} />
+        <View className="flex-row gap-3">
+          <Mixer height={110} />
+          {track !== null ? <DeviceChain track={track} /> : null}
+        </View>
       </View>
     </ThemeProvider>
   );
@@ -168,18 +160,14 @@ function App() {
 createRoot().render(<App />);
 ```
 
-`src/main.rs`, the session and the window:
+`src/main.rs` makes the session, opens the window and saves:
 
 ```rust,ignore
-use superb::prelude::*;
-use superb::sequence;
-
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let mut session = session::new()?;
-    let bass = track::add(&mut session, "Bass", TrackKind::Midi)?;
-    track::instrument(&mut session, bass, Instrument::Subtractive)?;
-    clip::add(&mut session, bass, sequence::notes("C2 . C2 Eb2 . G2 . Bb1", 0.5)?, TimePosition::ZERO)?;
-    devices::output(&mut session, None)?;
+    let mut session = song()?;                       // ~/superb/My DAW, made on the first run
+    if let Err(e) = devices::output(&mut session, None) {
+        eprintln!("no sound: {e}");
+    }
 
     // Opens the window, and gives the session back when it closes.
     let mut session = superb::ui::app(superb::app_js!())
@@ -191,16 +179,11 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Build the screen, then run the program:
-
-```sh
-bunx superb-editor build app.tsx --out dist/app.js
-cd ..
-cargo run
-```
+After a change to the Rust, close the window: it saves, and opens again
+with the change.
 
 Play, drag a fader, move a clip: each drag is one undo step.
 
 **Next:** [React UI](react/index.md) covers the components, and
-[Where a screen runs](react/run.md) has reloading on save, making an app
-to give to people, Tauri and the browser.
+[Where a screen runs](react/run.md) has making an app to give to people,
+Tauri and the browser.

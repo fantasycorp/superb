@@ -38,12 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own dynamics are rebuilt on them. `examples/plugins/compressor` is a
   plugin made from them.
 
-- `superb bundle` packs a program with a window (`superb::ui::app`) as a
-  macOS app: `My DAW.app`, with Hermes inside, an icon, signed and, with
-  `--notarize`, notarized. Its name, id and icon go under
-  `[package.metadata.superb]` in `Cargo.toml`.
-- A `superb::ui::app` window has a menu bar on macOS: About, Hide, Quit,
-  Minimize and Close.
+- `superb app new "My DAW"` makes an app: a DAW with a React screen, whose
+  session is kept in `~/superb/My DAW`. It is ready for `superb dev` and
+  `superb bundle`.
+- `superb dev` opens an app, and reloads its screen when a file in `ui/`
+  is saved. After a Rust change it never closes the window, which may hold
+  work: close it, and the app opens again with the change.
 
 ### Changed
 
@@ -57,6 +57,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The limiter holds a peak's full reduction until the peak is out; it used
   to start letting go one frame early (a change of a few thousandths of a
   dB). Moving the de-esser's frequency no longer clears its filter.
+
+- `superb plugin new` refuses a name with a quote, backslash, brace or
+  angle bracket, which made a crate that did not compile.
+
+## [0.5.0] - 2026-12-27
+
+A program with a window can be given to people: `superb bundle` packs it as
+a Mac app. Loop works without choosing a range first. `superb`,
+`superb-cli` and `tauri-plugin-superb` are 0.5.0; `@fantasycorp/superb`
+stays at 0.2.0.
+
+To upgrade, set `superb` to `"0.5"` in `Cargo.toml` and run
+`cargo install superb-cli`. No code changes are needed.
+
+### Added
+
+- `superb bundle` packs a program with a window (`superb::ui::app`) as a
+  macOS app: `My DAW.app`, with Hermes inside, an icon, signed and, with
+  `--notarize`, notarized. Its name, id and icon go under
+  `[package.metadata.superb]` in `Cargo.toml`.
+- A `superb::ui::app` window has a menu bar on macOS: About, Hide, Quit,
+  Minimize and Close.
+
+### Changed
 
 - The documentation is reorganised around what you came to do: a quick
   start with three programs, a guide to making plugins, a page for every

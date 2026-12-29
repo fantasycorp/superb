@@ -63,7 +63,7 @@ impl About {
 }
 
 /// `my-daw` as `My Daw`.
-fn title(package: &str) -> String {
+pub(crate) fn title(package: &str) -> String {
     package
         .split(['-', '_'])
         .filter(|w| !w.is_empty())

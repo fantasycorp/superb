@@ -79,7 +79,7 @@ edition = "2021"
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
-superb = { version = "0.4", default-features = false, features = ["vst3-export", "au-export", "clap-export"] }
+superb = { version = "0.5", default-features = false, features = ["vst3-export", "au-export", "clap-export"] }
 ```
 
 `src/lib.rs`, the whole plugin:

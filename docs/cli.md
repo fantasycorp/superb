@@ -1,6 +1,6 @@
 # Command line
 
-The `superb` command makes plugins: it scaffolds one, runs its editor while you work, and builds, signs, checks and installs it. It packs apps too.
+The `superb` command makes plugins and apps: it scaffolds one, runs it while you work, and builds, signs and checks it.
 
 ## Install
 
@@ -9,7 +9,7 @@ cargo install superb-cli
 superb setup
 ```
 
-You need Rust, and [Bun](https://bun.sh) for plugins with a React editor.
+You need Rust, and [Bun](https://bun.sh) for React editors and screens.
 Run the same two commands to update. `cargo superb` is the same program as
 `superb`. `superb --help` prints this page in short, and
 `superb --version` says which one you have.
@@ -20,7 +20,8 @@ Run the same two commands to update. `cargo superb` is the same program as
 |---|---|
 | [`superb setup`](#superb-setup) | gets the JavaScript engine React editors run on; once per machine |
 | [`superb plugin new`](#superb-plugin-new) | makes a plugin crate with a React editor |
-| [`superb dev`](#superb-dev) | opens the editor and reloads it as you save |
+| [`superb app new`](#superb-app-new) | makes an app: a DAW with a React screen |
+| [`superb dev`](#superb-dev) | opens the editor or the app, and reloads it as you save |
 | [`superb bundle`](#superb-bundle) | builds the VST3, Audio Unit and CLAP bundles, or packs an app |
 | [`superb install`](#superb-install) | bundles, then copies them where DAWs look |
 | [`superb validate`](#superb-validate) | checks finished bundles |
@@ -71,6 +72,26 @@ superb plugin new "Glass Keys" --instrument                 # a synth, in glass-
 
 [Plugins](plugins/index.md#what-it-makes) explains the files it makes.
 
+## `superb app new`
+
+```sh
+superb app new NAME [--superb-path PATH]
+```
+
+```sh
+superb app new "My DAW"                                     # an app, in my-daw/
+```
+
+| file | holds |
+|---|---|
+| `src/main.rs` | the session, the sound card and the window |
+| `ui/app.tsx` | the screen |
+| `Cargo.toml` | the name `superb bundle` packs it under, and where its id and icon go |
+
+The app keeps its session in `~/superb/NAME`: made on the first run, saved
+when the window closes, opened again the next time. `--superb-path` uses a
+local checkout of Superb, for working on Superb itself.
+
 ## `superb dev`
 
 ```sh
@@ -87,6 +108,10 @@ effect or an arpeggio through an instrument.
 | something that does not build | the error is printed, and the window stays as it was (on Windows it closes until the next good build) |
 
 Close the window to end the command.
+
+In an app's crate it opens the app. Saving in `ui/` reloads the screen.
+After a Rust change the window stays open, because it may hold work: close
+it, and the app opens again with the change.
 
 `--ableton` (macOS) tries the plugin inside Ableton Live instead. It
 installs a debug build and opens Live; saving in `ui/` reloads the editor
