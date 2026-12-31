@@ -51,7 +51,6 @@ use crate::audio::{Result, SampleRate};
 /// let key = AudioKey::from("audio/vox 1.wav");
 /// assert_eq!(key.as_path(), Path::new("audio/vox 1.wav"));
 /// assert_eq!(key.to_string(), "audio/vox 1.wav");
-/// assert_eq!(serde_json::to_string(&key).unwrap(), r#""audio/vox 1.wav""#);
 /// ```
 #[derive(
     Clone,
@@ -235,6 +234,15 @@ impl AudioCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "daw")]
+    #[test]
+    fn a_key_is_saved_as_its_plain_path() {
+        let key = AudioKey::from("audio/vox 1.wav");
+        let json = serde_json::to_string(&key).unwrap();
+        assert_eq!(json, r#""audio/vox 1.wav""#);
+        assert_eq!(serde_json::from_str::<AudioKey>(&json).unwrap(), key);
+    }
 
     #[test]
     fn insert_get_and_replace() {

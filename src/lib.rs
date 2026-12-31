@@ -131,8 +131,9 @@ pub mod plugin;
 #[cfg(feature = "ui-render")]
 pub mod ui;
 
-/// The plugin pages' examples: `export_plugin!` needs an export feature.
-#[cfg(all(doctest, feature = "clap-export"))]
+/// The plugin pages' examples: `export_plugin!` needs an export feature, and
+/// one of them puts what you wrote on a session's track.
+#[cfg(all(doctest, feature = "clap-export", feature = "daw"))]
 mod plugin_page_examples {
     #[doc = include_str!("../docs/plugin/index.md")]
     mod index {}

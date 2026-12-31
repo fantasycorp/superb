@@ -16,6 +16,12 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
+# Windows runs steps in PowerShell by default, which goes on after a command
+# in the middle of a step fails, and passes the step. Bash stops.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   rust:
     name: Rust (${{ matrix.os }})
@@ -50,6 +56,7 @@ jobs:
         run: |
           cargo test
           cargo test --features daw
+          cargo test --features plugin
       - name: Tests (plugin export and hosting)
         run: cargo test --features plugin,vst3,bridge,geometry
       - name: Examples in the docs
