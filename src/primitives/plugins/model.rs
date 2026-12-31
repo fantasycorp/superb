@@ -286,24 +286,36 @@ impl EditorParent {
     }
 }
 
-/// A live native editor view opened from a hosted third-party plugin (e.g. VST3 `IPlugView`).
+/// A hosted plugin's own window content (VST3 `IPlugView`, CLAP `gui`), to
+/// put inside a window of the application's.
 ///
-/// Call [`attach`](Self::attach) with a platform parent window handle, and
+/// Every call is made on the application's UI thread. Call
+/// [`attach`](Self::attach) with a platform parent window handle, and
 /// [`detach`](Self::detach) (or drop the handle) before destroying the parent.
+/// Sizes are in the platform's own window units: points on macOS, pixels on
+/// Windows and X11.
+///
+/// While it is open, call `plugin::service` on the UI's timer (or
+/// [`PluginControl::service`] without a session): some plugins draw and
+/// answer the mouse only then. When the plugin is removed or loaded again
+/// the content goes with it, and `attach` and `resize` fail.
 pub trait HostedEditor: Send {
-    /// Preferred logical size `(width, height)` in pixels.
+    /// The size the plugin wants to be, `(width, height)`.
     fn size(&self) -> (u32, u32);
     /// Whether the plugin editor supports resizing.
     fn can_resize(&self) -> bool {
         false
     }
-    /// Registers a callback invoked when the plugin requests a new size (e.g. VST3 `IPlugFrame::resizeView`).
+    /// Registers a callback for when the plugin asks for a new size (VST3
+    /// `IPlugFrame::resizeView`, CLAP `request_resize`): make the window
+    /// around it that size. Set it before [`attach`](Self::attach).
     fn set_resize_callback(&mut self, cb: Box<dyn FnMut(u32, u32) + Send>) {
         let _ = cb;
     }
     /// Attaches the plugin's native view inside `parent`.
     fn attach(&mut self, parent: EditorParent) -> Result<()>;
-    /// Resizes the attached editor to `(width, height)` logical pixels.
+    /// Tells the plugin the window around it is now `(width, height)`. It
+    /// may settle on another size: read [`size`](Self::size) after.
     fn resize(&mut self, width: u32, height: u32) -> Result<()>;
     /// Detaches the plugin's native view from its parent.
     fn detach(&mut self);
@@ -419,6 +431,13 @@ pub trait PluginControl: Send {
     fn take_requests(&self) -> PluginRequests {
         PluginRequests::default()
     }
+
+    /// Gives the plugin the main-thread time it has asked for: its timers,
+    /// and a call back it wanted (CLAP `timer-support` and
+    /// `request_callback`). Call it regularly on the UI thread, about 30
+    /// times a second while the plugin's window is open; `plugin::service`
+    /// does it for every plugin of a session. The default has nothing to do.
+    fn service(&self) {}
 
     /// Whether this plugin provides a native editor view.
     fn has_editor(&self) -> bool {

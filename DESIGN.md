@@ -11,7 +11,7 @@ This is the one list. Each page under [Primitives](docs/primitives.md)
 ends with the limits of that module alone, and
 [CHANGELOG.md](CHANGELOG.md) has what each release added.
 
-Last updated: 2026-12-26.
+Last updated: 2026-12-30.
 
 ## Build order
 
@@ -22,7 +22,7 @@ audio path, a no-alloc test.
 
 | # | what | why here |
 |---|---|---|
-| 1 | Finish CLAP hosting | Effects and instruments work, are saved with the session and keep running across rebuilds. What is left: the host extensions a real plugin asks for, above all its window (`gui`), and trying third-party plugins. |
+| 1 | Finish CLAP hosting | Effects and instruments work, are saved with the session and keep running across rebuilds. Their windows open too. What is left: the other host extensions a real plugin asks for, and trying third-party plugins. |
 | 2 | Finish VST3 hosting | Effects, instruments and plugin windows work behind the `vst3` feature. What is left: side chains and extra buses, and trying third-party plugins on Windows and Linux. |
 | 3 | Audio Units hosting | macOS only, through the system's AudioToolbox. Some plugins ship as nothing else there. Behind a feature, through the same flow. |
 | 4 | Automation in the memory, with a flow | Envelopes exist as primitives, but the memory owns no lanes. Insert and plugin parameters are its targets, beside volume, pan and send level. For a plugin the pieces it stands on are in place: a `ParamChange` lands on a frame inside a block, and the plugin's gestures (`PluginChange::Touched`, `Released`) are heard for touch and latch. The order on load is fixed: the plugin's state file, then the memory's parameter values, then automation on top. A bounce's copy of a plugin must be driven by the same lanes. |
@@ -44,9 +44,9 @@ same flow: each is a `PluginInstance` with a `PluginControl`, made by
 | item | state | notes |
 |---|---|---|
 | Instrument plugins on MIDI tracks | done (main buses) | A MIDI track has an instrument as its source (`track::instrument`, saved in format version 2). The built-in `Instrument::Subtractive` (`dsp::Subtractive`, eight voices) plays the track's clips and, while monitoring, its live MIDI through `dsp::InstrumentNode`. Its parameters are saved per track (`track::instrument_param`) and change live. Hosted VST3 / CLAP instruments (`Instrument::Plugin`) play the same way through `PluginInstrumentNode`, kept across rebuilds, saved per track (`plugins/<track id>.state`), parameters by plugin id; tested with the exported `Sub.vst3`. A MIDI track without an instrument keeps the `MonoSynthNode` / `ScheduledSynthNode` stand-ins. Not yet: more than the main output bus, MIDI out of the plugin. |
-| Host extensions for CLAP | partial | The parameter values and gestures a plugin sends out are heard (`plugin::changes`). `params` is answered: a rescan reaches `plugin::service`, as does `request_restart`. Still unanswered: `latency`, `audio-ports`, `gui`, `timer-support`, `thread-check`, `log`. |
+| Host extensions for CLAP | partial | The parameter values and gestures a plugin sends out are heard (`plugin::changes`). `params` is answered: a rescan reaches `plugin::service`, as does `request_restart`. `gui` and `timer-support` are answered. Still unanswered: `latency`, `audio-ports`, `thread-check`, `log`, and `posix-fd-support`, which plugin windows on Linux may need. |
 | A parameter's value as text | not started | `ParamInfo` gives a range, not "3.2 kHz". CLAP's `value_to_text` is not called. |
-| A plugin's window | VST3 only | `plugin::create_editor` and `track::create_instrument_editor` give a `HostedEditor` to attach to a native window of the application's. CLAP's `gui` extension is not answered yet. |
+| A plugin's window | done (embedded) | `plugin::create_editor` and `track::create_instrument_editor` give a `HostedEditor` to attach to a native window of the application's, for VST3 and CLAP. `plugin::service` runs a CLAP plugin's timers. Tried by hand on macOS only (2026-12-30), for CLAP with Superb's own plugins. Not yet: a plugin that can only float its own window, and a scale for windows on Windows and X11. |
 | Plugins tested by hand | partial | The CLAP flow is tested against the host's in-process test plugin and a mock; no third-party CLAP plugin has been run through it. VST3: Steinberg's ADelay and AGain Sample Accurate (SDK 3.8.1, built locally) were loaded, processed, automated and round-tripped by hand on macOS (2026-12-14). |
 | A plugin's latency after it changes | done, by reload | A plugin that says its latency changed (VST3 `kLatencyChanged`, CLAP `request_restart`) is reloaded from its state by `plugin::service` and the mixer rebuilt with the new latency. A reload is heavier than re-activating the same instance. |
 | Plugin state held in memory | to revisit | Each plugin's state is a file of its own on disk (`plugins/<insert id>.state`), but the bytes of every plugin are also held in the memory, and in the undo history for a removed insert. Large plugins make that heavy. |

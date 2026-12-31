@@ -924,9 +924,19 @@ pub struct Serviced {
 /// ([`PluginControl::take_requests`]): a plugin whose channels, latency or
 /// parameter list changed is loaded again from its saved state and the
 /// mixer rebuilt; one whose values changed has them read into the memory
-/// as one undo step. What plugins reported changing ([`hear`]) is taken in
-/// first.
+/// as one undo step. Before that every plugin gets its main-thread time
+/// ([`PluginControl::service`]), and what plugins reported changing
+/// ([`hear`]) is taken in.
 pub(crate) fn service(session: &mut Session) -> Result<Vec<Serviced>> {
+    let inserts = session.plugins.iter().map(|(_, slot)| slot);
+    let instruments = session.instrument_plugins.iter().map(|s| &s.slot);
+    for slot in inserts.chain(instruments) {
+        if let PluginSlot::Loaded(plugin) = slot {
+            if let Some(control) = &plugin.control {
+                control.service();
+            }
+        }
+    }
     hear(session);
     let mut asked = Vec::new();
     for (id, slot) in &session.plugins {

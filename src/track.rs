@@ -130,13 +130,20 @@ pub fn instrument_plugin_params(session: &mut Session, track: TrackId) -> Result
     ))
 }
 
-/// Whether the hosted instrument plugin on `track` provides a native editor view.
+/// Whether the plugin instrument on `track` has a window of its own that
+/// [`create_instrument_editor`] can open.
+///
+/// Made of: `LoadedPlugin::has_editor`.
 pub fn instrument_has_editor(session: &mut Session, track: TrackId) -> Result<bool> {
     ensure_plugin(session, track)?;
     Ok(crate::session::plugins::loaded_instrument(session, track)?.has_editor())
 }
 
-/// Creates a native editor view ([`HostedEditor`]) for the hosted instrument plugin on `track`.
+/// The own window ([`HostedEditor`]) of the plugin instrument on `track`, to
+/// attach inside a window of yours; see
+/// [`plugin::create_editor`](crate::plugin::create_editor).
+///
+/// Made of: `LoadedPlugin::create_editor`.
 pub fn create_instrument_editor(
     session: &mut Session,
     track: TrackId,

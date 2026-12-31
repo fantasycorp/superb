@@ -1,10 +1,12 @@
 //! An in-process CLAP plugin used to test the host without loading any
 //! shared library: a stereo gain with one automatable parameter, a hidden
-//! diagnostic parameter, 16 frames of reported latency, and 8-byte state.
+//! diagnostic parameter, 16 frames of reported latency, 8-byte state, and a
+//! window that writes down what is done to it.
 
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
@@ -18,15 +20,21 @@ use clap_sys::ext::audio_ports::{
     clap_audio_port_info, clap_plugin_audio_ports, CLAP_AUDIO_PORT_IS_MAIN, CLAP_EXT_AUDIO_PORTS,
     CLAP_PORT_STEREO,
 };
+use clap_sys::ext::gui::{
+    clap_gui_resize_hints, clap_host_gui, clap_plugin_gui, clap_window, CLAP_EXT_GUI,
+};
 use clap_sys::ext::latency::{clap_plugin_latency, CLAP_EXT_LATENCY};
 use clap_sys::ext::params::{
     clap_param_info, clap_plugin_params, CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE,
     CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_READONLY,
 };
 use clap_sys::ext::state::{clap_plugin_state, CLAP_EXT_STATE};
+use clap_sys::ext::timer_support::{
+    clap_host_timer_support, clap_plugin_timer_support, CLAP_EXT_TIMER_SUPPORT,
+};
 use clap_sys::factory::plugin_factory::{clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID};
 use clap_sys::host::clap_host;
-use clap_sys::id::CLAP_INVALID_ID;
+use clap_sys::id::{clap_id, CLAP_INVALID_ID};
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
 use clap_sys::process::{
     clap_process, clap_process_status, CLAP_PROCESS_CONTINUE, CLAP_PROCESS_SLEEP,
@@ -49,6 +57,67 @@ static LAST_HOST: AtomicUsize = AtomicUsize::new(0);
 /// whether one is waiting for the next block.
 static TURNED_TO: AtomicU64 = AtomicU64::new(0);
 static TURNED: AtomicBool = AtomicBool::new(false);
+/// What the host did to the window, the timer and the main thread, in order.
+static WINDOW_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The window's size: width in the high half, height in the low.
+static WINDOW_SIZE: AtomicU64 = AtomicU64::new(0);
+
+fn note(what: impl Into<String>) {
+    WINDOW_LOG
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(what.into());
+}
+
+/// What was done to the window since this was last called.
+pub fn take_window_log() -> Vec<String> {
+    std::mem::take(
+        &mut *WINDOW_LOG
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
+}
+
+/// The host of the most recently created instance, and one of its
+/// extensions.
+fn host_extension<T>(id: &CStr) -> Option<(*const clap_host, &'static T)> {
+    let host = LAST_HOST.load(Ordering::SeqCst) as *const clap_host;
+    // SAFETY: as in `ask_for_restart`; `T` is what `id` names, a static of
+    // the host's.
+    unsafe {
+        let get = host.as_ref()?.get_extension?;
+        Some((host, (get(host, id.as_ptr()) as *const T).as_ref()?))
+    }
+}
+
+/// Makes the most recently created instance ask for a window size, and
+/// says what the host answered.
+pub fn ask_for_size(width: u32, height: u32) -> bool {
+    host_extension::<clap_host_gui>(CLAP_EXT_GUI).is_some_and(|(host, gui)| {
+        // SAFETY: a call the host offers from any thread.
+        gui.request_resize
+            .is_some_and(|ask| unsafe { ask(host, width, height) })
+    })
+}
+
+/// Makes the most recently created instance register a timer.
+pub fn ask_for_timer(period_ms: u32) -> Option<clap_id> {
+    let (host, timers) = host_extension::<clap_host_timer_support>(CLAP_EXT_TIMER_SUPPORT)?;
+    let mut id = CLAP_INVALID_ID;
+    // SAFETY: `id` is a valid out-parameter.
+    unsafe { timers.register_timer?(host, period_ms, &mut id) }.then_some(id)
+}
+
+/// Makes the most recently created instance ask for `on_main_thread`.
+pub fn ask_for_main_thread() {
+    let host = LAST_HOST.load(Ordering::SeqCst) as *const clap_host;
+    // SAFETY: as in `ask_for_restart`.
+    unsafe {
+        if let Some(ask) = host.as_ref().and_then(|h| h.request_callback) {
+            ask(host);
+        }
+    }
+}
 
 /// The counters here are global, so every test that creates an instance
 /// holds this for as long as it runs: one at a time.
@@ -213,6 +282,7 @@ unsafe extern "C" fn p_init(_p: *const clap_plugin) -> bool {
 }
 
 unsafe extern "C" fn p_destroy(p: *const clap_plugin) {
+    note("plugin destroyed");
     // SAFETY: reclaiming the allocation made in `create`, exactly once.
     unsafe { drop(Box::from_raw((*p).plugin_data as *mut Gain)) };
     LIVE.fetch_sub(1, Ordering::SeqCst);
@@ -252,7 +322,9 @@ unsafe extern "C" fn p_stop(p: *const clap_plugin) {
 
 unsafe extern "C" fn p_reset(_p: *const clap_plugin) {}
 
-unsafe extern "C" fn p_on_main_thread(_p: *const clap_plugin) {}
+unsafe extern "C" fn p_on_main_thread(_p: *const clap_plugin) {
+    note("on_main_thread");
+}
 
 /// # Safety
 /// `list` must be a valid input event list.
@@ -576,6 +648,121 @@ static PORTS_EXT: clap_plugin_audio_ports = clap_plugin_audio_ports {
     get: Some(ports_get),
 };
 
+unsafe extern "C" fn gui_supported(
+    _p: *const clap_plugin,
+    _api: *const c_char,
+    floating: bool,
+) -> bool {
+    !floating
+}
+
+unsafe extern "C" fn gui_create(
+    _p: *const clap_plugin,
+    api: *const c_char,
+    _floating: bool,
+) -> bool {
+    // SAFETY: the host passes a NUL-terminated api name.
+    note(format!(
+        "create {}",
+        unsafe { CStr::from_ptr(api) }.to_string_lossy()
+    ));
+    WINDOW_SIZE.store((320 << 32) | 200, Ordering::SeqCst);
+    true
+}
+
+unsafe extern "C" fn gui_destroy(_p: *const clap_plugin) {
+    note("destroy");
+}
+
+unsafe extern "C" fn gui_get_size(_p: *const clap_plugin, w: *mut u32, h: *mut u32) -> bool {
+    let size = WINDOW_SIZE.load(Ordering::SeqCst);
+    // SAFETY: the host passes two writable numbers.
+    unsafe {
+        *w = (size >> 32) as u32;
+        *h = size as u32;
+    }
+    true
+}
+
+unsafe extern "C" fn gui_can_resize(_p: *const clap_plugin) -> bool {
+    true
+}
+
+unsafe extern "C" fn gui_hints(_p: *const clap_plugin, _h: *mut clap_gui_resize_hints) -> bool {
+    false
+}
+
+/// No narrower than 100.
+unsafe extern "C" fn gui_adjust(_p: *const clap_plugin, w: *mut u32, _h: *mut u32) -> bool {
+    // SAFETY: the host passes two writable numbers.
+    unsafe { *w = (*w).max(100) };
+    true
+}
+
+/// Asks for one more pixel of height, from inside the host's call, when it
+/// is made 500 wide.
+unsafe extern "C" fn gui_set_size(_p: *const clap_plugin, w: u32, h: u32) -> bool {
+    note(format!("size {w}x{h}"));
+    WINDOW_SIZE.store((u64::from(w) << 32) | u64::from(h), Ordering::SeqCst);
+    if w == 500 {
+        ask_for_size(w, h + 1);
+    }
+    true
+}
+
+unsafe extern "C" fn gui_set_parent(_p: *const clap_plugin, window: *const clap_window) -> bool {
+    // SAFETY: the host's window is valid for the call; every handle in the
+    // union is pointer-sized or read as one here.
+    let parent = unsafe { (*window).specific.ptr } as usize;
+    note(format!("parent {parent}"));
+    // A parent the plugin refuses.
+    parent != 13
+}
+
+unsafe extern "C" fn gui_show(_p: *const clap_plugin) -> bool {
+    note("show");
+    true
+}
+
+unsafe extern "C" fn gui_hide(_p: *const clap_plugin) -> bool {
+    note("hide");
+    true
+}
+
+static GUI_EXT: clap_plugin_gui = clap_plugin_gui {
+    is_api_supported: Some(gui_supported),
+    get_preferred_api: None,
+    create: Some(gui_create),
+    destroy: Some(gui_destroy),
+    set_scale: None,
+    get_size: Some(gui_get_size),
+    can_resize: Some(gui_can_resize),
+    get_resize_hints: Some(gui_hints),
+    adjust_size: Some(gui_adjust),
+    set_size: Some(gui_set_size),
+    set_parent: Some(gui_set_parent),
+    set_transient: None,
+    suggest_title: None,
+    show: Some(gui_show),
+    hide: Some(gui_hide),
+};
+
+/// Runs once: the timer is removed from inside its own call.
+unsafe extern "C" fn on_timer(_p: *const clap_plugin, id: clap_id) {
+    note(format!("timer {id}"));
+    if let Some((host, timers)) = host_extension::<clap_host_timer_support>(CLAP_EXT_TIMER_SUPPORT)
+    {
+        // SAFETY: a main-thread call with an id the host gave out.
+        if let Some(unregister) = timers.unregister_timer {
+            assert!(unsafe { unregister(host, id) });
+        }
+    }
+}
+
+static TIMER_EXT: clap_plugin_timer_support = clap_plugin_timer_support {
+    on_timer: Some(on_timer),
+};
+
 unsafe extern "C" fn p_get_extension(_p: *const clap_plugin, id: *const c_char) -> *const c_void {
     // SAFETY: the host passes a NUL-terminated extension id.
     let id = unsafe { CStr::from_ptr(id) };
@@ -587,6 +774,10 @@ unsafe extern "C" fn p_get_extension(_p: *const clap_plugin, id: *const c_char) 
         &LATENCY_EXT as *const _ as *const c_void
     } else if id == CLAP_EXT_AUDIO_PORTS {
         &PORTS_EXT as *const _ as *const c_void
+    } else if id == CLAP_EXT_GUI {
+        &GUI_EXT as *const _ as *const c_void
+    } else if id == CLAP_EXT_TIMER_SUPPORT {
+        &TIMER_EXT as *const _ as *const c_void
     } else {
         ptr::null()
     }

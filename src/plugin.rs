@@ -259,11 +259,14 @@ pub fn changes(session: &mut Session, insert: InsertId) -> Result<Vec<PluginChan
 /// - one that moved its own values (a preset loaded in its own view) has
 ///   them read into the memory, as one undo step.
 ///
-/// What plugins reported changing ([`changes`]) is taken in first. Call it
-/// regularly, each frame of a UI or every few hundred milliseconds; it
-/// does nothing when nothing was asked.
+/// First every plugin gets the time on this thread it asked for (its
+/// timers, a CLAP `request_callback`), and what plugins reported changing
+/// ([`changes`]) is taken in. Call it regularly on your UI thread: about
+/// 30 times a second while a plugin's window is open, or every few hundred
+/// milliseconds. It does nothing when nothing was asked.
 ///
-/// Made of: `PluginControl::take_requests` per loaded plugin →
+/// Made of: `PluginControl::service` per loaded plugin →
+/// `PluginControl::take_requests` →
 /// [`Session::plugin_loader`] (a reload) → `set_insert_param` /
 /// `set_track_instrument_param` in one undo group (values).
 pub fn service(session: &mut Session) -> Result<Vec<plugins::Serviced>> {
@@ -286,13 +289,22 @@ pub fn missing(session: &Session) -> Vec<(InsertId, SuperbError)> {
         .collect()
 }
 
-/// Whether the hosted plugin at insert `id` provides a native editor view.
+/// Whether the plugin at insert `id` has a window of its own that
+/// [`create_editor`] can open.
+///
+/// Made of: `LoadedPlugin::has_editor`.
 pub fn has_editor(session: &mut Session, id: InsertId) -> Result<bool> {
     ensure(session, id)?;
     Ok(plugins::loaded(session, id)?.has_editor())
 }
 
-/// Creates a native editor view ([`HostedEditor`]) for the hosted plugin at insert `id`.
+/// The plugin's own window ([`HostedEditor`]) for insert `id`, to attach
+/// inside a window of yours. A CLAP plugin has one: creating a second
+/// while the first is open is an error. Keep calling [`service`] while it
+/// is open. It closes when the plugin is removed or [`service`] loads it
+/// again; create it anew then.
+///
+/// Made of: `LoadedPlugin::create_editor`.
 pub fn create_editor(session: &mut Session, id: InsertId) -> Result<Box<dyn HostedEditor>> {
     ensure(session, id)?;
     plugins::loaded(session, id)?.create_editor()
@@ -871,6 +883,73 @@ mod tests {
         let again = session::open(&session.folder, 64).unwrap();
         assert_eq!(again.memory.insert(id).unwrap().preset, [1, 2, 3]);
         let _ = std::fs::remove_dir_all(&session.folder);
+    }
+
+    /// The window of an insert's plugin: it stays open while the mixer is
+    /// rebuilt, `service` runs what it needs, and it goes with the plugin.
+    #[cfg(feature = "clap")]
+    #[test]
+    fn a_clap_plugins_window_outlives_a_rebuild_and_goes_with_the_plugin() {
+        use crate::primitives::plugins::clap::test_plugin::{
+            self, serial, TEST_ENTRY, TEST_PLUGIN_ID,
+        };
+        use crate::primitives::plugins::clap::ClapBundle;
+        use crate::primitives::plugins::EditorParent;
+        let _guard = serial();
+        let (mut session, vox, _) = rig("plugin-clap-window");
+        session.plugin_loader = Box::new(|plugin: &PluginRef| {
+            let bundle = ClapBundle::from_entry(&TEST_ENTRY, &plugin.path)?;
+            Ok(Box::new(bundle.instantiate(&plugin.id)?) as Box<dyn PluginInstance>)
+        });
+        let reference = PluginRef {
+            format: PluginFormat::Clap,
+            path: "/virtual/test.clap".into(),
+            id: TEST_PLUGIN_ID.into(),
+        };
+        let gain = insert::add(&mut session, vox, Effect::Plugin(reference)).unwrap();
+        assert!(has_editor(&mut session, gain).unwrap());
+        let mut editor = create_editor(&mut session, gain).unwrap();
+        let parent = if cfg!(target_os = "macos") {
+            EditorParent::NsView(5)
+        } else if cfg!(target_os = "windows") {
+            EditorParent::Hwnd(5)
+        } else {
+            EditorParent::X11Window(5)
+        };
+        editor.attach(parent).unwrap();
+        test_plugin::take_window_log();
+        track::add(&mut session, "other", TrackKind::Audio).unwrap();
+        session::steps::render_blocks(&mut session, 4).unwrap();
+        assert!(test_plugin::take_window_log().is_empty(), "left alone");
+        assert_eq!(editor.size(), (320, 200));
+
+        test_plugin::ask_for_main_thread();
+        assert!(service(&mut session).unwrap().is_empty());
+        assert_eq!(test_plugin::take_window_log(), ["on_main_thread"]);
+
+        // Loaded again, the plugin is another instance with no window yet.
+        test_plugin::ask_for_restart();
+        assert!(service(&mut session).unwrap()[0].reloaded);
+        session::steps::render_blocks(&mut session, 4).unwrap();
+        service(&mut session).unwrap();
+        assert_eq!(
+            test_plugin::take_window_log(),
+            ["destroy", "plugin destroyed"]
+        );
+        assert!(editor.resize(400, 300).is_err());
+        drop(editor);
+        let mut editor = create_editor(&mut session, gain).unwrap();
+        editor.attach(parent).unwrap();
+        test_plugin::take_window_log();
+
+        let folder = session.folder.clone();
+        drop(session);
+        assert_eq!(
+            test_plugin::take_window_log(),
+            ["destroy", "plugin destroyed"]
+        );
+        drop(editor);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// The same path with a real CLAP plugin behind it: the host's own

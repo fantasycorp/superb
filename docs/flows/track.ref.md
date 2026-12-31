@@ -98,14 +98,16 @@ refused for a track whose instrument is not a plugin.
 pub fn instrument_has_editor(session: &mut Session, track: TrackId) -> Result<bool>
 ```
 
-Whether the hosted instrument plugin on `track` provides a native editor
-view.
+Whether the plugin instrument on `track` has a window of its own that
+`create_instrument_editor` can open.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
 
 **Returns** `Result<bool>`
+
+**Made of** `LoadedPlugin::has_editor`.
 
 ### `create_instrument_editor`
 
@@ -116,14 +118,16 @@ pub fn create_instrument_editor(
 ) -> Result<Box<dyn HostedEditor>>
 ```
 
-Creates a native editor view (`HostedEditor`) for the hosted instrument
-plugin on `track`.
+The own window (`HostedEditor`) of the plugin instrument on `track`, to
+attach inside a window of yours; see `plugin::create_editor`.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `track: TrackId` — the track's id, from `track::add` or `session.memory.tracks()`
 
 **Returns** `Result<Box<dyn HostedEditor>>`
+
+**Made of** `LoadedPlugin::create_editor`.
 
 ### `instrument_params`
 

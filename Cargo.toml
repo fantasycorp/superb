@@ -126,6 +126,10 @@ objc2-foundation = { version = "0.3", optional = true, default-features = false,
 [build-dependencies]
 cc = { version = "1", optional = true }
 
+# The window the plugin_window example puts a plugin in. Apache-2.0.
+[dev-dependencies]
+winit = "0.30"
+
 # Examples are grouped by tier. Run one with `cargo run --example <name>`.
 [[example]]
 name = "sine_through_graph"
@@ -206,6 +210,11 @@ path = "examples/flows/insert_chain.rs"
 [[example]]
 name = "plugin_insert"
 path = "examples/flows/plugin_insert.rs"
+required-features = ["clap"]
+
+[[example]]
+name = "plugin_window"
+path = "examples/flows/plugin_window.rs"
 required-features = ["clap"]
 
 [[example]]

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- CLAP plugins open their own windows inside yours. `plugin::has_editor`,
+  `plugin::create_editor` and `track::create_instrument_editor` now work for
+  CLAP as they do for VST3, and the plugin can ask for another size.
+- `plugin::service` gives CLAP plugins their timers and the call back they ask
+  for, which many need to draw. `PluginControl::service` does it without a
+  session.
+- The `plugin_window` example: an installed plugin's window inside a winit one.
+
 ### Fixed
 
 - A bypassed Audio Unit instrument is silent and leaves no note hanging. A key

@@ -30,12 +30,13 @@ no SDK download needed) and the same `libloading`.
   block), `latency_frames`, `save_state`/`load_state`, `control()`
   for its main-thread side, and `has_editor`/`create_editor` for its
   window.
-* `HostedEditor` — a plugin's own window content (VST3 only so far):
+* `HostedEditor` — a plugin's own window content (VST3 and CLAP):
   `size`, `attach(EditorParent)` inside a native window of yours,
   `resize`, `set_resize_callback`, `detach`.
 * `PluginControl` — what the control thread keeps once the instance is in
-  a running graph: `param_value`, `save_state`, `load_state`. CLAP lets
-  these main-thread calls run beside `process`; `clap::ClapControl` makes
+  a running graph: `param_value`, `save_state`, `load_state`,
+  `create_editor`, and `service`, which gives the plugin its main-thread
+  time (timers, a call back it asked for). CLAP lets these main-thread calls run beside `process`; `clap::ClapControl` makes
   them, and fails cleanly once the instance is dropped.
 * `PluginDescriptor` (`format`, `id`, `name`, `vendor`, `version`,
   `features`, `path`; `is_instrument`/`is_audio_effect`), `ParamInfo`
@@ -221,11 +222,15 @@ thread; `process`/`reset`/`set_param` on the audio thread once active.
   flags reach `PluginControl::take_requests`. A parameter set while the
   plugin is inactive is flushed to the processor (a zero-sample block)
   before a save. Third-party plugins have been tried on macOS only.
-* **One CLAP host extension**, `params`: a `rescan` is recorded and, with
+* **Three CLAP host extensions.** `params`: a `rescan` is recorded and, with
   `request_restart`, reaches `PluginControl::take_requests` as
-  `PluginRequests` (a session acts on them in `plugin::service`). No thread
-  checks, timers, windows or logging yet, so a CLAP plugin's own window
-  cannot be opened. `process`/`callback` requests are
+  `PluginRequests` (a session acts on them in `plugin::service`). `gui`: a
+  window inside one of the application's, never a floating one.
+  `timer-support`: timers run from `PluginControl::service`, so no faster
+  than it is called. No thread checks, logging or `posix-fd-support` yet;
+  a Linux plugin whose window waits on a file descriptor will not answer
+  the mouse. No CLAP plugin from another maker has been tried.
+  `process`/`callback` requests are
   recorded and readable through `ClapPlugin::take_requests`; the
   application acts on them.
 * **Main ports only**: one input and one output port (index 0), 32-bit

@@ -210,17 +210,19 @@ channels, latency or parameter list changed (VST3 `restartComponent`, CLAP
 `request_restart` or a `params.rescan` of its infos) is saved, loaded again
 from that state and put in the mixer in place of the old one; read its
 `params` again. - one that moved its own values (a preset loaded in its own
-view) has them read into the memory, as one undo step.  What plugins
-reported changing (`changes`) is taken in first. Call it regularly, each
-frame of a UI or every few hundred milliseconds; it does nothing when
-nothing was asked.
+view) has them read into the memory, as one undo step.  First every plugin
+gets the time on this thread it asked for (its timers, a CLAP
+`request_callback`), and what plugins reported changing (`changes`) is taken
+in. Call it regularly on your UI thread: about 30 times a second while a
+plugin's window is open, or every few hundred milliseconds. It does nothing
+when nothing was asked.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 
 **Returns** `Result<Vec<plugins::Serviced>>`
 
-**Made of** `PluginControl::take_requests` per loaded plugin → `Session::plugin_loader` (a reload) → `set_insert_param` / `set_track_instrument_param` in one undo group (values).
+**Made of** `PluginControl::service` per loaded plugin → `PluginControl::take_requests` → `Session::plugin_loader` (a reload) → `set_insert_param` / `set_track_instrument_param` in one undo group (values).
 
 ### `missing`
 
@@ -257,7 +259,8 @@ for (insert, why) in plugin::missing(&session) {
 pub fn has_editor(session: &mut Session, id: InsertId) -> Result<bool>
 ```
 
-Whether the hosted plugin at insert `id` provides a native editor view.
+Whether the plugin at insert `id` has a window of its own that
+`create_editor` can open.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
@@ -265,18 +268,24 @@ Whether the hosted plugin at insert `id` provides a native editor view.
 
 **Returns** `Result<bool>`
 
+**Made of** `LoadedPlugin::has_editor`.
+
 ### `create_editor`
 
 ```rust
 pub fn create_editor(session: &mut Session, id: InsertId) -> Result<Box<dyn HostedEditor>>
 ```
 
-Creates a native editor view (`HostedEditor`) for the hosted plugin at
-insert `id`.
+The plugin's own window (`HostedEditor`) for insert `id`, to attach inside a
+window of yours. A CLAP plugin has one: creating a second while the first is
+open is an error. Keep calling `service` while it is open. It closes when
+the plugin is removed or `service` loads it again; create it anew then.
 
 **Takes**
 - `session: &mut Session` — the open session, borrowed mutably
 - `id: InsertId`
 
 **Returns** `Result<Box<dyn HostedEditor>>`
+
+**Made of** `LoadedPlugin::create_editor`.
 

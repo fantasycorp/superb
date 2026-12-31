@@ -47,6 +47,7 @@ One per flow module, in the order you would use them to make a session.
 | `mix_session` | `track`, `send` | a volume drag as one undo step, pan, mute, solo, a bus with sends, routing, meters | `cargo run --example mix_session` |
 | `insert_chain` | `insert` | a compressor on a track, parameters heard at once, the gain-reduction meter, bypass, a limiter on the master, undo, save and open | `cargo run --example insert_chain` |
 | `plugin_insert` | `plugin` | scan for CLAP plugins, put one on a track, list and set its parameters, a rebuild that keeps it running, its state saved and reopened | `cargo run --example plugin_insert` |
+| `plugin_window` | `plugin` | an installed plugin's own window inside yours, with winit: attach, resize, its timer, and what it reports when a knob is turned; heard with `devices` | `cargo run --example plugin_window` |
 | `midi_keys` | `midi` | a monitoring MIDI track, notes and a chord, release, any message; ports with `midi-io` | `cargo run --example midi_keys` |
 | `metronome_count_in` | `metronome` | the click while playing, a one-bar count-in before a recording, the clip starting at the punch-in | `cargo run --example metronome_count_in` |
 | `record_take` | `record` | arm, punch in, a recording from a synthetic microphone, clips, undo; a real input with `devices` | `cargo run --example record_take` |

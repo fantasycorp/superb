@@ -84,7 +84,8 @@ fn main() -> Result<()> {
 
 ## Open a plugin's window
 
-For VST3 plugins. Your UI makes a window and hands over its native handle:
+For CLAP and VST3 plugins. Your UI makes a window and hands over its native
+handle:
 
 ```rust,ignore
 use superb::primitives::plugins::EditorParent;
@@ -93,14 +94,26 @@ if plugin::has_editor(&mut session, reverb)? {
     let mut editor = plugin::create_editor(&mut session, reverb)?;
     let (width, height) = editor.size();
     // Make a window that size in your UI toolkit, then:
+    editor.set_resize_callback(Box::new(|width, height| { /* the plugin wants this size */ }));
     editor.attach(EditorParent::ns_view(view))?;   // an NSView; EditorParent::hwnd on Windows
+    // When the user resizes your window:
+    editor.resize(width, height)?;
     // Before you close the window:
     editor.detach();
 }
 ```
 
-Then call `plugin::changes` on your UI's timer, so a knob turned in that
-window reaches the session.
+While the window is open, call these on your UI's timer, about 30 times a
+second:
+
+- `plugin::service`: some plugins only draw and answer the mouse when it runs.
+- `plugin::changes`: a knob turned in that window reaches the session.
+
+Sizes are in points on macOS and in pixels on Windows and Linux. On Linux the
+window has to be an X11 one.
+
+[`plugin_window`](../../examples/flows/plugin_window.rs) is a whole program that
+does this with winit: `cargo run --example plugin_window`.
 
 ## Verbs
 
@@ -149,5 +162,8 @@ Every signature, argument, error and undo step: [plugin reference](plugin.ref.md
 - An effect needs as many inputs and outputs as the session (stereo). An
   instrument needs as many outputs.
 - Side chains and extra outputs are not connected yet.
+- A CLAP plugin has one window at a time, and it closes if `service` loads the
+  plugin again. A CLAP plugin that can only open a window of its own, not one
+  inside yours, has no editor here.
 - To load plugins from somewhere else, or host another format, replace
   `session.plugin_loader`.

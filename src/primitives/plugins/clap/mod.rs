@@ -24,11 +24,13 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::{self, ThreadId};
+use std::time::Instant;
 
 use crate::primitives::buffers::PlanarBuffer;
 use crate::primitives::graph::{ProcessContext, ProcessStatus};
 use crate::primitives::midi::{MidiEvent, MidiMessage};
-use crate::primitives::plugins::{PluginControl, PluginRequests};
+use crate::primitives::plugins::{HostedEditor, PluginControl, PluginRequests};
 use crate::primitives::{Result, SampleRate, SuperbError};
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
@@ -43,6 +45,7 @@ use clap_sys::events::{
 use clap_sys::ext::audio_ports::{
     clap_audio_port_info, clap_plugin_audio_ports, CLAP_EXT_AUDIO_PORTS,
 };
+use clap_sys::ext::gui::{clap_host_gui, clap_plugin_gui, CLAP_EXT_GUI};
 use clap_sys::ext::latency::{clap_plugin_latency, CLAP_EXT_LATENCY};
 use clap_sys::ext::params::{
     clap_host_params, clap_param_clear_flags, clap_param_info, clap_param_rescan_flags,
@@ -51,6 +54,9 @@ use clap_sys::ext::params::{
     CLAP_PARAM_RESCAN_INFO, CLAP_PARAM_RESCAN_TEXT, CLAP_PARAM_RESCAN_VALUES,
 };
 use clap_sys::ext::state::{clap_plugin_state, CLAP_EXT_STATE};
+use clap_sys::ext::timer_support::{
+    clap_host_timer_support, clap_plugin_timer_support, CLAP_EXT_TIMER_SUPPORT,
+};
 use clap_sys::factory::plugin_factory::{clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID};
 use clap_sys::fixedpoint::{CLAP_BEATTIME_FACTOR, CLAP_SECTIME_FACTOR};
 use clap_sys::host::clap_host;
@@ -63,8 +69,11 @@ use crate::primitives::plugins::{
     AudioPortLayout, ParamInfo, PluginChange, PluginDescriptor, PluginFormat, PluginInstance,
 };
 
+mod editor;
 #[cfg(test)]
 pub(crate) mod test_plugin;
+
+pub use editor::ClapEditor;
 
 /// Events the host can queue for one block (parameter changes + MIDI).
 pub const EVENT_CAPACITY: usize = 1024;
@@ -350,6 +359,8 @@ impl ClapBundle {
             ext_state: ext(CLAP_EXT_STATE) as *const clap_plugin_state,
             ext_latency: ext(CLAP_EXT_LATENCY) as *const clap_plugin_latency,
             ext_audio_ports: ext(CLAP_EXT_AUDIO_PORTS) as *const clap_plugin_audio_ports,
+            ext_gui: ext(CLAP_EXT_GUI) as *const clap_plugin_gui,
+            ext_timers: ext(CLAP_EXT_TIMER_SUPPORT) as *const clap_plugin_timer_support,
             params: Vec::new(),
             cookies: Vec::new(),
             ports: AudioPortLayout::default(),
@@ -364,7 +375,7 @@ impl ClapBundle {
             steady_time: 0,
             last_status: 0,
             process_errors: 0,
-            alive: Arc::new(Mutex::new(true)),
+            gate: Arc::new(Gate::default()),
         };
         instance.refresh_params();
         instance.refresh_ports();
@@ -416,7 +427,7 @@ fn resolve_binary(path: &Path) -> Result<PathBuf> {
 // Host callbacks
 // ---------------------------------------------------------------------------
 
-/// Flags a plugin can raise through the host interface.
+/// What a plugin asks for through the host interface.
 #[derive(Default)]
 struct HostData {
     restart: AtomicBool,
@@ -424,6 +435,10 @@ struct HostData {
     callback: AtomicBool,
     /// `params.rescan` flags raised and not yet handed out.
     rescan: AtomicU32,
+    /// The timers it has registered.
+    timers: Mutex<editor::Timers>,
+    /// Its window while one is open: where the sizes it asks for go.
+    window: Mutex<Option<Arc<editor::Resizer>>>,
 }
 
 impl HostData {
@@ -499,6 +514,12 @@ unsafe extern "C" fn host_get_extension(
     let id = unsafe { CStr::from_ptr(id) };
     if id == CLAP_EXT_PARAMS {
         return &HOST_PARAMS as *const clap_host_params as *const c_void;
+    }
+    if id == CLAP_EXT_GUI {
+        return &editor::HOST_GUI as *const clap_host_gui as *const c_void;
+    }
+    if id == CLAP_EXT_TIMER_SUPPORT {
+        return &editor::HOST_TIMERS as *const clap_host_timer_support as *const c_void;
     }
     ptr::null()
 }
@@ -776,6 +797,8 @@ pub struct ClapPlugin {
     ext_state: *const clap_plugin_state,
     ext_latency: *const clap_plugin_latency,
     ext_audio_ports: *const clap_plugin_audio_ports,
+    ext_gui: *const clap_plugin_gui,
+    ext_timers: *const clap_plugin_timer_support,
     params: Vec<ParamInfo>,
     cookies: Vec<*mut c_void>,
     ports: AudioPortLayout,
@@ -791,10 +814,10 @@ pub struct ClapPlugin {
     steady_time: i64,
     last_status: i32,
     process_errors: usize,
-    /// `true` until the plugin is destroyed. Shared with every
-    /// [`ClapControl`], which holds the lock for the length of a call, so
-    /// `drop` cannot destroy the plugin under one.
-    alive: Arc<Mutex<bool>>,
+    /// Shared with every [`ClapControl`] and [`ClapEditor`], which go
+    /// through it for each call, so `drop` cannot destroy the plugin under
+    /// one.
+    gate: Arc<Gate>,
 }
 
 // SAFETY: a CLAP instance is designed to be driven from one main thread plus
@@ -1201,10 +1224,29 @@ impl PluginInstance for ClapPlugin {
             ext_params: self.ext_params,
             ext_state: self.ext_state,
             name: self.descriptor.name.clone(),
+            ext_gui: self.ext_gui,
+            ext_timers: self.ext_timers,
             host: Arc::clone(&self.host_data),
-            alive: Arc::clone(&self.alive),
-            _bundle: Arc::clone(&self.bundle),
+            gate: Arc::clone(&self.gate),
+            bundle: Arc::clone(&self.bundle),
         }))
+    }
+
+    fn has_editor(&self) -> bool {
+        // SAFETY: `plugin` and its extension pointers are valid while
+        // `self` lives.
+        unsafe { editor::has_editor(self.plugin, self.ext_gui) }
+    }
+
+    fn create_editor(&self) -> Result<Box<dyn HostedEditor>> {
+        Ok(Box::new(ClapEditor::create(
+            self.plugin,
+            self.ext_gui,
+            self.descriptor.name.clone(),
+            Arc::clone(&self.host_data),
+            Arc::clone(&self.gate),
+            Arc::clone(&self.bundle),
+        )?))
     }
 }
 
@@ -1295,45 +1337,86 @@ unsafe fn load_state(
     }
 }
 
+/// The way to a plugin from the handles that outlive it: each call holds
+/// the gate, and `ClapPlugin::drop` shuts it before it destroys the plugin.
+#[derive(Default)]
+struct Gate {
+    /// `true` once the plugin is being destroyed.
+    gone: Mutex<bool>,
+    /// The thread inside [`enter`](Self::enter), which may enter again: a
+    /// plugin asks for a size in the middle of a call, and the application
+    /// may use the session to answer.
+    inside: Mutex<Option<ThreadId>>,
+}
+
+impl Gate {
+    fn inside(&self) -> std::sync::MutexGuard<'_, Option<ThreadId>> {
+        self.inside.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Runs `call` with the plugin kept alive, or fails if it is gone.
+    fn enter<T>(&self, call: impl FnOnce() -> Result<T>) -> Result<T> {
+        let me = thread::current().id();
+        if *self.inside() == Some(me) {
+            // The call this one is made from keeps the plugin alive.
+            return call();
+        }
+        let gone = self
+            .gone
+            .lock()
+            .map_err(|_| msg("a plugin call panicked earlier"))?;
+        if *gone {
+            return Err(SuperbError::InvalidState {
+                why: "the plugin instance has been dropped",
+            });
+        }
+        /// Leaves the gate, by a panic too.
+        struct Leave<'a>(&'a Gate);
+        impl Drop for Leave<'_> {
+            fn drop(&mut self) {
+                *self.0.inside() = None;
+            }
+        }
+        *self.inside() = Some(me);
+        let _leave = Leave(self);
+        call()
+    }
+}
+
 /// The main-thread side of a [`ClapPlugin`] that is processing on the
 /// audio thread. Made by [`PluginInstance::control`].
 ///
 /// CLAP splits a plugin's functions between a main thread and an audio
 /// thread and lets the two run at once: reading a parameter and saving or
-/// loading state are main-thread functions a host may call while `process`
-/// runs. This handle makes exactly those calls.
+/// loading state, the plugin's window, its timers and `on_main_thread` are
+/// main-thread functions a host may call while `process` runs. This handle
+/// makes exactly those calls.
 pub struct ClapControl {
     plugin: *const clap_plugin,
     ext_params: *const clap_plugin_params,
     ext_state: *const clap_plugin_state,
+    ext_gui: *const clap_plugin_gui,
+    ext_timers: *const clap_plugin_timer_support,
     name: String,
-    /// The flags the plugin raises through the host.
+    /// What the plugin asks for through the host.
     host: Arc<HostData>,
-    alive: Arc<Mutex<bool>>,
+    gate: Arc<Gate>,
     /// Keeps the library mapped for as long as the handle exists.
-    _bundle: Arc<ClapBundle>,
+    bundle: Arc<ClapBundle>,
 }
 
 // SAFETY: the handle only calls the plugin's main-thread functions
-// (`params.get_value`, `state.save`, `state.load`), which CLAP allows
-// beside the audio thread's `process`. The pointers are dereferenced only
-// while `alive` is locked and `true`, and `ClapPlugin::drop` takes the
-// same lock before it destroys the plugin, so they are never used after.
+// (`params.get_value`, `state.save`, `state.load`, `gui`, `on_timer`,
+// `on_main_thread`), which CLAP allows beside the audio thread's `process`.
+// The pointers are dereferenced only inside `Gate::enter`, and
+// `ClapPlugin::drop` shuts the gate before it destroys the plugin, so they
+// are never used after.
 unsafe impl Send for ClapControl {}
 
 impl ClapControl {
     /// Runs `call` with the plugin kept alive, or fails if it is gone.
     fn with_plugin<T>(&self, call: impl FnOnce() -> Result<T>) -> Result<T> {
-        let alive = self
-            .alive
-            .lock()
-            .map_err(|_| msg("a plugin call panicked earlier"))?;
-        if !*alive {
-            return Err(SuperbError::InvalidState {
-                why: "the plugin instance has been dropped",
-            });
-        }
-        call()
+        self.gate.enter(call)
     }
 }
 
@@ -1356,6 +1439,61 @@ impl PluginControl for ClapControl {
     fn take_requests(&self) -> PluginRequests {
         self.host.take_requests()
     }
+
+    fn service(&self) {
+        let _ = self.with_plugin(|| {
+            if self.host.callback.swap(false, Ordering::AcqRel) {
+                // SAFETY: the plugin is alive for the length of the call.
+                unsafe {
+                    if let Some(on_main_thread) = (*self.plugin).on_main_thread {
+                        on_main_thread(self.plugin);
+                    }
+                }
+            }
+            // SAFETY: null, or an extension that lives as long as the plugin.
+            let on_timer = unsafe { self.ext_timers.as_ref() }.and_then(|ext| ext.on_timer);
+            if let Some(on_timer) = on_timer {
+                // The table is not held during a call: a plugin registers and
+                // removes timers from inside one.
+                let table = || self.host.timers.lock().unwrap_or_else(|e| e.into_inner());
+                let due = table().due(Instant::now());
+                for id in due {
+                    let registered = table().has(id);
+                    if registered {
+                        // SAFETY: as above, with a timer the plugin registered.
+                        unsafe { on_timer(self.plugin, id) };
+                    }
+                }
+            }
+            Ok(())
+        });
+        let window = self
+            .host
+            .window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(window) = window {
+            window.deliver();
+        }
+    }
+
+    fn has_editor(&self) -> bool {
+        // SAFETY: the plugin is alive for the length of the call.
+        self.with_plugin(|| Ok(unsafe { editor::has_editor(self.plugin, self.ext_gui) }))
+            .unwrap_or(false)
+    }
+
+    fn create_editor(&self) -> Result<Box<dyn HostedEditor>> {
+        Ok(Box::new(ClapEditor::create(
+            self.plugin,
+            self.ext_gui,
+            self.name.clone(),
+            Arc::clone(&self.host),
+            Arc::clone(&self.gate),
+            Arc::clone(&self.bundle),
+        )?))
+    }
 }
 
 impl core::fmt::Debug for ClapControl {
@@ -1368,10 +1506,24 @@ impl core::fmt::Debug for ClapControl {
 
 impl Drop for ClapPlugin {
     fn drop(&mut self) {
-        // Wait out any call a `ClapControl` is in, and stop later ones.
-        let gate = Arc::clone(&self.alive);
-        let mut alive = gate.lock().unwrap_or_else(|e| e.into_inner());
-        *alive = false;
+        // Wait out any call a `ClapControl` or `ClapEditor` is in, and stop
+        // later ones.
+        let gate = Arc::clone(&self.gate);
+        let mut gone = gate.gone.lock().unwrap_or_else(|e| e.into_inner());
+        *gone = true;
+        let window = self
+            .host_data
+            .window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if window.is_some() {
+            // SAFETY: a window is open, so the extension is there; a plugin's
+            // window goes before the plugin does.
+            if let Some(destroy) = unsafe { (*self.ext_gui).destroy } {
+                unsafe { destroy(self.plugin) };
+            }
+        }
         self.deactivate();
         // SAFETY: destroy is the last call on a plugin; `plugin` is valid until here.
         if let Some(destroy) = unsafe { (*self.plugin).destroy } {
@@ -1602,6 +1754,159 @@ mod tests {
             "cleared on read"
         );
         p.on_main_thread();
+    }
+
+    use crate::primitives::plugins::EditorParent;
+
+    /// The platform's own kind of parent. The test plugin only writes the
+    /// number down.
+    fn parent(id: u32) -> EditorParent {
+        if cfg!(target_os = "macos") {
+            EditorParent::NsView(id as usize)
+        } else if cfg!(target_os = "windows") {
+            EditorParent::Hwnd(id as usize)
+        } else {
+            EditorParent::X11Window(id)
+        }
+    }
+
+    const CREATED: &str = if cfg!(target_os = "macos") {
+        "create cocoa"
+    } else if cfg!(target_os = "windows") {
+        "create win32"
+    } else {
+        "create x11"
+    };
+
+    #[test]
+    fn a_window_is_made_put_in_a_parent_resized_and_made_again() {
+        let _guard = serial();
+        let b = bundle();
+        let p = b.instantiate(TEST_PLUGIN_ID).unwrap();
+        let control = p.control().unwrap();
+        test_plugin::take_window_log();
+        assert!(p.has_editor() && control.has_editor());
+        let mut editor = control.create_editor().unwrap();
+        assert_eq!(editor.size(), (320, 200), "known before it is attached");
+        assert!(editor.can_resize());
+        let second = control.create_editor().err().unwrap();
+        assert!(second.to_string().contains("already open"), "{second}");
+        assert_eq!(test_plugin::take_window_log(), [CREATED]);
+
+        editor.attach(parent(77)).unwrap();
+        assert_eq!(test_plugin::take_window_log(), ["parent 77", "show"]);
+        editor.resize(320, 200).unwrap();
+        assert!(test_plugin::take_window_log().is_empty(), "already is");
+        editor.resize(50, 60).unwrap();
+        assert_eq!(editor.size(), (100, 60), "as narrow as it goes");
+        assert_eq!(test_plugin::take_window_log(), ["size 100x60"]);
+
+        editor.detach();
+        editor.detach();
+        assert_eq!(test_plugin::take_window_log(), ["hide", "destroy"]);
+        assert_eq!(editor.size(), (100, 60), "what it was");
+        assert!(!editor.can_resize() && editor.resize(400, 300).is_err());
+        assert!(!test_plugin::ask_for_size(10, 10), "no window to resize");
+
+        // A parent the plugin refuses leaves nothing open.
+        assert!(editor.attach(parent(13)).is_err());
+        assert_eq!(
+            test_plugin::take_window_log(),
+            [CREATED, "parent 13", "destroy"]
+        );
+        // Closed, so another editor may have the window, and the first one
+        // going does not take it away.
+        let other = control.create_editor().unwrap();
+        drop(editor);
+        assert_eq!(test_plugin::take_window_log(), [CREATED]);
+        drop(other);
+        assert_eq!(test_plugin::take_window_log(), ["destroy"]);
+
+        let mut editor = p.create_editor().unwrap();
+        let wrong = if cfg!(target_os = "macos") {
+            EditorParent::Hwnd(1)
+        } else {
+            EditorParent::NsView(1)
+        };
+        assert!(matches!(
+            editor.attach(wrong),
+            Err(SuperbError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn a_plugin_that_goes_first_takes_its_window_along() {
+        let _guard = serial();
+        let b = bundle();
+        let p = b.instantiate(TEST_PLUGIN_ID).unwrap();
+        let control = p.control().unwrap();
+        let mut editor = control.create_editor().unwrap();
+        editor.attach(parent(5)).unwrap();
+        test_plugin::take_window_log();
+        drop(p);
+        assert_eq!(
+            test_plugin::take_window_log(),
+            ["destroy", "plugin destroyed"]
+        );
+        assert!(!editor.can_resize());
+        assert!(editor.resize(400, 300).is_err());
+        assert!(editor.attach(parent(5)).is_err());
+        assert!(!control.has_editor() && control.create_editor().is_err());
+        control.service();
+        editor.detach();
+        drop(editor);
+        assert!(test_plugin::take_window_log().is_empty(), "nothing to undo");
+    }
+
+    #[test]
+    fn a_size_asked_for_reaches_the_application_which_may_use_the_plugin() {
+        let _guard = serial();
+        let b = bundle();
+        let p = b.instantiate(TEST_PLUGIN_ID).unwrap();
+        let mut editor = p.create_editor().unwrap();
+        assert!(!test_plugin::ask_for_size(640, 480), "nobody listens");
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&heard);
+        let control = p.control().unwrap();
+        editor.set_resize_callback(Box::new(move |w, h| {
+            // Asked for in the middle of a call to the plugin, too.
+            assert_eq!(control.param_value(7).unwrap(), 1.0);
+            log.lock().unwrap().push((w, h));
+        }));
+        editor.attach(parent(5)).unwrap();
+        assert!(test_plugin::ask_for_size(640, 480));
+        editor.resize(500, 400).unwrap();
+        assert_eq!(*heard.lock().unwrap(), [(640, 480), (500, 401)]);
+
+        // From another thread it waits for `service`.
+        std::thread::spawn(|| assert!(test_plugin::ask_for_size(700, 500)))
+            .join()
+            .unwrap();
+        assert_eq!(heard.lock().unwrap().len(), 2);
+        p.control().unwrap().service();
+        assert_eq!(heard.lock().unwrap()[2], (700, 500));
+    }
+
+    #[test]
+    fn service_runs_timers_and_the_call_back_a_plugin_asked_for() {
+        let _guard = serial();
+        let b = bundle();
+        let p = b.instantiate(TEST_PLUGIN_ID).unwrap();
+        let control = p.control().unwrap();
+        test_plugin::take_window_log();
+        control.service();
+        assert!(test_plugin::take_window_log().is_empty(), "nothing asked");
+        test_plugin::ask_for_main_thread();
+        let timer = test_plugin::ask_for_timer(1).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        control.service();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        control.service();
+        assert_eq!(
+            test_plugin::take_window_log(),
+            ["on_main_thread".to_string(), format!("timer {timer}")],
+            "once each: the timer removes itself"
+        );
     }
 
     #[test]
