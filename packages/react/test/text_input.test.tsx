@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createRoot, dispatch, TextInput, type NativeEvent, type Op } from "../src";
+import { dispatch, TextInput, type NativeEvent, type Op } from "../src";
+import { createRoot } from "../src/daw";
 
 function mountInput(props: Parameters<typeof TextInput>[0]) {
   const ops: Op[] = [];

@@ -1,4 +1,4 @@
-"""Writes docs/flows/<flow>.ref.md.
+"""Writes docs/daw/<flow>.ref.md.
 
 The signatures, doc comments, "Made of:" lines, struct fields, enum
 variants and methods come from the source; what each argument means, what
@@ -7,16 +7,16 @@ from the repository root after changing a flow's public functions:
 
     python3 scripts/reference.py
 
-docs/flows/<flow>.ref.md is generated. Do not edit it. The human page
-docs/flows/<flow>.md is written by hand and links to it."""
+docs/daw/<flow>.ref.md is generated. Do not edit it. The human page
+docs/daw/<flow>.md is written by hand and links to it."""
 import pathlib, re, textwrap
 
 ROOT = pathlib.Path(".")
 FLOWS = [
-    ("session", ["src/session/mod.rs", "src/session/folder.rs", "src/session/warnings.rs"]), ("track", "src/track.rs"), ("clip", "src/clip.rs"),
-    ("marker", "src/marker.rs"), ("transport", "src/transport.rs"), ("send", "src/send.rs"),
-    ("midi", "src/midi.rs"), ("record", ["src/record/mod.rs", "src/record/recovery.rs", "src/record/capture.rs"]), ("metronome", "src/metronome.rs"),
-    ("export", "src/export.rs"), ("devices", "src/devices.rs"), ("insert", "src/insert.rs"), ("plugin", "src/plugin.rs"),
+    ("session", ["src/daw/session/mod.rs", "src/daw/session/folder.rs", "src/daw/session/warnings.rs"]), ("track", "src/daw/track.rs"), ("clip", "src/daw/clip.rs"),
+    ("marker", "src/daw/marker.rs"), ("transport", "src/daw/transport.rs"), ("send", "src/daw/send.rs"),
+    ("midi", "src/daw/midi.rs"), ("record", ["src/daw/record/mod.rs", "src/daw/record/recovery.rs", "src/daw/record/capture.rs"]), ("metronome", "src/daw/metronome.rs"),
+    ("export", "src/daw/export.rs"), ("devices", "src/daw/devices.rs"), ("insert", "src/daw/insert.rs"), ("plugins", "src/daw/plugins.rs"),
 ]
 
 def methods_of(lines, name):
@@ -264,20 +264,20 @@ note("insert::reduction", returns="dB taken off at the end of the last block (ze
      example="if let Some(db) = insert::reduction(&session, comp) {\n    println!(\"-{db:.1} dB\");\n}")
 
 # ---- plugin ----
-note("plugin::scan", returns="a descriptor per plugin found: name, vendor, id, features and the bundle's path. Empty when none is installed", errors="`SuperbError::Cancelled` when `progress` is cancelled; otherwise never: a bundle that does not load, or a folder that cannot be read, is skipped", undo="none",
-     example="for p in plugin::scan(None)? {\n    println!(\"{} ({})\", p.name, p.vendor);\n}",
+note("plugins::scan", returns="a descriptor per plugin found: name, vendor, id, features and the bundle's path. Empty when none is installed", errors="`SuperbError::Cancelled` when `progress` is cancelled; otherwise never: a bundle that does not load, or a folder that cannot be read, is skipped", undo="none",
+     example="for p in plugins::scan(None)? {\n    println!(\"{} ({})\", p.name, p.vendor);\n}",
      progress="`None`, or a `Progress` whose total is the bundles found and which advances one per bundle loaded")
-note("plugin::params", returns="one `ParamInfo` per parameter, in the plugin's order: `id`, `name`, `min`, `max`, `default`", errors="an unknown insert; an insert that is not a plugin; a plugin that could not be loaded (the error says why)", undo=NONE,
-     example="for p in plugin::params(&mut session, verb)? {\n    println!(\"{} {}\", p.id, p.name);\n}")
-note("plugin::param", returns="nothing", errors="an unknown insert or parameter; a value outside the parameter's `min..=max` or not finite; a plugin that could not be loaded", undo=DRAG + "; the running plugin gets the value at its next block, and an undo sends the old one",
-     example="plugin::param(&mut session, verb, mix.id, 0.3)?;",
-     param="a `PluginParamId`: `ParamInfo::id` from `plugin::params`, or `PluginParamId::new(n)` for the plugin's own number", value="a plain value inside the parameter's range")
-note("plugin::value", returns="the parameter's value as the plugin reports it now", errors="an unknown insert or parameter; a plugin that could not be loaded; a format that cannot be read while it runs", undo=NONE,
-     example="let wet = plugin::value(&mut session, verb, mix.id)?;", param="a `PluginParamId`, from `plugin::params`")
-note("plugin::changes", returns="each `PluginChange` the plugin reported since the last call, in order: `Touched { id }`, `Value { id, value }`, `Released { id }`. Empty when it changed nothing", errors="an unknown insert; an insert that is not a plugin; a plugin that could not be loaded", undo=DRAG + ", for each value the plugin reports; the value is not sent back to the plugin, and an undo sends the one before",
-     example="for change in plugin::changes(&mut session, verb)? {\n    if let PluginChange::Value { id, value } = change {\n        println!(\"{id} is now {value}\");\n    }\n}")
-note("plugin::missing", returns="each plugin insert whose plugin is not loaded, with the error the loader gave", errors="never; a query", undo="none",
-     example="for (insert, why) in plugin::missing(&session) {\n    println!(\"{insert:?}: {why}\");\n}")
+note("plugins::params", returns="one `ParamInfo` per parameter, in the plugin's order: `id`, `name`, `min`, `max`, `default`", errors="an unknown insert; an insert that is not a plugin; a plugin that could not be loaded (the error says why)", undo=NONE,
+     example="for p in plugins::params(&mut session, verb)? {\n    println!(\"{} {}\", p.id, p.name);\n}")
+note("plugins::param", returns="nothing", errors="an unknown insert or parameter; a value outside the parameter's `min..=max` or not finite; a plugin that could not be loaded", undo=DRAG + "; the running plugin gets the value at its next block, and an undo sends the old one",
+     example="plugins::param(&mut session, verb, mix.id, 0.3)?;",
+     param="a `PluginParamId`: `ParamInfo::id` from `plugins::params`, or `PluginParamId::new(n)` for the plugin's own number", value="a plain value inside the parameter's range")
+note("plugins::value", returns="the parameter's value as the plugin reports it now", errors="an unknown insert or parameter; a plugin that could not be loaded; a format that cannot be read while it runs", undo=NONE,
+     example="let wet = plugins::value(&mut session, verb, mix.id)?;", param="a `PluginParamId`, from `plugins::params`")
+note("plugins::changes", returns="each `PluginChange` the plugin reported since the last call, in order: `Touched { id }`, `Value { id, value }`, `Released { id }`. Empty when it changed nothing", errors="an unknown insert; an insert that is not a plugin; a plugin that could not be loaded", undo=DRAG + ", for each value the plugin reports; the value is not sent back to the plugin, and an undo sends the one before",
+     example="for change in plugins::changes(&mut session, verb)? {\n    if let PluginChange::Value { id, value } = change {\n        println!(\"{id} is now {value}\");\n    }\n}")
+note("plugins::missing", returns="each plugin insert whose plugin is not loaded, with the error the loader gave", errors="never; a query", undo="none",
+     example="for (insert, why) in plugins::missing(&session) {\n    println!(\"{insert:?}: {why}\");\n}")
 
 # ---- midi ----
 note("midi::play_note", returns="nothing", errors="the MIDI queue is full (out-of-range values are refused where they are made)", undo=NONE, example="midi::play_note(&mut session, MidiChannel::new(0)?, Pitch::MIDDLE_C, Velocity::new(100)?)?;   // middle C on channel 1",
@@ -424,12 +424,12 @@ for flow, paths in FLOWS:
     page = (
         f"# {flow} reference\n\n"
         "<!-- Generated from the source by scripts/reference.py. Do not edit this file. -->\n\n"
-        f"Every function of `superb::{flow}`: what it takes, returns and refuses, and how it undoes.\n\n"
+        f"Every function of `superb::daw::{flow}`: what it takes, returns and refuses, and how it undoes.\n\n"
         f"For whole programs, see [{flow}]({flow}.md). A `Result<T>` is `Ok(T)` or a\n"
         "`SuperbError`; the errors listed are the ones you can cause.\n\n"
         + ref_text
     )
     if not page.endswith("\n"):
         page += "\n"
-    (ROOT / "docs" / "flows" / f"{flow}.ref.md").write_text(page)
+    (ROOT / "docs" / "daw" / f"{flow}.ref.md").write_text(page)
     print(f"{flow}: {len(verbs)} verbs, {len(types)} types")

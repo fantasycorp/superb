@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::Result;
 
-/// A plugin's description, as `superb::dsp::export::info_json` writes it.
+/// A plugin's description, as `superb::plugin::export::info_json` writes it.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Info {
     pub name: String,

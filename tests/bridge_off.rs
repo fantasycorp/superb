@@ -1,9 +1,11 @@
-//! The bridge costs nothing when it is off: the default build compiles no
-//! `superb::bridge` and links none of its dependencies.
+//! The bridge costs nothing when it is off: `daw` alone compiles no
+//! `superb::daw::bridge` and links none of its dependencies.
+
+#![cfg(feature = "daw")]
 
 #[cfg(not(feature = "bridge"))]
 #[test]
-fn the_default_build_has_no_bridge() {
+fn daw_alone_has_no_bridge() {
     let out = std::process::Command::new(env!("CARGO"))
         .args([
             "tree",
@@ -14,6 +16,8 @@ fn the_default_build_has_no_bridge() {
             "none",
             "-p",
             "superb",
+            "--features",
+            "daw",
         ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -27,12 +31,12 @@ fn the_default_build_has_no_bridge() {
     assert!(tree.contains("serde_json"), "the tree was read: {tree}");
     assert!(
         !tree.contains("ts-rs"),
-        "ts-rs is in the default build:\n{tree}"
+        "ts-rs is in the daw build:\n{tree}"
     );
 }
 
 #[cfg(feature = "bridge")]
 #[test]
 fn the_bridge_is_there_when_asked_for() {
-    let _ = superb::bridge::FRAME_VERSION;
+    let _ = superb::daw::bridge::FRAME_VERSION;
 }

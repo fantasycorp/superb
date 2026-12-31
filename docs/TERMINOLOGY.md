@@ -5,26 +5,26 @@ What the DAW words mean, and which one to use in code, docs and on screen.
 - New to DAWs? Start with [the words that confuse people](#words-that-confuse-musicians).
 - Writing code or docs for Superb? See [one word per thing](#one-word-per-thing).
 
-## Primitives
+## The engine: `audio` and `daw::primitives`
 
 | Prefer saying | Module | What it is in a DAW |
 |---|---|---|
-| Shared types / basics | `primitives` (root) | Sample rate, time, IDs, errors — the shared vocabulary |
-| Audio buffers | `primitives::buffers` | Short chunks of samples the engine processes each callback |
-| Real-time helpers | `primitives::realtime` | Safe ways for the UI and the audio engine to share knobs and queues without glitches |
-| Transport | `primitives::transport` | Play / stop / locate, tempo, loop — the transport bar |
-| Signal path / routing graph | `primitives::graph` | How audio is wired: track → inserts → buses → master (not a chart "graph") |
-| Mixer / channel strips | `primitives::mixer` | Faders, pan, mute/solo, meters, sends, insert chains |
-| MIDI | `primitives::midi` | Notes and controllers (not audio) |
-| Engine, devices and files | `primitives::io` | The block loop, speakers, mics, bounce, open/save audio files |
-| Memory (what the session remembers and saves; a musician just says the session) | `primitives::session` | Tracks and their state, clips (archived ones included), markers, tempo, routing |
-| Undo history | `primitives::undo` | Undo / redo stack |
-| Automation | `primitives::automation` | Envelopes that move knobs over time |
-| Meters, loudness | `primitives::analysis` | Peak, true peak, RMS, LUFS; normalising; lining two takes up; finding silence |
-| Dynamics | `primitives::graph::dynamics` | Compressor, limiter, gate, de-esser, leveler: a level turned into a gain |
-| Plugin host | `primitives::plugins` | Loading other people's effects and instruments (CLAP, VST3) |
+| Shared types / basics | `audio` (root) | Sample rate, time, IDs, errors — the shared vocabulary |
+| Audio buffers | `audio::buffers` | Short chunks of samples the engine processes each callback |
+| Real-time helpers | `audio::realtime` | Safe ways for the UI and the audio engine to share knobs and queues without glitches |
+| Transport | `audio::transport` | Play / stop / locate, tempo, loop — the transport bar |
+| Signal path / routing graph | `audio::graph` | How audio is wired: track → inserts → buses → master (not a chart "graph") |
+| Mixer / channel strips | `daw::primitives::mixer` | Faders, pan, mute/solo, meters, sends, insert chains |
+| MIDI | `audio::midi` | Notes and controllers (not audio) |
+| Engine, devices and files | `audio::io` | The block loop, speakers, mics, bounce, open/save audio files |
+| Memory (what the session remembers and saves; a musician just says the session) | `daw::primitives::session` | Tracks and their state, clips (archived ones included), markers, tempo, routing |
+| Undo history | `daw::primitives::undo` | Undo / redo stack |
+| Automation | `daw::primitives::automation` | Envelopes that move knobs over time |
+| Meters, loudness | `audio::analysis` | Peak, true peak, RMS, LUFS; normalising; lining two takes up; finding silence |
+| Dynamics | `audio::graph::dynamics` | Compressor, limiter, gate, de-esser, leveler: a level turned into a gain |
+| Plugin host | `daw::primitives::plugins` | Loading other people's effects and instruments (CLAP, VST3) |
 
-## Flows
+## Flows, in `daw`
 
 | Prefer saying | Module | What it is in a DAW |
 |---|---|---|
@@ -35,7 +35,7 @@ What the DAW words mean, and which one to use in code, docs and on screen.
 | The transport | `transport` | Start, stop, locate, loop; where the playhead is |
 | A send | `send` | A copy of a track into a bus: add, remove, level, on/off |
 | An insert, an effect | `insert` | An effect in a track's signal path: add, order, parameters, bypass |
-| A plugin | `plugin` | Someone else's effect or instrument: find, set, open its window |
+| Someone else's plugin | `plugins` | An effect or instrument: find, set, open its window |
 | MIDI, the keyboard | `midi` | Playing notes, connecting a controller |
 | Recording | `record` | Start, stop; a clip on every armed track; punch in and out |
 | The metronome, the click | `metronome` | A click while rolling; count-in before a recording |
@@ -96,9 +96,9 @@ column is what not to say in code, docs or UI text.
 - **LUFS** — Loudness units relative to full scale (`analysis::meter::Loudness`): what the ear hears over time rather than what the meter's needle touches. Momentary (400 ms), short-term (3 s), integrated (the whole programme, gated so silence does not count). Podcasts deliver at −16, broadcast at −23.
 - **Offset** — How many samples one recording lags another (`analysis::offset::estimate`), found from the audio itself, with a confidence; what lines a second microphone or a remote guest up.
 - **Recover** — Placing the recordings a crash left unfinished: their files are still there with their tags; `record::unfinished` lists them and `record::recover` finishes the headers and places the clips. Nothing is deleted.
-- **Insert** — An effect or instrument sitting in a track's signal path, in order. The memory stores it (`Insert`); the `insert` flow adds, moves, sets and bypasses it. The built-in effects (`Effect::Compressor`, `Limiter`, `Gate`, `DeEsser`, `Leveler`) are built into the mixer on every rebuild. A plugin insert (`Effect::Plugin`) is loaded once and kept running across rebuilds; the `plugin` flow lists and sets its parameters.
+- **Insert** — An effect or instrument sitting in a track's signal path, in order. The memory stores it (`Insert`); the `insert` flow adds, moves, sets and bypasses it. The built-in effects (`Effect::Compressor`, `Limiter`, `Gate`, `DeEsser`, `Leveler`) are built into the mixer on every rebuild. A plugin insert (`Effect::Plugin`) is loaded once and kept running across rebuilds; the `plugins` flow lists and sets its parameters.
 - **Warning** — Something a call noticed and carried on past that a person should hear about: audio that did not load, recordings a crash left unfinished, state that will not be saved, a plugin that did not load. Written to the log and kept as a `Warning` until `session::warnings` hands it over.
-- **Progress** — The handle a long operation (`export::bounce`, `export::stems`, `session::import_audio`, `plugin::scan`) reports how far it has got to, and that any thread can cancel; a cancelled operation returns `SuperbError::Cancelled` and leaves no file behind.
+- **Progress** — The handle a long operation (`export::bounce`, `export::stems`, `session::import_audio`, `plugins::scan`) reports how far it has got to, and that any thread can cancel; a cancelled operation returns `SuperbError::Cancelled` and leaves no file behind.
 - **Revision** — A counter the memory moves at every change (`Memory::revision`), and one per area (`Memory::revisions`: session, tracks, clips, markers, timeline, state) so a view redraws only what changed.
 - **State vs. edit** — A track's mute, solo, arm, monitor and input, a clip's mute, a send's on/off, whether playback loops, the click and its count-in, and where the playhead is are state: heard at the next block, never in the undo history, never in `memory.json`, and saved only where the application says with `session::state_file` (a `state.json` beside the memory, say). Everything else you change is an edit: undoable, and saved with `session::save`.
 

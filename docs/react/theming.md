@@ -16,7 +16,8 @@ Two built-in themes ship under `themes`:
   2 px radius, Helvetica Neue + Berkeley Mono).
 
 ```tsx
-import { ThemeProvider, themes, Transport, View } from "@fantasycorp/superb";
+import { ThemeProvider, themes, View } from "@fantasycorp/superb";
+import { Transport } from "@fantasycorp/superb/daw";
 
 <ThemeProvider theme={themes.hardware}>
   <View className="flex-1 p-3 bg-background">

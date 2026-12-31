@@ -7,13 +7,13 @@
 use std::path::Path;
 use std::process::Command;
 
-use superb::primitives::buffers::PlanarBuffer;
-use superb::primitives::graph::{BlockTime, ProcessContext};
-use superb::primitives::midi::{MidiChannel, MidiEvent, MidiEventBuffer, MidiMessage};
-use superb::primitives::plugins::clap::ClapBundle;
-use superb::primitives::plugins::vst3;
-use superb::primitives::plugins::{PluginDescriptor, PluginInstance};
-use superb::primitives::SampleRate;
+use superb::audio::buffers::PlanarBuffer;
+use superb::audio::graph::{BlockTime, ProcessContext};
+use superb::audio::midi::{MidiChannel, MidiEvent, MidiEventBuffer, MidiMessage};
+use superb::audio::SampleRate;
+use superb::daw::primitives::plugins::clap::ClapBundle;
+use superb::daw::primitives::plugins::vst3;
+use superb::daw::primitives::plugins::{PluginDescriptor, PluginInstance};
 
 use crate::plugin::Info;
 use crate::{on_path, run_checked, Result};

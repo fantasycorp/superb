@@ -1,51 +1,89 @@
 //! # superb
 //!
 //! An open-source, permissively licensed (Apache-2.0 OR MIT) Rust SDK for
-//! building a digital audio workstation and audio plugins.
+//! making audio plugins and building a digital audio workstation.
 //!
 //! New here? Start with the
 //! [quick start](https://github.com/fantasycorp/superb/blob/main/docs/quick-start.md).
 //!
-//! The crate is organised so you always know what a call will do:
+//! Four modules, each with one job:
 //!
-//! * **Flows** are top-level modules named after everyday tasks:
-//!   [`session`], [`track`], [`clip`], [`marker`], [`transport`], [`send`], [`insert`], [`plugin`], [`midi`],
-//!   [`record`], [`metronome`], [`export`] and [`devices`]. Each is a set of free functions over a
-//!   [`session::Session`] (its memory, undo history, audio and running engine), and every function's docs
-//!   end with a "Made of:" list of the primitive calls it performs, so you
-//!   can call those yourself when the flow is not quite what you want.
-//! * **[`dsp`]** is for writing an instrument ([`dsp::Voice`]) or an effect
-//!   ([`dsp::Effect`]) once: for a track in a session, and as a VST3, Audio
-//!   Unit and CLAP plugin.
-//! * **[`sequence`]** is for writing notes: text patterns that become the
-//!   notes of a MIDI clip. It knows no session, and no flow needs it.
-//! * **[`primitives`]** are the engine: sample-accurate time, buffers, the
-//!   real-time graph, the mixer, MIDI, automation, the memory with undo,
-//!   plugin hosting and device / file I/O. They know nothing
-//!   about flows.
+//! * **[`plugin`]** makes a plugin: write an instrument
+//!   ([`plugin::Voice`]), an effect ([`plugin::Effect`]) or a note effect
+//!   ([`plugin::NoteEffect`]) once, and `export_plugin!` makes it a VST3,
+//!   Audio Unit and CLAP plugin.
+//! * **`daw`** (feature `daw`) builds a DAW, or any program that plays,
+//!   records or mixes: a session with tracks, clips, sends, inserts, undo
+//!   and files. `daw::plugins` loads other people's plugins; `plugin`
+//!   makes your own.
+//! * **[`audio`]** is the engine under both: sample-accurate time, buffers,
+//!   the real-time graph, MIDI, the transport, analysis, and device and
+//!   file I/O.
+//! * **`ui`** (feature `ui-render` or `ui`) draws React screens natively,
+//!   for a plugin's editor or a DAW's window.
 //!
-//! Feature flags: `clap` (CLAP plugin hosting, on by default), `devices`
-//! (audio input and output through cpal), `midi-io` (hardware MIDI input
-//! through midir), `hardware` (both), `files` (audio file decoding,
-//! resampling and bounce helpers), `vst3` (VST3 plugin hosting),
-//! `vst3-export`, `au-export` and `clap-export` (a `dsp` processor as a
-//! VST3, Audio Unit or CLAP plugin, all through `export_plugin!`),
-//! `geometry` (pixel maths for Rust renderers, `state::geometry`),
-//! `bridge` (state, events and commands for a React screen,
-//! `superb::bridge`), `ui` (React screens in a native window or a plugin
-//! editor, `superb::ui`), `ui-render` (the renderer alone) and `ui-wasm`
-//! (the renderer on a browser canvas). Without them the SDK draws nothing;
-//! any Rust UI can sit over [`state`], which needs no feature. Hardware
-//! and codecs are off by default so the crate builds and tests without
-//! audio hardware.
+//! `daw` uses `plugin`, `ui` and `audio`; `plugin` uses `ui` and `audio`;
+//! neither `plugin`, `ui` nor `audio` knows about `daw`. A plugin crate
+//! never compiles the DAW.
 //!
-//! A memory from nothing to sound, without an audio device:
+//! ## Features
+//!
+//! None is on by default. Start with the one for what you are making:
+//!
+//! | feature | turns on |
+//! |---|---|
+//! | `plugin` | plugin export: `vst3-export`, `au-export` and `clap-export`, all through `export_plugin!` |
+//! | `daw` | the `daw` module, CLAP hosting included |
+//!
+//! Then add what it needs:
+//!
+//! | feature | turns on |
+//! |---|---|
+//! | `devices` | audio input and output (cpal) |
+//! | `midi-io` | hardware MIDI input (midir) |
+//! | `hardware` | `devices` and `midi-io` |
+//! | `files` | audio file decoding, resampling and bounce helpers |
+//! | `vst3` | VST3 hosting in the DAW |
+//! | `bridge` | `daw::bridge`: the session's state, events and commands for a React screen |
+//! | `geometry` | `daw::state::geometry`: pixel maths for a screen drawn in Rust |
+//! | `ui` | React screens in a native window or a plugin's editor |
+//! | `ui-render` | the renderer alone, no window |
+//! | `ui-wasm` | the renderer on a browser canvas |
+//!
+//! Hardware and codecs are off so the crate builds and tests without audio
+//! hardware.
+//!
+//! ## An effect
 //!
 //! ```
-//! use superb::primitives::buffers::PlanarBuffer;
-//! use superb::primitives::session::TrackKind;
-//! use superb::primitives::{SuperbError, TimePosition};
-//! use superb::{clip, session, track, transport};
+//! use superb::plugin::*;
+//!
+//! #[derive(Default)]
+//! struct Drive;
+//!
+//! impl Effect for Drive {
+//!     const PARAMS: &[Param] = &[Param::db("Drive", 12.0)];
+//!
+//!     fn process(&mut self, planes: &mut [&mut [f32]], p: &Params) {
+//!         let [drive] = p.values();
+//!         let gain = db_to_linear(drive);
+//!         planes.iter_mut().flat_map(|plane| plane.iter_mut()).for_each(|x| *x = (*x * gain).tanh());
+//!     }
+//! }
+//!
+//! let mut fx = Fx::<Drive>::new();   // export_plugin!(Fx<Drive>) ships it
+//! fx.activate(48_000.0, 4)?;
+//! let mut audio = [0.5; 4];
+//! fx.process(&mut [&mut audio[..]], &[]);
+//! assert!(audio[3] > 0.9);
+//! # Ok::<(), superb::audio::SuperbError>(())
+//! ```
+//!
+//! ## A session
+//!
+//! ```
+//! # #[cfg(feature = "daw")] {
+//! use superb::daw::*;
 //!
 //! let mut session = session::new()?;   // a scratch folder; session::create names one
 //! let lead = track::add(&mut session, "lead", TrackKind::Audio)?;
@@ -61,103 +99,90 @@
 //! assert_eq!(audio.frames(), 1_024);
 //! assert!(audio.peak() > 0.05);
 //! # let _ = std::fs::remove_dir_all(&session.folder);
-//! # Ok::<(), SuperbError>(())
+//! # }
+//! # Ok::<(), superb::audio::SuperbError>(())
 //! ```
 //!
-//! The same thing from the primitives, bypassing the flows entirely:
+//! ## The engine alone
 //!
 //! ```
-//! use superb::primitives::graph::nodes::SineNode;
-//! use superb::primitives::io::Engine;
-//! use superb::primitives::mixer::Mixer;
-//! use superb::primitives::transport::Transport;
-//! use superb::primitives::SampleRate;
+//! use superb::audio::graph::nodes::SineNode;
+//! use superb::audio::graph::{AudioGraph, BlockTime};
+//! use superb::audio::midi::MidiEventBuffer;
+//! use superb::audio::SampleRate;
 //!
-//! let mut mixer = Mixer::new(2);
-//! let track = mixer.add_track("lead");
-//! let osc = mixer.graph_mut().add_node(Box::new(SineNode::new(440.0, 0.5, 2)));
-//! mixer.connect_source(osc, track).unwrap();
-//! mixer.track_params(track).unwrap().set_volume_db(-6.0);
-//!
-//! let mut engine = Engine::new(mixer, Transport::new(SampleRate::HZ_48K, 120.0));
-//! engine.transport_mut().play();
-//! let audio = superb::primitives::io::offline::render(&mut engine, SampleRate::HZ_48K, 256, 48_000).unwrap();
-//! assert_eq!(audio.frames(), 48_000);
-//! assert!(audio.peak() > 0.1 && audio.peak() < 0.5);
+//! let mut graph = AudioGraph::new();
+//! let osc = graph.add_node(Box::new(SineNode::new(440.0, 0.5, 2)));
+//! graph.set_output(osc)?;
+//! graph.prepare(SampleRate::HZ_48K, 256)?;
+//! graph.process(BlockTime::free_running(), 256, &MidiEventBuffer::with_capacity(0), None)?;
+//! assert!(graph.output().peak() > 0.4);
+//! # Ok::<(), superb::audio::SuperbError>(())
 //! ```
 
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![warn(missing_docs)]
 
-#[cfg(feature = "bridge")]
-pub mod bridge;
-pub mod clip;
-pub mod devices;
-pub mod dsp;
-pub mod export;
-pub mod insert;
-pub mod marker;
-pub mod metronome;
-pub mod midi;
+pub mod audio;
+#[cfg(feature = "daw")]
+pub mod daw;
 pub mod plugin;
-pub mod prelude;
-pub mod primitives;
-pub mod record;
-pub mod send;
-pub mod sequence;
-pub mod session;
-pub mod state;
-pub mod track;
-pub mod transport;
 #[cfg(feature = "ui-render")]
 pub mod ui;
 
 /// The plugin pages' examples: `export_plugin!` needs an export feature.
 #[cfg(all(doctest, feature = "clap-export"))]
 mod plugin_page_examples {
-    #[doc = include_str!("../docs/plugins/index.md")]
+    #[doc = include_str!("../docs/plugin/index.md")]
     mod index {}
-    #[doc = include_str!("../docs/plugins/sound.md")]
+    #[doc = include_str!("../docs/plugin/sound.md")]
     mod sound {}
 }
 
 /// The examples in the Markdown pages, compiled and run as doctests, so a
-/// page cannot drift from the API: `cargo test --doc --features hardware,files`.
-/// They need every feature because the pages show devices and resampling.
-#[cfg(all(doctest, feature = "hardware", feature = "files"))]
+/// page cannot drift from the API: `cargo test --doc --features daw,plugin,hardware,files`.
+/// They need all of these because the pages show devices, resampling and
+/// `export_plugin!`.
+#[cfg(all(
+    doctest,
+    feature = "daw",
+    feature = "plugin",
+    feature = "hardware",
+    feature = "files"
+))]
 mod markdown_examples {
     #[doc = include_str!("../README.md")]
     mod readme {}
     #[doc = include_str!("../docs/quick-start.md")]
     mod quick_start {}
-    #[doc = include_str!("../docs/flows.md")]
-    mod flows_index {}
-    #[doc = include_str!("../docs/flows/session.md")]
+    #[doc = include_str!("../docs/daw/index.md")]
+    mod daw_index {}
+    #[doc = include_str!("../docs/daw/session.md")]
     mod session {}
-    #[doc = include_str!("../docs/flows/track.md")]
+    #[doc = include_str!("../docs/daw/track.md")]
     mod track {}
-    #[doc = include_str!("../docs/flows/clip.md")]
+    #[doc = include_str!("../docs/daw/clip.md")]
     mod clip {}
-    #[doc = include_str!("../docs/flows/marker.md")]
+    #[doc = include_str!("../docs/daw/marker.md")]
     mod marker {}
-    #[doc = include_str!("../docs/flows/transport.md")]
+    #[doc = include_str!("../docs/daw/transport.md")]
     mod transport {}
-    #[doc = include_str!("../docs/flows/send.md")]
+    #[doc = include_str!("../docs/daw/send.md")]
     mod send {}
-    #[doc = include_str!("../docs/flows/insert.md")]
+    #[doc = include_str!("../docs/daw/insert.md")]
     mod insert {}
-    #[doc = include_str!("../docs/flows/plugin.md")]
-    mod plugin {}
-    #[doc = include_str!("../docs/flows/midi.md")]
+    #[doc = include_str!("../docs/daw/plugins.md")]
+    mod plugins {}
+    #[doc = include_str!("../docs/daw/midi.md")]
     mod midi {}
-    #[doc = include_str!("../docs/flows/record.md")]
+    #[doc = include_str!("../docs/daw/record.md")]
     mod record {}
-    #[doc = include_str!("../docs/flows/metronome.md")]
+    #[doc = include_str!("../docs/daw/metronome.md")]
     mod metronome {}
-    #[doc = include_str!("../docs/flows/export.md")]
+    #[doc = include_str!("../docs/daw/export.md")]
     mod export {}
-    #[doc = include_str!("../docs/flows/devices.md")]
+    #[doc = include_str!("../docs/daw/devices.md")]
     mod devices {}
 }
 
@@ -166,11 +191,11 @@ mod tests {
     #[cfg(feature = "files")]
     #[test]
     fn files_feature_is_wired_through() {
-        use crate::primitives::buffers::PlanarBuffer;
-        use crate::primitives::io::files::AudioFile;
-        use crate::primitives::SampleRate;
+        use crate::audio::buffers::PlanarBuffer;
+        use crate::audio::io::files::AudioFile;
+        use crate::audio::SampleRate;
 
-        let _ = crate::primitives::io::FILES_FEATURE;
+        let _ = crate::audio::io::FILES_FEATURE;
         let file = AudioFile {
             buffer: PlanarBuffer::new(1, 48),
             sample_rate: SampleRate::HZ_48K,
@@ -179,8 +204,8 @@ mod tests {
         let cd = file.resampled_to(SampleRate::CD).unwrap();
         assert_eq!(
             cd.frames(),
-            crate::primitives::io::files::resampled_frames(48, SampleRate::HZ_48K, SampleRate::CD)
+            crate::audio::io::files::resampled_frames(48, SampleRate::HZ_48K, SampleRate::CD)
         );
-        assert!(crate::primitives::io::files::decode_bytes(vec![0u8; 64], None).is_err());
+        assert!(crate::audio::io::files::decode_bytes(vec![0u8; 64], None).is_err());
     }
 }

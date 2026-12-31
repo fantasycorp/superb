@@ -4,8 +4,12 @@
 
 import { beforeEach, describe, expect, test } from "bun:test";
 import { createElement as h } from "react";
-import { Arrangement, Control, DevicePanel, LANES, Mixer, MixerStrip, Transport, applyEvent, createRoot, dispatch, fromKnob, setSnapshot, toKnob, select, type NativeEvent, type Op } from "../src";
-import type { Command } from "../src";
+import { dispatch, type NativeEvent, type Op } from "../src";
+import {
+  Arrangement, Control, DevicePanel, LANES, Mixer, MixerStrip, Transport, applyEvent,
+  createRoot, fromKnob, setSnapshot, toKnob, select,
+} from "../src/daw";
+import type { Command } from "../src/daw";
 import { snapshot } from "./fixture";
 
 type Node = { id: number; kind: string; style: Record<string, unknown>; text?: string; props?: Record<string, unknown>; children: number[]; parent?: number };

@@ -3,21 +3,23 @@
 //! signal, and without being dropped on the audio thread, and that what
 //! it reports changing itself keeps arriving on the one queue throughout.
 
+#![cfg(feature = "daw")]
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use superb::primitives::buffers::PlanarBuffer;
-use superb::primitives::graph::nodes::ConstantNode;
-use superb::primitives::graph::{live_pair, BlockTime, GraphEditor, ProcessContext, ProcessStatus};
-use superb::primitives::midi::MidiEventBuffer;
-use superb::primitives::plugins::{
+use superb::audio::buffers::PlanarBuffer;
+use superb::audio::graph::nodes::ConstantNode;
+use superb::audio::graph::{live_pair, BlockTime, GraphEditor, ProcessContext, ProcessStatus};
+use superb::audio::midi::MidiEventBuffer;
+use superb::audio::realtime::spsc::Producer;
+use superb::audio::realtime::thread::with_rt;
+use superb::audio::realtime::CountingAllocator;
+use superb::audio::{Result, SampleRate};
+use superb::daw::primitives::plugins::{
     AudioPortLayout, ParamChange, ParamInfo, PluginChange, PluginDescriptor, PluginFormat,
     PluginInstance, PluginNode,
 };
-use superb::primitives::realtime::spsc::Producer;
-use superb::primitives::realtime::thread::with_rt;
-use superb::primitives::realtime::CountingAllocator;
-use superb::primitives::{Result, SampleRate};
 
 #[global_allocator]
 static ALLOC: CountingAllocator = CountingAllocator::system();
@@ -155,7 +157,7 @@ fn a_plugin_instance_crosses_a_graph_swap_without_allocating_or_dropping_out() {
         );
         publish(&mut editor, adopting);
         with_rt(|| {
-            superb::primitives::realtime::assert_no_alloc(|| {
+            superb::audio::realtime::assert_no_alloc(|| {
                 for _ in 0..4 {
                     live.process(time, 64, &midi, None).unwrap();
                     time = time.advanced_by(64, R);
@@ -196,7 +198,7 @@ fn a_plugin_instance_crosses_a_graph_swap_without_allocating_or_dropping_out() {
     graph.set_output(source).unwrap();
     editor.publish().unwrap();
     with_rt(|| {
-        superb::primitives::realtime::assert_no_alloc(|| {
+        superb::audio::realtime::assert_no_alloc(|| {
             live.process(time, 64, &midi, None).unwrap();
         });
     });

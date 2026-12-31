@@ -1,7 +1,7 @@
 //! A React app or plugin editor built into a program: its code, embedded,
 //! and in a debug build the file it was built from, run instead and run
 //! again whenever it changes. [`crate::editor_js!`] and [`crate::app_js!`]
-//! make one; the plugin editor and [`crate::ui::App`] run one.
+//! make one; the plugin editor and `superb::daw::App` run one.
 
 use crate::ui::hermes::Engine;
 use std::path::PathBuf;

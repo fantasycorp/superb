@@ -11,9 +11,9 @@
 //!   ([`offscreen`]). No JavaScript engine and no window.
 //! - `ui`: adds a baseview window, standalone or parented inside a host's
 //!   window (the `window` module), and the Hermes JavaScript engine that
-//!   runs the React bundle (the `hermes` module). With `vst3-export`,
-//!   `au-export` or `clap-export` it adds the plugin editor
-//!   (the `plugin` module) that `export_plugin!` opens. Hermes comes from
+//!   runs the React bundle (the `hermes` module). With `plugin` it adds
+//!   `plugin::react`, the editor `export_plugin!` opens; with `bridge`,
+//!   `daw::app`, a session in a window. Hermes comes from
 //!   `superb setup` (`cargo install superb-cli`).
 //! - `ui-wasm`: the same renderer on an HTML canvas in a browser (the
 //!   `wasm` module, `wasm32-unknown-unknown`).
@@ -30,31 +30,17 @@ pub mod paint;
 pub mod screen;
 pub mod tree;
 
-#[cfg(all(feature = "ui", feature = "bridge"))]
-mod app;
 #[cfg(feature = "ui")]
-mod bundle;
+pub(crate) mod bundle;
 #[cfg(feature = "ui")]
 #[allow(unsafe_code)]
 pub mod hermes;
-#[cfg(all(
-    feature = "ui",
-    any(
-        feature = "vst3-export",
-        feature = "au-export",
-        feature = "clap-export"
-    )
-))]
-#[allow(unsafe_code)]
-pub mod plugin;
 #[cfg(feature = "ui-wasm")]
 pub mod wasm;
 #[cfg(feature = "ui")]
 #[allow(unsafe_code)]
 pub mod window;
 
-#[cfg(all(feature = "ui", feature = "bridge"))]
-pub use app::{app, App, AppError, AppFailure};
 #[cfg(feature = "ui")]
 pub use bundle::{Bundle, Code};
 pub use layout::{Laid, Text};

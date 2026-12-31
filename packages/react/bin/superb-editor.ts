@@ -60,12 +60,12 @@ const oneReact: Bun.BunPlugin = {
   },
 };
 
-// Natively, @fantasycorp/superb is its Hermes build, though the bundle
+// Natively, @fantasycorp/superb/daw is its Hermes build, though the bundle
 // targets "browser" (no Node built-ins) and so would pick the web one.
 const nativeSuperb: Bun.BunPlugin = {
   name: "native-superb",
   setup(build) {
-    build.onResolve({ filter: /^@fantasycorp\/superb$/ }, () => ({ path: resolve(packageDir, "src/index.ts") }));
+    build.onResolve({ filter: /^@fantasycorp\/superb\/daw$/ }, () => ({ path: resolve(packageDir, "src/daw/index.ts") }));
   },
 };
 

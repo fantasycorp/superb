@@ -5,7 +5,7 @@
 //!
 //! superb bundle examples/plugins/subtractive
 
-use superb::dsp::*;
+use superb::plugin::*;
 
 #[derive(Default)]
 struct Sub { osc: Saw, filter: Lowpass, amp: Adsr }

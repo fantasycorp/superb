@@ -2,6 +2,9 @@
 
 Read the session and build controls of your own.
 
+They come from `@fantasycorp/superb/daw`, except `useDrag`, which plugins use
+too and is in `@fantasycorp/superb`.
+
 | to | use |
 |---|---|
 | read or run the transport | [`useTransport()`](#usetransport) |
@@ -10,7 +13,7 @@ Read the session and build controls of your own.
 | know what is selected | [`useSelection()`](#useselection--selecttrack-clip) |
 | make a knob or fader follow the pointer | [`useDrag`](#usedragvalue-gesture) |
 | build a timeline of your own | [`useClipDrag`](#useclipdraglanes), [`geometry`](#geometry-helpers) |
-| work with a plugin's parameters | [`useParam` and `usePlugin`](../plugins/editor.md#your-own-control) |
+| work with a plugin's parameters | [`useParam` and `usePlugin`](../plugin/editor.md#your-own-control) |
 
 ## Session hooks
 
@@ -20,7 +23,7 @@ re-renders only when the session snapshot changes.
 
 ### `useSnapshot()`
 
-Returns the current `Snapshot | null` from `superb::bridge` (transport,
+Returns the current `Snapshot | null` from `superb::daw::bridge` (transport,
 tracks, clips, devices, revision). Low-level helpers `getSnapshot`,
 `setSnapshot`, `applyEvent` and `applyChange` are also exported for testing
 and custom hosts.
@@ -71,7 +74,8 @@ a `Fader` or `Knob` follows the pointer immediately while sending one undo
 step per drag:
 
 ```tsx
-import { Knob, Text, useDrag, useTrack, View } from "@fantasycorp/superb";
+import { Knob, Text, useDrag, View } from "@fantasycorp/superb";
+import { useTrack } from "@fantasycorp/superb/daw";
 
 function CompactPan({ id }: { id: number }) {
   const t = useTrack(id);
@@ -94,7 +98,8 @@ Returns `{ bpm, dragging, handlers }` for a vertical tempo drag (0.5 BPM/px,
 0.1 BPM/px with Shift, clamped to 20..300 BPM, one undo step):
 
 ```tsx
-import { Text, useTempoDrag, View } from "@fantasycorp/superb";
+import { Text, View } from "@fantasycorp/superb";
+import { useTempoDrag } from "@fantasycorp/superb/daw";
 
 function LcdTempo() {
   const { bpm, handlers } = useTempoDrag();
@@ -125,7 +130,7 @@ normalized `0..1` knob travel, respecting `control.log`.
 
 ## Geometry helpers
 
-`geometry` mirrors Rust's `superb::state::geometry` so clip rectangles, note
+`geometry` mirrors Rust's `superb::daw::state::geometry` so clip rectangles, note
 bars, ruler ticks, and hit-testing match pixel-for-pixel:
 
 - `LANES` — default `{ pxPerBeat: 28, rowHeight: 58, headerWidth: 170, rulerHeight: 22, tailBeats: 16, minBeats: 64 }`
@@ -142,4 +147,4 @@ bars, ruler ticks, and hit-testing match pixel-for-pixel:
 A plugin's editor reads the plugin with `usePlugin()`, `useParam(key)` and
 `usePresets()`, and edits it with `<Knob param>`, `<ParamControl>`,
 `<Presets>` or a `useParam` of its own (`begin`, `set`, `end`). See
-[Plugins: Editor](../plugins/editor.md).
+[Plugins: Editor](../plugin/editor.md).

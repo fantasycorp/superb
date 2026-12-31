@@ -22,51 +22,58 @@ members = [".", "crates/superb-cli"]
 exclude = ["crates/tauri-plugin-superb", "examples/tauri", "examples/plugins/subtractive", "examples/plugins/drive", "examples/plugins/compressor", "examples/plugins/arpeggiator", "examples/plugins/drive-ui", "tests/fixtures/vst3-test-plugin"]
 
 [features]
-default = ["clap"]
+# Nothing is on by default: a plugin asks for `plugin`, a DAW for `daw`.
+default = []
+
+# --- Make a plugin (superb::plugin)
+# export_plugin! in every format. A plugin crate turns on only this, plus
+# `ui` for a React editor.
+plugin = ["vst3-export", "au-export", "clap-export"]
+# One format each, for a plugin that ships fewer. VST3 through the vst3
+# bindings (MIT OR Apache-2.0), CLAP through clap-sys (MIT OR Apache-2.0),
+# Audio Unit v2 with no external crate: it links Apple's frameworks on
+# macOS and compiles to nothing elsewhere.
+vst3-export = ["dep:vst3"]
+au-export = []
+clap-export = ["dep:clap-sys"]
+
+# --- Build a DAW (superb::daw)
+# Sessions, tracks, clips, the mixer, recording and undo. Hosts CLAP plugins
+# through clap-sys (MIT/Apache-2.0) and libloading (ISC).
+daw = ["dep:clap-sys", "dep:libloading", "dep:serde_json"]
+# Hosts VST3 plugins too, through the vst3 bindings (MIT OR Apache-2.0). The
+# VST 3 SDK itself is MIT from 3.8.
+vst3 = ["daw", "dep:vst3"]
+# superb::daw::bridge: state, change events, commands and a binary meter and
+# playhead frame for a React screen. Opt in per session with bridge::attach.
+bridge = ["daw", "dep:ts-rs"]
+# superb::daw::state::geometry: pixel maths for a screen drawn in Rust
+# (beats to x, hit-testing, a snapping clip drag). Nothing drawn.
+geometry = ["daw"]
+
+# --- The engine's hardware and files (superb::audio::io, superb::audio::midi)
 # Real audio devices through cpal. Needs ALSA headers on Linux.
 devices = ["dep:cpal"]
 # Hardware MIDI input through midir. Needs ALSA headers on Linux.
 midi-io = ["dep:midir"]
 # Everything that talks to hardware.
 hardware = ["devices", "midi-io"]
-# Audio file decoding (symphonia, MPL-2.0, confined to src/primitives/io/files/decode.rs),
+# Audio file decoding (symphonia, MPL-2.0, confined to src/audio/io/files/decode.rs),
 # resampling (rubato) and bounce helpers. Pure Rust, no hardware.
 files = ["dep:symphonia", "dep:rubato"]
-# CLAP plugin hosting through the clap-sys bindings (MIT/Apache-2.0) and libloading (ISC).
-clap = ["dep:clap-sys", "dep:libloading"]
-# VST3 effect hosting through the vst3 bindings (MIT OR Apache-2.0) and
-# libloading (ISC). The VST 3 SDK itself is MIT from 3.8.
-vst3 = ["dep:vst3", "dep:libloading"]
-# Exporting a superb::dsp Processor as a VST3 plugin (export_plugin! or export_vst3!, superb::dsp::vst3),
-# through the same vst3 bindings. No hosting code; a plugin crate turns on only this.
-vst3-export = ["dep:vst3"]
-# Exporting a superb::dsp Processor as a macOS Audio Unit v2 (.component)
-# plugin (export_plugin! or export_au!, superb::dsp::au). No external crates; links Apple
-# system frameworks on macOS and compiles as a no-op stub on other OSes.
-au-export = []
-# Exporting a superb::dsp Processor as a CLAP plugin (export_plugin! or export_clap!,
-# superb::dsp::clap), through the clap-sys bindings (MIT OR Apache-2.0). No
-# hosting code; a plugin crate turns on only this.
-clap-export = ["dep:clap-sys"]
-# Pixel maths for Rust renderers over superb::state (superb::state::geometry):
-# beats to x, hit-testing, a snapping clip drag. No dependencies, nothing drawn.
-geometry = []
-# State, change events, commands and a binary meter and playhead frame for a
-# React screen (superb::bridge). Off by default: without it none of the
-# bridge is compiled and the SDK is unchanged. Turn it on, then opt in per
-# session at run time with bridge::attach.
-bridge = ["dep:ts-rs"]
-# The native renderer for React screens alone (superb::ui): the tree a
+
+# --- Draw a screen (superb::ui)
+# The native renderer for React screens alone: the tree a
 # @fantasycorp/superb commit builds, laid out with taffy and parley, painted
 # with vello, input routed to nodes, rendered offscreen to a PNG. No
 # JavaScript engine and no window. All Apache-2.0 or MIT.
-ui-render = ["dep:vello", "dep:taffy", "dep:parley", "dep:accesskit", "dep:pollster", "dep:png"]
+ui-render = ["dep:serde_json", "dep:vello", "dep:taffy", "dep:parley", "dep:accesskit", "dep:pollster", "dep:png"]
 # React screens and plugin editors: ui-render, a baseview window (standalone,
 # or parented in a host's window as a plugin editor) and the Hermes
 # JavaScript engine, linked from the build `superb setup` makes in
 # ~/.superb/hermes (HERMES_SRC and HERMES_BUILD override it; see build.rs).
-# With vst3-export, au-export or clap-export it adds superb::ui::plugin, the
-# editor export_plugin! opens.
+# With `plugin` it adds superb::plugin::react, the editor export_plugin!
+# opens; with `bridge`, superb::daw::app.
 ui = [
     "ui-render",
     "dep:baseview",
@@ -81,7 +88,10 @@ ui = [
 # through wasm-bindgen): superb::ui::wasm. No Hermes; the page runs React.
 ui-wasm = ["ui-render", "dep:wasm-bindgen", "dep:web-sys"]
 
-# Every default-feature dependency is Apache-2.0, MIT or ISC. The one MPL-2.0
+[package.metadata.docs.rs]
+features = ["plugin", "daw", "vst3", "bridge", "geometry", "files", "ui-render"]
+
+# Every dependency is Apache-2.0, MIT or ISC but one. The one MPL-2.0
 # crate (symphonia) is opt-in and imported from exactly one source file.
 [dependencies]
 dasp_sample = "0.11"
@@ -89,7 +99,7 @@ dasp_sample = "0.11"
 # falling back); the application picks the logger. MIT OR Apache-2.0.
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", optional = true }
 cpal = { version = "0.18", optional = true }
 midir = { version = "0.11", optional = true }
 symphonia = { version = "0.6", default-features = false, features = ["all-codecs", "all-formats"], optional = true }
@@ -130,118 +140,131 @@ cc = { version = "1", optional = true }
 [dev-dependencies]
 winit = "0.30"
 
-# Examples are grouped by tier. Run one with `cargo run --example <name>`.
+# Examples are grouped by module: examples/audio, examples/daw, examples/ui. Run one with `cargo run --example <name>`.
 [[example]]
 name = "sine_through_graph"
-path = "examples/primitives/sine_through_graph.rs"
+path = "examples/daw/primitives/sine_through_graph.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "automation_gain_ramp"
-path = "examples/primitives/automation_gain_ramp.rs"
+path = "examples/daw/primitives/automation_gain_ramp.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "live_graph_edit"
-path = "examples/primitives/live_graph_edit.rs"
+path = "examples/audio/live_graph_edit.rs"
 
 [[example]]
 name = "midi_route"
-path = "examples/primitives/midi_route.rs"
+path = "examples/audio/midi_route.rs"
 
 [[example]]
 name = "session_undo"
-path = "examples/primitives/session_undo.rs"
+path = "examples/daw/primitives/session_undo.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "clap_host_scan"
-path = "examples/primitives/clap_host_scan.rs"
-required-features = ["clap"]
+path = "examples/daw/primitives/clap_host_scan.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "decode_bounce"
-path = "examples/primitives/decode_bounce.rs"
-required-features = ["files"]
+path = "examples/daw/primitives/decode_bounce.rs"
+required-features = ["daw", "files"]
 
 [[example]]
 name = "play_sine_device"
-path = "examples/primitives/play_sine_device.rs"
+path = "examples/audio/play_sine_device.rs"
 required-features = ["devices"]
 
 [[example]]
 name = "midi_monitor"
-path = "examples/primitives/midi_monitor.rs"
+path = "examples/audio/midi_monitor.rs"
 required-features = ["midi-io"]
 
 [[example]]
 name = "transport_tempo_map"
-path = "examples/primitives/transport_tempo_map.rs"
+path = "examples/audio/transport_tempo_map.rs"
 
 [[example]]
 name = "realtime_queue"
-path = "examples/primitives/realtime_queue.rs"
+path = "examples/audio/realtime_queue.rs"
 
 [[example]]
 name = "measure_loudness"
-path = "examples/primitives/measure_loudness.rs"
+path = "examples/audio/measure_loudness.rs"
 
 [[example]]
 name = "new_session"
-path = "examples/flows/new_session.rs"
+path = "examples/daw/flows/new_session.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "play_session"
-path = "examples/flows/play_session.rs"
+path = "examples/daw/flows/play_session.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "mix_session"
-path = "examples/flows/mix_session.rs"
+path = "examples/daw/flows/mix_session.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "midi_keys"
-path = "examples/flows/midi_keys.rs"
+path = "examples/daw/flows/midi_keys.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "record_take"
-path = "examples/flows/record_take.rs"
+path = "examples/daw/flows/record_take.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "insert_chain"
-path = "examples/flows/insert_chain.rs"
+path = "examples/daw/flows/insert_chain.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "plugin_insert"
-path = "examples/flows/plugin_insert.rs"
-required-features = ["clap"]
+path = "examples/daw/flows/plugin_insert.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "plugin_window"
-path = "examples/flows/plugin_window.rs"
-required-features = ["clap"]
+path = "examples/daw/flows/plugin_window.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "metronome_count_in"
-path = "examples/flows/metronome_count_in.rs"
+path = "examples/daw/flows/metronome_count_in.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "export_session"
-path = "examples/flows/export_session.rs"
+path = "examples/daw/flows/export_session.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "bounce_stems"
-path = "examples/flows/bounce_stems.rs"
+path = "examples/daw/flows/bounce_stems.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "session_steps"
-path = "examples/flows/session_steps.rs"
+path = "examples/daw/flows/session_steps.rs"
+required-features = ["daw"]
 
 [[example]]
 name = "list_devices"
-path = "examples/flows/list_devices.rs"
-required-features = ["devices"]
+path = "examples/daw/flows/list_devices.rs"
+required-features = ["daw", "devices"]
 
 [[example]]
 name = "daw"
 path = "examples/daw/main.rs"
-required-features = ["devices"]
+required-features = ["daw", "devices"]
 
 [[example]]
 name = "ui_offscreen"

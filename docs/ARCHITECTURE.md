@@ -4,7 +4,25 @@ How Superb is put together, and the rules every module follows.
 
 You do not need this page to use Superb; it is for understanding the
 engine or changing it. If the DAW words are new to you, read
-[Terminology](TERMINOLOGY.md) first. [Flows](flows.md) covers the top tier.
+[Terminology](TERMINOLOGY.md) first. [Build a DAW](daw/index.md) covers the flows.
+
+## Four modules
+
+```text
+ superb::daw       sessions, tracks, clips, mixing, recording
+    │  └── daw::plugins loads plugins; daw::primitives is what the flows are made of
+    ▼
+ superb::plugin    writing an instrument or effect, exporting it as VST3, AU and CLAP
+    │  └── plugin::react opens its editor
+    ▼
+ superb::ui        draws React screens natively, for either
+    ▼
+ superb::audio     buffers, graph, MIDI, transport, analysis, devices, files
+```
+
+Each uses only what is below it. `tests/layers.rs` fails if `plugin`, `ui`
+or `audio` names `daw`, so a plugin never carries a DAW inside it. The rest
+of this page is mostly about `daw` and `audio`.
 
 ## The big picture
 
@@ -17,10 +35,10 @@ ever waiting. Superb keeps the two apart
 and connects them deliberately.
 
 ```text
- flows (free functions over a Session)
- session · track · clip · marker · transport · send · insert · plugin · midi · record · metronome · export · devices
+ daw: flows (free functions over a Session)
+ session · track · clip · marker · transport · send · insert · plugins · midi · record · metronome · export · devices
  ─────────────────────────────────────────────────────────────────────
- primitives
+ daw::primitives and audio
    memory side (UI thread)             engine side (audio thread)
 
    session ── Memory: tracks, clips    io         EngineHandle ◄─queues─► AudioThread
@@ -35,21 +53,20 @@ and connects them deliberately.
                                        (root)     time, IDs, errors
 ```
 
-Primitives depend downward only and never import a flow. Flows import
-primitives and each other, and all of them work on the `Session`.
+`session`, `undo`, `automation`, `mixer` and `plugins` are
+`daw::primitives`; the rest is `audio`. Neither ever imports a flow. Flows
+import both and each other, and all of them work on the `Session`.
 
-Four modules sit beside the two tiers. None is needed to use them:
+Three more modules in `daw` sit beside the flows. None is needed to use them:
 
 | module | is | feature |
 |---|---|---|
-| `dsp` | writing instruments and effects, and exporting them as plugins | exporting: `vst3-export`, `au-export`, `clap-export` |
 | `sequence` | writing notes as text; it returns plain `MidiNote`s | |
 | `state`, `bridge` | what a screen shows and the commands it sends: `state` for a Rust UI, `bridge` for a React one | `bridge` |
-| `ui` | the renderer that draws React screens in a window, a plugin or a browser canvas | `ui`, `ui-render`, `ui-wasm` |
 
 ## The Session
 
-`Session` (`src/session/mod.rs`) is the one thing a program works on: a
+`Session` (`src/daw/session/mod.rs`) is the one thing a program works on: a
 plain record of the `Memory` (what gets saved), its `UndoStack`, the
 `AudioCache`, the `EngineHandle` control handle, the `AudioThread` (until a
 device takes it), the live controls of the last mixer that was built
@@ -69,7 +86,7 @@ Every type that runs on the audio thread follows the same shape:
    allocate, block or lock, and it never processes more frames than
    `prepare` was told.
 
-This is not a convention but a tested property. `primitives::realtime`
+This is not a convention but a tested property. `audio::realtime`
 provides a counting global allocator, and the integration tests under
 `tests/` run hundreds of blocks under it, moving parameters and swapping
 graphs, and fail on a single heap operation.
@@ -81,24 +98,24 @@ Data crosses the thread boundary in exactly three ways:
   so nothing clicks.
 * **Events** (MIDI, transport commands, plugin parameter changes, captured
   audio blocks) travel through the wait-free single-producer
-  single-consumer queue in `primitives::realtime::spsc`. Queues are
+  single-consumer queue in `audio::realtime::spsc`. Queues are
   allocated once; a full queue refuses and counts, never blocks.
 * **Structure** (nodes and edges) never changes under a running graph.
   The control side builds and prepares a whole new graph, publishes it,
   and the audio side swaps it in between two blocks with a pointer
-  exchange (`primitives::graph::live`). The retired graph travels back
+  exchange (`audio::graph::live`). The retired graph travels back
   over a second queue and is freed on the control thread, so nothing is
   ever dropped on the audio thread.
 
 ## From session to sound
 
-1. **`primitives::session`** holds the `Memory` as plain data: tracks
+1. **`daw::primitives::session`** holds the `Memory` as plain data: tracks
    (audio, MIDI or bus) with their state (volume, pan, mute, solo, arm,
    monitor, input), clips on tracks, markers, a tempo map, loop range, routing
    (each track's output bus and its sends) and insert chains (effect,
    state, preset). It knows nothing about audio
    threads, so it can be cloned, saved as JSON and undone freely. Edits go
-   through `primitives::undo` commands, which restore removed objects under
+   through `daw::primitives::undo` commands, which restore removed objects under
    their original IDs so the UI's handles stay valid.
 2. **`session::steps::rebuild`** turns the memory into a mixer and hands
    it to the engine. Structural flows call it; its steps are public:
@@ -113,22 +130,22 @@ Data crosses the thread boundary in exactly three ways:
      the `MixerHandles` the control side keeps, keyed by the memory's ids (the
      mixer has its own id namespace, which the flows never see).
    * `publish` prepares the mixer's graph and sends it to the engine.
-3. **`primitives::mixer`** builds the mixer out of graph nodes: every
+3. **`daw::primitives::mixer`** builds the mixer out of graph nodes: every
    track is an input summing node, an insert chain, and a strip node
    (volume, pan, mute/solo, meter); buses are the same; sends are gain nodes tapped
    before or after the fader.
-4. **`primitives::graph`** compiles the nodes into a topological schedule,
+4. **`audio::graph`** compiles the nodes into a topological schedule,
    propagates silence so idle branches cost nothing, delays shorter parallel
    paths so everything stays time-aligned, and routes MIDI to the nodes
    that asked for it.
-5. **`Engine::live`** (`primitives::io`) is the running engine: an
+5. **`Engine::live`** (`audio::io`) is the running engine: an
    `EngineHandle` on the control side (commands, graph publishing, software
    MIDI, position and state atomics) and an `AudioThread` on the audio
    side, which applies commands, drains MIDI, renders a block through
    `Engine` and publishes the position. `session::steps::render_blocks`
    ticks the thread by hand; `devices::output` moves it into a device
    callback.
-6. **`primitives::io::Engine`** owns a `Transport` and a processor. Each
+6. **`audio::io::Engine`** owns a `Transport` and a processor. Each
    block it advances the playhead, splits the block at loop wraps, delivers
    queued MIDI at sample-accurate frames, runs the processor and copies the
    result out. `offline::render` drives a private engine for `export`.
@@ -270,7 +287,7 @@ to the plugin through its node's queue, as a `ParamChange` that lands on
 a frame inside the block (CLAP events are timed; the host keeps its
 event list in time order without allocating). What the plugin changes
 itself comes back on a second queue, which travels with the instance
-across hand-overs: `plugin::changes` reads it, and puts each value into
+across hand-overs: `plugins::changes` reads it, and puts each value into
 the memory as an edit. `session::save` writes each plugin's state to
 `plugins/<insert id>.state`, beside `memory.json` and not inside it. An instance whose insert is no
 longer in the mixer is left in the retired graph and freed with it on
@@ -285,25 +302,27 @@ new strip; nothing else set on a handle alone is. Structural edits trigger it th
 drives the engine, otherwise at the next start or render. Level edits and
 state changes do not rebuild because they go to the live handles directly.
 
-**Features.** Hardware (`devices`, `midi-io`), the copyleft decoder
-(`files`), VST3 hosting (`vst3`), plugin export (`*-export`) and every
-screen feature (`bridge`, `ui`, `ui-render`, `ui-wasm`) are opt-in so the
-default build and `cargo test` need nothing but Rust. The CLAP host
-(`clap`) is on by default and can be turned off.
+**Features.** Nothing is on by default. `plugin` turns on plugin export and
+`daw` the DAW with its CLAP host; hardware (`devices`, `midi-io`), the
+copyleft decoder (`files`), VST3 hosting (`vst3`) and every screen feature
+(`bridge`, `ui`, `ui-render`, `ui-wasm`) are opt-in on top, so
+`cargo test --features daw` needs nothing but Rust.
 
 ## Where does new code go?
 
 | you want to add | it belongs in |
 |---|---|
-| a new kind of processor (effect, generator) | a `Node` impl, in `primitives::graph::nodes` if general, otherwise in your app |
-| a new mixer feature (VCA groups) | `primitives::mixer`, built from graph nodes |
-| something the session remembers | `primitives::session` (plain data) plus a command in `primitives::session::commands` |
-| a new audio file format | `primitives::io::files`, keeping any copyleft crate inside `decode.rs` |
-| a new audio or MIDI backend | `primitives::io::device` or `primitives::midi::input`, behind a feature |
-| a new plugin format | a `PluginInstance` impl in `primitives::plugins` |
+| a new kind of processor (effect, generator) | a `Node` impl, in `audio::graph::nodes` if general, otherwise in your app |
+| a new mixer feature (VCA groups) | `daw::primitives::mixer`, built from graph nodes |
+| something the session remembers | `daw::primitives::session` (plain data) plus a command in `daw::primitives::session::commands` |
+| a new audio file format | `audio::io::files`, keeping any copyleft crate inside `decode.rs` |
+| a new audio or MIDI backend | `audio::io::device` or `audio::midi::input`, behind a feature |
+| a plugin format to load | a `PluginInstance` impl in `daw::primitives::plugins` |
+| a plugin format to export | a module in `plugin`, behind its own `*-export` feature |
+| a building block for writing sound | `plugin`, if it holds no DAW idea |
 | an everyday task made of several primitive calls | a verb in the matching flow, with its steps in `steps` and a "Made of:" list |
-| a new thing or task (say, comping) | a new top-level flow module, plus a doc in `docs/flows/` and an example |
-| a shared primitive (time type, queue) | the `primitives` root or `primitives::realtime` |
+| a new thing or task (say, comping) | a new flow module in `src/daw/`, plus a doc in `docs/daw/` and an example |
+| a shared type or tool (time type, queue) | the `audio` root or `audio::realtime` |
 
 ## Not there yet
 

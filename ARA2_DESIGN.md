@@ -86,7 +86,7 @@ archived, a tempo change, a track renamed. ARA wants these wrapped in
                               Memory (tracks, clips, tempo map)
 ```
 
-* `primitives::plugins::ara` holds the declarations of the ARA C
+* `daw::primitives::plugins::ara` holds the declarations of the ARA C
   interface, the host's side of it, and the mapping from `Memory`. It
   needs `unsafe`, so it joins `realtime::{alloc, spsc}` and
   `plugins::clap` as a module that may use it, behind a feature `ara`,
@@ -162,4 +162,4 @@ a loaded plugin with state that outlives a rebuild.
 - [ARA SDK](https://github.com/Celemony/ARA_SDK) and [ARA API](https://github.com/Celemony/ARA_API), Celemony, Apache-2.0
 - [Celemony releases the ARA SDK under an open source licence (2021)](https://www.kvraudio.com/news/celemony-releases-ara-sdk-under-open-source-license-51704)
 - [VST 3 licensing](https://steinbergmedia.github.io/vst3_dev_portal/pages/VST+3+Licensing/VST3+License) and [VST 3.8.0 SDK released](https://forums.steinberg.net/t/vst-3-8-0-sdk-released/1011988), Steinberg
-- [Remaining work](DESIGN.md), [architecture](docs/ARCHITECTURE.md), [the plugin host](docs/primitives/plugins.md)
+- [Remaining work](DESIGN.md), [architecture](docs/ARCHITECTURE.md), [the plugin host](docs/daw/primitives/plugins.md)

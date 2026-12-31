@@ -3,7 +3,7 @@
 //! processor class and a controller class as most VST3 plugins are.
 //!
 //! The tests build it (`harness.rs` beside this crate), put the library in a
-//! `.vst3` bundle and host it through `superb::primitives::plugins::vst3`.
+//! `.vst3` bundle and host it through `superb::daw::primitives::plugins::vst3`.
 //! It is test code, not an example of how to write a plugin.
 
 #![allow(non_snake_case)]

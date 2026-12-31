@@ -1,6 +1,6 @@
 # Command line
 
-The `superb` command makes plugins and apps: it scaffolds one, runs it while you work, and builds, signs and checks it.
+The `superb` command makes plugins and DAWs: it scaffolds one, runs it while you work, and builds, signs and checks it.
 
 ## Install
 
@@ -20,7 +20,7 @@ Run the same two commands to update. `cargo superb` is the same program as
 |---|---|
 | [`superb setup`](#superb-setup) | gets the JavaScript engine React editors run on; once per machine |
 | [`superb plugin new`](#superb-plugin-new) | makes a plugin crate with a React editor |
-| [`superb app new`](#superb-app-new) | makes an app: a DAW with a React screen |
+| [`superb daw new`](#superb-daw-new) | makes a DAW with a React screen |
 | [`superb dev`](#superb-dev) | opens the editor or the app, and reloads it as you save |
 | [`superb bundle`](#superb-bundle) | builds the VST3, Audio Unit and CLAP bundles, or packs an app |
 | [`superb install`](#superb-install) | bundles, then copies them where DAWs look |
@@ -70,16 +70,16 @@ superb plugin new "Glass Keys" --instrument                 # a synth, in glass-
 | `--vendor NAME` | the maker's name DAWs show, and the start of the plugin's id; "Your Company" if you leave it out |
 | `--superb-path PATH` | uses a local checkout of Superb, for working on Superb itself |
 
-[Plugins](plugins/index.md#what-it-makes) explains the files it makes.
+[Make a plugin](plugin/index.md#what-it-makes) explains the files it makes.
 
-## `superb app new`
+## `superb daw new`
 
 ```sh
-superb app new NAME [--superb-path PATH]
+superb daw new NAME [--superb-path PATH]
 ```
 
 ```sh
-superb app new "My DAW"                                     # an app, in my-daw/
+superb daw new "My DAW"                                     # a DAW, in my-daw/
 ```
 
 | file | holds |
@@ -146,11 +146,11 @@ superb bundle --universal \
 | `--out DIR` | puts the bundles somewhere else |
 | `--no-check` | skips loading them back |
 
-[Ship a plugin](plugins/ship.md) covers signing step by step.
+[Ship a plugin](plugin/ship.md) covers signing step by step.
 
 ### An app
 
-In the crate of a program that opens a window with `superb::ui::app`,
+In the crate of a program that opens a window with `superb::daw::app`,
 `superb bundle` makes `target/bundles/NAME.app` instead, with everything it
 needs inside. macOS only so far.
 

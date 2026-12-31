@@ -5,7 +5,7 @@
 //!
 //! superb bundle examples/plugins/arpeggiator
 
-use superb::dsp::*;
+use superb::plugin::*;
 
 /// The lengths `Rate` offers, in quarter notes.
 const RATES: [f64; 6] = [1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125];

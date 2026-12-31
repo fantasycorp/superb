@@ -1,6 +1,6 @@
 //! The real React bundle (packages/react, `bun run bundle:hermes`) in
 //! Hermes against a session, through the screen's layout and hit test: the
-//! transport, the arrangement (its clips where superb::state::geometry puts
+//! transport, the arrangement (its clips where superb::daw::state::geometry puts
 //! them, a ruler press that seeks, a clip drag that moves the clip in one
 //! undo step), a mixer strip's fader, a device panel's knob and bypass, and
 //! the native meters and playhead fed by a high-rate frame. Skipped, with a
@@ -12,8 +12,8 @@
 mod live;
 
 use live::{apply, centre, click, find_text, Live};
-use superb::bridge::{Command, Gesture};
-use superb::state::geometry::Arrangement;
+use superb::daw::bridge::{Command, Gesture};
+use superb::daw::state::geometry::Arrangement;
 use superb::ui::{HighRate, Kind, Screen};
 
 fn bundle() -> Option<String> {
@@ -257,6 +257,7 @@ fn daw_and_plugin_components_drive_the_session() {
             playing: true,
             beats: 2.0,
             meters: vec![(bass, 0.5, 0.25)],
+            ..HighRate::default()
         },
         0.016
     ));

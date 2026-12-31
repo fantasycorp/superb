@@ -14,7 +14,7 @@ links = "tauri-plugin-superb"
 # which the superb workspace keeps out of its own builds (CONTRIBUTING.md).
 
 [dependencies]
-superb = { version = "0.6.0", path = "../..", default-features = false, features = ["bridge"] }
+superb = { version = "0.6.0", path = "../..", features = ["bridge"] }
 tauri = "2"
 serde = { version = "1", features = ["derive"] }
 

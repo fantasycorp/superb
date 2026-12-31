@@ -1,6 +1,7 @@
 // The bus compressor's editor. The gain-reduction meter hangs from the top
 // and is drawn natively from what the compressor publishes in METERS.
-import { createRoot, Knob, Meter, ParamControl, PluginError, Presets, Text, ThemeProvider, themes, usePlugin, View } from "@fantasycorp/superb";
+import { Meter, Text, ThemeProvider, themes, View } from "@fantasycorp/superb";
+import { createRoot, Knob, ParamControl, PluginError, Presets, usePlugin } from "@fantasycorp/superb/plugin";
 import type { ReactNode } from "react";
 import { meters, params } from "./params.gen";
 

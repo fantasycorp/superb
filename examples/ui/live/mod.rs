@@ -1,4 +1,4 @@
-//! A Superb session behind superb::bridge with the React bundle from
+//! A Superb session behind superb::daw::bridge with the React bundle from
 //! packages/react running in Hermes, driven by hand: shared by the
 //! offscreen `react` example and the `ui_react_bundle` test.
 //!
@@ -10,9 +10,8 @@
 
 #![allow(dead_code)]
 
-use superb::bridge::{self, Bridge, Command, Event, Frame, Gesture};
-use superb::prelude::*;
-use superb::sequence;
+use superb::daw::bridge::{self, Bridge, Command, Event, Frame, Gesture};
+use superb::daw::*;
 use superb::ui::hermes::Engine;
 use superb::ui::{HighRate, Kind, Screen, UiEvent};
 
@@ -25,7 +24,7 @@ pub struct Out {
 }
 
 pub struct Live {
-    pub set: superb::session::Session,
+    pub set: superb::daw::session::Session,
     pub link: Bridge,
     pub js: Engine,
     /// Every command React sent, in order.
@@ -131,6 +130,7 @@ impl Live {
             playing: f.playing,
             beats: f.beats,
             meters: f.meters,
+            ..HighRate::default()
         }
     }
 

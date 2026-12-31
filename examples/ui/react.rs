@@ -1,5 +1,5 @@
 //! The whole spike end to end, without a window: a Superb session behind
-//! superb::bridge, the React app from packages/react bundled for Hermes
+//! superb::daw::bridge, the React app from packages/react bundled for Hermes
 //! (transport, arrangement, mixer, device panels), the reconciler's ops
 //! applied to the tree, taffy and parley layout, real pointer events from
 //! the screen's hit test, a high-rate frame for the meters and playhead,
@@ -74,6 +74,7 @@ fn main() -> std::result::Result<(), String> {
             playing: true,
             beats: 8.0,
             meters,
+            ..HighRate::default()
         },
         0.016,
     );

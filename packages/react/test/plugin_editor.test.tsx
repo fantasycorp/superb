@@ -3,7 +3,8 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import type { ReactElement } from "react";
-import { createRoot, dispatch, Knob, Meter, ParamControl, PluginError, Presets, setPlugin, useParam, usePlugin, View, type NativeEvent, type Op } from "../src";
+import { dispatch, Meter, View, type NativeEvent, type Op } from "../src";
+import { createRoot, Knob, ParamControl, PluginError, Presets, setPlugin, useParam, usePlugin } from "../src/plugin";
 import type { PluginCommand } from "../generated/PluginCommand";
 import type { PluginSnapshot } from "../generated/PluginSnapshot";
 

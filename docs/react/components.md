@@ -2,6 +2,11 @@
 
 Every ready-made part and its properties.
 
+`View` to `Knob`, `Meter`, `Button`, `Toggle` and the themes come from
+`@fantasycorp/superb`. Everything that shows a session, from `Volume` to
+`Mixer`, comes from `@fantasycorp/superb/daw`; everything that shows a
+plugin's parameters, from `@fantasycorp/superb/plugin`.
+
 All components read the active `Theme` (`useTheme()`) and accept Tailwind
 `className` (see [Styling](styling.md)) and `style` overrides.
 
@@ -17,9 +22,9 @@ All components read the active `Theme` (`useTheme()`) and accept Tailwind
 | `Pressable` | `onPress`, `onPressIn`, `onPressOut`, `onHoverIn`, `onHoverOut`, `disabled`, `className`, `style`, `children` | Supports `hover:`/`active:`/`focus:`; Enter & Space trigger `onPress` |
 | `TextInput` | `value`, `defaultValue`, `placeholder`, `placeholderTextColor`, `maxLength`, `onChangeText`, `onSubmitEditing`, `className`, `style` | Single-line editable text (printable keys, Backspace, Enter) |
 | `Fader` | `value`, `min`, `max`, `step`, `vertical`, `fillColor`, `trackColor`, `onBegin`, `onChange`, `onEnd`, `className`, `style` | Press jumps to pointer, captured drag, arrow keys nudge |
-| `Knob` | `value`, `min`, `max`, `travel` (default 150 px), `size`, `color`, `label`, `onBegin`, `onChange`, `onEnd`, `className`, `style`; or `param` in a plugin editor | Vertical drag relative to press, captured until release. `<Knob param="drive" />` binds it to a plugin parameter: its range, its display text, one host gesture per drag |
+| `Knob` | `value`, `min`, `max`, `travel` (default 150 px), `size`, `color`, `label`, `onBegin`, `onChange`, `onEnd`, `className`, `style` | Vertical drag relative to press, captured until release. In a plugin editor, import `Knob` from `@fantasycorp/superb/plugin` instead: `<Knob param="drive" />` is bound to that parameter, with its range, its display text and one host gesture per drag |
 
-Bridge-bound primitive controls (one undo step per drag):
+Controls bound to a session, from `@fantasycorp/superb/daw` (one undo step per drag):
 - `<Volume track={id} db={volumeDb} fillColor={...} className={...} />` (-60 to +6 dB)
 - `<Pan track={id} pan={pan} size={30} className={...} />` (-1 to +1)
 - `<Param param={paramId} value={v} min={0} max={1} label="Cutoff" size={34} />`
@@ -118,7 +123,7 @@ exported standalone and accepts `className` (and `style` on `Tempo` / `Clock`).
 
 ## Plugin editor components
 
-In a plugin's own editor (see [Plugins: Editor](../plugins/editor.md)):
+In a plugin's own editor (see [Plugins: Editor](../plugin/editor.md)):
 
 | component | props | what it is |
 |---|---|---|

@@ -127,7 +127,7 @@ impl UiEvent {
 }
 
 /// The high-rate frame a window feeds the screen (from
-/// `superb::bridge::Frame`): the playhead and each track's peak since the
+/// `superb::daw::bridge::Frame`): the playhead and each track's peak since the
 /// last frame. Meters and the playhead are drawn from it without React.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HighRate {

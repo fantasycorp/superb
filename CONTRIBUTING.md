@@ -5,8 +5,8 @@ and the few rules that keep the SDK safe to use on an audio thread.
 
 ## Build and test
 
-You need Rust 1.95 or newer. Nothing else is required for the default
-build; audio hardware and codec support are opt-in features.
+You need Rust 1.95 or newer. Nothing else is required for
+`daw` or `plugin`; audio hardware and codec support are opt-in features.
 
 Inside this repository `rust-toolchain.toml` pins the Rust that builds,
 formats and lints it (rustup installs it on first use), so `cargo fmt`
@@ -14,17 +14,17 @@ and `cargo clippy` give the same answer here as in CI. Bump the pin in
 its own commit and fix what the new rustfmt and clippy report.
 
 ```sh
-cargo test                                   # the whole suite, no hardware
-cargo test --features files                  # file decode / resample / bounce
-cargo test --features devices                # device layer (hardware tests are #[ignore])
-cargo test --features midi-io                # MIDI input bridge
-cargo test --no-default-features             # without the CLAP host
-cargo test --doc --features hardware,files   # every example in the Markdown
-cargo doc --no-deps --open                   # API docs
+cargo test --features daw,plugin              # both sides, no hardware
+cargo test                                    # audio alone, and the layers
+cargo test --features daw,files               # file decode / resample / bounce
+cargo test --features daw,devices             # device layer (hardware tests are #[ignore])
+cargo test --features daw,midi-io             # MIDI input bridge
+cargo test --doc --features daw,plugin,hardware,files   # every example in the Markdown
+cargo doc --no-deps --features daw,plugin --open        # API docs
 ```
 
 Tests that need a real audio or MIDI device are marked `#[ignore]` and run
-with `cargo test --features hardware -- --ignored` on a machine that has one.
+with `cargo test --features daw,hardware -- --ignored` on a machine that has one.
 
 ### Disk space
 
@@ -34,8 +34,8 @@ config.toml` points them there, though each is a crate of its own).
 Development builds keep line numbers only, and dependencies no debug info
 (`.cargo/config.toml`), so backtraces still say where.
 
-It still grows. Each feature set the checks use (default, `hardware`,
-the exporters, `window`) is a build of its own, and each git worktree has
+It still grows. Each feature set the checks use (`daw`, `hardware`,
+`plugin`, `ui`) is a build of its own, and each git worktree has
 its own `target/`. Take it back with:
 
 ```sh
@@ -53,27 +53,43 @@ Run these; all of them must come back clean.
 ```sh
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --features hardware -- -D warnings
-cargo test
-cargo test --doc --features hardware,files
-cargo doc --no-deps
+cargo clippy --all-targets --features daw,hardware -- -D warnings
+cargo clippy --all-targets --features plugin -- -D warnings
+cargo test --features daw,plugin
+cargo test --doc --features daw,plugin,hardware,files
+cargo doc --no-deps --features daw,plugin
 ```
 
 Formatting uses rustfmt's defaults; there is no `rustfmt.toml`.
 
 ## Where code goes
 
-The crate has two tiers, described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-and [docs/flows.md](docs/flows.md).
+The crate has four modules, described in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Each uses only the ones after
+it, and `tests/layers.rs` checks that:
 
-**Primitives** (`src/primitives/`) are the engine. Put new code in the
-lowest module that has everything it needs and nothing it does not:
-shared types at the root, then `buffers` and `realtime`, then `transport`,
-`midi` and `automation`, then `graph`, `mixer`, `plugins` and `io`, with
-`undo` and `session` beside them. A primitive never imports a flow or the
-`Session`.
+1. **`daw`** (`src/daw/`, feature `daw`): sessions, tracks, clips, mixing,
+   recording, and loading other people's plugins (`daw::plugins`).
+2. **`plugin`** (`src/plugin/`): writing sound and exporting it as a plugin.
+3. **`ui`** (`src/ui/`): drawing a screen.
+4. **`audio`** (`src/audio/`): the engine.
 
-**Flows** (`src/<flow>.rs`, one per thing you work with or task you do)
+Put new code in the lowest one that has everything it needs and nothing it
+does not. If a plugin author would have to know what a session or a track
+is to use it, it belongs in `daw`. The React package splits the same way:
+what both use is at the root of `packages/react/src/`, and `plugin/` and
+`daw/` never import each other.
+
+Inside `audio`, shared types are at the root, then `buffers` and
+`realtime`, then `transport` and `midi`, then `graph`, `analysis` and `io`.
+
+`daw` has two tiers of its own.
+
+**Primitives** (`src/daw/primitives/`: `mixer`, `automation`, `plugins`,
+`undo`, `session`) are the engine the flows are made of. A primitive never
+imports a flow or the `Session`.
+
+**Flows** (`src/daw/<flow>.rs`, one per thing you work with or task you do)
 are free functions over the `Session`. A flow function earns its place by
 replacing at least three primitive calls or by hiding an ordering hazard
 (rebuild before publish, stop before draining a recording). Rules:
@@ -122,7 +138,7 @@ exists because its absence cost a rename.
   *advance* moves the playhead, *gain* is a multiplier, *bounce* renders
   to a file. Do not borrow one for something else; TERMINOLOGY lists them.
 * **A flow is named for the thing or the task.** `session`, `track`,
-  `clip`, `transport`, `send`, `insert`, `plugin` and `midi` are things; `record`, `export`
+  `clip`, `transport`, `send`, `insert`, `plugins` and `midi` are things; `record`, `export`
   and `devices` are tasks. State
   lives with its thing: mute and arm are `track::mute` and `track::arm`,
   not `record::`. No invented areas.
@@ -177,16 +193,16 @@ enforces this with a contract rather than a convention:
   in its docs and keep any growable container out of `process`.
 * Prove it. Anything new on the audio path gets covered by a no-alloc test
   like `tests/graph_no_alloc.rs`, which runs `process` under the counting
-  allocator from `primitives::realtime` and fails on a single heap call.
+  allocator from `audio::realtime` and fails on a single heap call.
 * Share parameters through `Arc<AtomicF32>` or `AtomicBool` handles.
   Structural changes (adding nodes, rewiring) happen off the audio thread
-  and are followed by `prepare`, or go through `primitives::graph::live`,
+  and are followed by `prepare`, or go through `audio::graph::live`,
   which swaps whole prepared graphs between blocks. The flows always use
   the second route.
 * Nothing is dropped on the audio thread. Hand retired objects back to the
   control thread through a queue and free them there (`EngineHandle::reclaim`).
 * Debug builds can catch mistakes: call
-  `primitives::realtime::thread::debug_assert_not_rt` at the top of
+  `audio::realtime::thread::debug_assert_not_rt` at the top of
   functions that must never run on the audio thread.
 
 ## Unsafe code
@@ -194,16 +210,17 @@ enforces this with a contract rather than a convention:
 The crate is `#![deny(unsafe_code)]`. These modules opt out because
 they cannot avoid it, and nothing else does:
 
-- `primitives::realtime::{alloc, spsc}`: the counting allocator and the
+- `audio::realtime::{alloc, spsc}`: the counting allocator and the
   wait-free queue.
-- `primitives::plugins::{clap, vst3}`: hosting CLAP and VST3 plugins
+- `daw::primitives::plugins::{clap, vst3}`: hosting CLAP and VST3 plugins
   (`vst3` only with its feature; without it the module is a safe stub).
-- `dsp::{vst3, au, clap}`: exporting a processor as a VST3, Audio Unit or
-  CLAP plugin, each behind its export feature; `dsp::editor`: the
-  plugin window handle a host passes, which only crosses threads.
-- `ui::{hermes, window, plugin}`: the renderer's calls into the Hermes
-  shim (`src/ui/hermes/shim.cpp`), the platform window code, and the
-  plugin editor that parents a window in the host's view, behind `ui`.
+- `plugin::{vst3, au, clap}`: exporting a processor as a VST3, Audio Unit or
+  CLAP plugin, each behind its export feature; `plugin::editor`: the
+  plugin window handle a host passes, which only crosses threads;
+  `plugin::react`: the editor that parents a window in the host's view,
+  behind `ui`.
+- `ui::{hermes, window}`: the renderer's calls into the Hermes shim
+  (`src/ui/hermes/shim.cpp`) and the platform window code, behind `ui`.
 
 The hosting and realtime modules use `deny(unsafe_op_in_unsafe_fn)`. The
 three exporters are made of C callbacks whose bodies are all foreign
@@ -219,16 +236,16 @@ request that adds unsafe elsewhere needs a very good reason.
 * The crate has `#![warn(missing_docs)]`. Write docs for every public item, and
   write module docs that explain what the module is for and why it is
   shaped the way it is, not just what each function does.
-* Each primitive module has a contract note in `docs/primitives/<module>.md`
+* Each primitive module has a contract note in `docs/audio/<module>.md`
   (thread, state versus edit, feature flags, what is not built). Each flow
-  has a short page in `docs/flows/<flow>.md`. Update them when the public
+  has a short page in `docs/daw/<flow>.md`. Update them when the public
   API changes, and add a row to `docs/tasks.md` when you add a task.
 * Pages open with one sentence saying what they are for, then an example.
   Say a thing once and link to it. The map of pages is in
   `docs/README.md`.
 * The `superb` command is documented in `docs/cli.md`; change it with
   `--help` (`crates/superb-cli/src/lib.rs`).
-* `docs/flows/<flow>.ref.md` is generated: `python3 scripts/reference.py`
+* `docs/daw/<flow>.ref.md` is generated: `python3 scripts/reference.py`
   from the repository root reads every public function's signature, doc
   comment and "Made of:" line and the notes in the script (what each
   argument means, what comes back, what fails, how it undoes). When you add
@@ -236,9 +253,9 @@ request that adds unsafe elsewhere needs a very good reason.
   not edit the `.ref.md` files. The human page opens with a full example,
   then a short verbs table and a link to the reference.
 * Every Rust example in `README.md`, `docs/quick-start.md`,
-  `docs/flows.md`, `docs/flows/<flow>.md` and `docs/plugins/` is whole,
-  never a fragment, and `cargo test --doc --features hardware,files`
-  (`--features clap-export` for `docs/plugins/`) compiles all of them
+  `docs/daw/index.md`, `docs/daw/<flow>.md` and `docs/plugin/` is whole,
+  never a fragment, and `cargo test --doc --features daw,plugin,hardware,files`
+  compiles all of them
   (`src/lib.rs` includes the pages as doctests). What
   needs the `ui` feature or Tauri is fenced `rust,ignore`. Fence one `rust,no_run`
   when it needs a device or a file of the reader's; it is still compiled.
@@ -251,7 +268,7 @@ request that adds unsafe elsewhere needs a very good reason.
   `CONTRIBUTING.md` into pages and serves them. A link to a file that does
   not exist fails the build. Nothing under
   `docs/content/` is committed; edit the Markdown.
-* Examples live in `examples/flows/` and `examples/primitives/` and are
+* Examples live in `examples/daw/` and `examples/audio/` and are
   registered in `Cargo.toml`. Keep them runnable without hardware unless
   hardware is the point of the example, and keep the line-by-line
   comments: they double as a tutorial.
@@ -265,7 +282,7 @@ staying true.
   Do not paste, port or closely paraphrase code from other projects,
   whatever their licence. Reading documentation and public specifications
   is fine; copying is not.
-* Dependencies in the default feature set must be permissively licensed
+* Dependencies outside `files` must be permissively licensed
   (Apache-2.0, MIT, BSD, ISC or similar). No GPL, LGPL or AGPL.
 * A file-level copyleft dependency (MPL-2.0) is acceptable only behind an
   opt-in feature, imported from exactly one source file, with a test that

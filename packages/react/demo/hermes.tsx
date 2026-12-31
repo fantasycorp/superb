@@ -4,7 +4,11 @@
 // switch live between "hardware" and "dark".
 
 import { useState } from "react";
-import { Arrangement, Button, createRoot, DeviceChain, Mixer, Text, ThemeProvider, themes, Transport, useSelection, useSnapshot, useTrack, View } from "../src";
+import { Button, Text, ThemeProvider, themes, View } from "../src";
+import {
+  Arrangement, createRoot, DeviceChain, Mixer, Transport, useSelection, useSnapshot,
+  useTrack,
+} from "../src/daw";
 
 function Devices() {
   const { track } = useSelection();

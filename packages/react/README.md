@@ -15,34 +15,35 @@ bun add @fantasycorp/superb react
 
 The package ships TypeScript source and its `superb-editor` bundler runs
 on [Bun](https://bun.sh), so build with Bun (or a bundler that compiles
-TypeScript). To make a plugin or an app, start from the Rust side, which
+TypeScript). To make a plugin or a DAW, start from the Rust side, which
 sets all of this up:
 
 ```sh
 cargo install superb-cli
 superb setup                 # once per machine: the Hermes engine
 superb plugin new "My Drive" # a plugin crate with a React editor in ui/
-superb app new "My DAW"      # or a DAW of your own, with its screen in ui/
+superb daw new "My DAW"      # or a DAW of your own, with its screen in ui/
 cd my-drive && superb dev    # opens either one, reloading on save
 ```
 
-See [Plugins](https://github.com/fantasycorp/superb/blob/main/docs/plugins/index.md)
-and [Add a screen](https://github.com/fantasycorp/superb/blob/main/docs/quick-start.md#add-a-screen).
+See [Make a plugin](https://github.com/fantasycorp/superb/blob/main/docs/plugin/index.md)
+and [Build a DAW](https://github.com/fantasycorp/superb/blob/main/docs/quick-start.md#build-a-daw).
 
-## Quick start
+## Three entries
+
+| import from | for |
+|---|---|
+| `@fantasycorp/superb` | what both share: `View`, `Text`, `Button`, `Knob`, `Meter`, themes, Tailwind |
+| `@fantasycorp/superb/plugin` | a plugin's editor: `Knob` bound to a parameter, `Presets`, `usePlugin` |
+| `@fantasycorp/superb/daw` | a DAW's screen: `Transport`, `Arrangement`, `Mixer`, `useTracks` |
+
+`/plugin` and `/daw` each have the `createRoot` for their kind of screen.
+
+## Quick start: a DAW
 
 ```tsx
-import {
-  Arrangement,
-  createRoot,
-  DeviceChain,
-  Mixer,
-  ThemeProvider,
-  themes,
-  Transport,
-  useSelection,
-  View,
-} from "@fantasycorp/superb";
+import { ThemeProvider, themes, View } from "@fantasycorp/superb";
+import { Arrangement, createRoot, DeviceChain, Mixer, Transport, useSelection } from "@fantasycorp/superb/daw";
 
 function App() {
   const { track } = useSelection();
@@ -64,7 +65,7 @@ createRoot().render(<App />);
 ```
 
 The same file runs natively (`superb-editor build app.tsx`, then
-`superb::ui::app` in Rust), in a Tauri app (`superb-editor build
+`superb::daw::app` in Rust), in a Tauri app (`superb-editor build
 app.tsx --web` and
 [`tauri-plugin-superb`](https://github.com/fantasycorp/superb/tree/main/crates/tauri-plugin-superb)),
 or in a browser (the same `--web` build, with `createRoot({ link })`).
@@ -105,7 +106,7 @@ bun run bundle:hermes   # builds /tmp/superb-react/app.js
 - [Hooks](https://github.com/fantasycorp/superb/blob/main/docs/react/hooks.md)
 - [Styling](https://github.com/fantasycorp/superb/blob/main/docs/react/styling.md)
 - [Theming](https://github.com/fantasycorp/superb/blob/main/docs/react/theming.md)
-- [A plugin's editor](https://github.com/fantasycorp/superb/blob/main/docs/plugins/editor.md)
+- [A plugin's editor](https://github.com/fantasycorp/superb/blob/main/docs/plugin/editor.md)
 
 ## Browser (WASM + HTML `<canvas>`)
 

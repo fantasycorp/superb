@@ -11,13 +11,13 @@ answers its question and link to it from the others.
 |---|---|---|
 | [`../README.md`](../README.md) | what is this, and where do I go? | hand |
 | [`quick-start.md`](quick-start.md) | how do I get something running? | hand |
-| [`tasks.md`](tasks.md) | which function does this job? | hand |
-| [`plugins/`](plugins/index.md) | how do I make and ship a plugin? | hand |
+| [`tasks.md`](tasks.md) | which DAW function does this job? | hand |
+| [`plugin/`](plugin/index.md) | how do I make and ship a plugin? | hand |
 | [`cli.md`](cli.md) | what does each `superb` command do? | hand |
-| [`flows.md`](flows.md), `flows/<flow>.md` | how do I use sessions, tracks, clips …? | hand |
-| `flows/<flow>.ref.md` | what is the exact signature? | `python3 scripts/reference.py` |
+| [`daw/`](daw/index.md), `daw/<flow>.md` | how do I use sessions, tracks, clips …? | hand |
+| `daw/<flow>.ref.md` | what is the exact signature? | `python3 scripts/reference.py` |
 | [`react/`](react/index.md) | how do I build a screen? | hand |
-| [`primitives.md`](primitives.md), `primitives/<module>.md` | how does this part of the engine behave? | hand |
+| [`audio/`](audio/index.md), [`daw/primitives/`](daw/primitives/index.md) | how does this part of the engine behave? | hand |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | why is it built this way? | hand |
 | [`TERMINOLOGY.md`](TERMINOLOGY.md) | what does this word mean? | hand |
 | [`../examples/README.md`](../examples/README.md) | can I see a whole program? | hand |
@@ -25,8 +25,7 @@ answers its question and link to it from the others.
 | `design/` | notes from designing features; not on the site | hand |
 
 Rust examples in these pages are compiled by
-`cargo test --doc --features hardware,files` (`--features clap-export` for
-`plugins/`).
+`cargo test --doc --features daw,plugin,hardware,files`.
 
 ## The site
 
@@ -41,7 +40,7 @@ bun run build     # a production build
 
 - `scripts/sync-docs.mjs` turns the Markdown into pages under
   `content/docs/` (not committed) and lays out the sidebar. It makes a page
-  of every program under `examples/flows` and `examples/primitives`. A link to a missing file or heading
+  of every program under `examples/daw` and `examples/audio`. A link to a missing file or heading
   fails the build. **Add a new page here.**
 - `lib/agent-pages.ts` is the order of `/llms.txt` (an index for agents)
   and `/llms-full.txt` (every page in one file). **And here.**

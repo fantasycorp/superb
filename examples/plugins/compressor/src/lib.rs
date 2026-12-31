@@ -1,4 +1,4 @@
-//! A bus compressor built from the dynamics parts in `superb::dsp`, as a
+//! A bus compressor built from the dynamics parts in `superb::plugin`, as a
 //! VST3, Audio Unit and CLAP effect: hear a level, look up how far to turn
 //! it down, decide how fast, apply it. It listens to its side chain when
 //! told to, ignores the bass if you like, and blends the original back in.
@@ -7,7 +7,7 @@
 //! `superb bundle examples/plugins/compressor` builds it, and
 //! `superb dev examples/plugins/compressor` opens the editor in a window.
 
-use superb::dsp::*;
+use superb::plugin::*;
 
 #[derive(Default)]
 pub struct BusCompressor {
@@ -129,7 +129,7 @@ pub type BusCompressorPlugin = Fx<BusCompressor>;
 /// The React editor in `ui/`, built into `ui/dist/editor.js` by
 /// `superb bundle`.
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb::ui::plugin::editor(superb::editor_js!())
+    react::editor(editor_js!())
         .size(520, 270)
         .view(host)
 }

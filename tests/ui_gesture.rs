@@ -5,8 +5,8 @@
 
 #![cfg(all(feature = "ui-render", feature = "bridge"))]
 
-use superb::bridge::{self, Command, Gesture};
-use superb::prelude::*;
+use superb::daw::bridge::{self, Command, Gesture};
+use superb::daw::*;
 use superb::ui::{Screen, UiEvent};
 
 /// What packages/react/src/components.ts's Fader does with the events its

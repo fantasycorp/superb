@@ -7,7 +7,7 @@ description = "A DAW in a Tauri window: a Superb session, and the @fantasycorp/s
 license = "Apache-2.0 OR MIT"
 
 [dependencies]
-superb = { path = "../..", features = ["devices"] }
+superb = { path = "../..", features = ["daw", "devices"] }
 tauri-plugin-superb = { path = "../../crates/tauri-plugin-superb" }
 tauri = "2"
 

@@ -1,11 +1,10 @@
 //! A DAW's session in a few lines: two synth tracks, clips written as
 //! notes, a compressor, the sound card, and play. Put any screen on top:
-//! @fantasycorp/superb through superb::bridge, or a Rust UI over superb::state.
+//! @fantasycorp/superb through superb::daw::bridge, or a Rust UI over superb::daw::state.
 //!
-//! cargo run --example daw --features devices
+//! cargo run --example daw --features daw,devices
 
-use superb::prelude::*;
-use superb::sequence;
+use superb::daw::*;
 
 fn main() -> Result<()> {
     let mut set = session::new()?;

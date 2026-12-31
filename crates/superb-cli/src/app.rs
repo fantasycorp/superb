@@ -1,4 +1,4 @@
-//! `superb bundle` on a program with a window (`superb::ui::app`): builds
+//! `superb bundle` on a program with a window (`superb::daw::app`): builds
 //! its screen and the program, and lays out `My DAW.app` with Hermes
 //! inside, signed, so it runs on a Mac that has neither Rust nor Superb.
 //!

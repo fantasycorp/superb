@@ -182,12 +182,12 @@ pub fn plugin(opts: &Options) -> Result<()> {
     Ok(())
 }
 
-/// `superb app new NAME [--superb-path PATH]`.
-pub fn app(opts: &Options) -> Result<()> {
+/// `superb daw new NAME [--superb-path PATH]`.
+pub fn daw(opts: &Options) -> Result<()> {
     let name = opts
         .positional
         .first()
-        .ok_or("name the app: superb app new \"My DAW\"")?;
+        .ok_or("name the DAW: superb daw new \"My DAW\"")?;
     let names = Names::new(name)?;
     let source = Source::from(opts)?;
     names.write(&[
@@ -205,7 +205,7 @@ pub fn app(opts: &Options) -> Result<()> {
         ("ui/tsconfig.json", TSCONFIG.into()),
         ("ui/app.tsx", APP_TSX.into()),
     ])?;
-    println!("Made {} (an app).", names.dir.display());
+    println!("Made {} (a DAW).", names.dir.display());
     println!("  cd {} && superb dev", names.dir.display());
     println!("  superb bundle  packs it to give to people (macOS)");
     println!("  (its screen runs on Hermes: superb setup, once per machine)");
@@ -229,8 +229,8 @@ publish = false
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
-# ui: the React editor in ui/, drawn natively (Hermes, from `superb setup`).
-superb = {{ {}, default-features = false, features = ["vst3-export", "au-export", "clap-export", "ui"] }}
+# plugin: export_plugin! in every format. ui: the React editor in ui/, drawn natively (Hermes, from `superb setup`).
+superb = {{ {}, features = ["plugin", "ui"] }}
 
 [profile.release]
 lto = "thin"
@@ -249,9 +249,9 @@ edition = "2021"
 publish = false
 
 [dependencies]
-# devices: the sound card. ui and bridge: the React screen in ui/, drawn
+# daw: sessions, tracks, clips. devices: the sound card. ui and bridge: the React screen in ui/, drawn
 # natively (Hermes, from `superb setup`).
-superb = {{ {}, features = ["devices", "ui", "bridge"] }}
+superb = {{ {}, features = ["daw", "devices", "ui", "bridge"] }}
 
 # What `superb bundle` puts on the app.
 [package.metadata.superb]
@@ -274,9 +274,8 @@ fn main_rs(title: &str) -> String {
         r#"//! {title}: a DAW. This program owns the session; `ui/app.tsx` draws it.
 //! `superb dev` opens it, and `superb bundle` packs it as an app.
 
-use superb::prelude::*;
-use superb::sequence;
-use superb::session::{{Layout, Root, Session}};
+use superb::daw::*;
+use superb::daw::session::{{Layout, Root, Session}};
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {{
     let mut session = song()?;
@@ -285,7 +284,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {{
     }}
 
     // Opens the window, and gives the session back when it closes.
-    let mut session = superb::ui::app(superb::app_js!())
+    let mut session = app(app_js!())
         .title("{title}")
         .size(1100, 720)
         .run(session)?;
@@ -318,10 +317,8 @@ fn song() -> Result<Session> {{
 
 const APP_TSX: &str = r#"// The whole screen: React, styled with Tailwind classes, drawn natively.
 // `superb dev` reloads it on save.
-import {
-  Arrangement, createRoot, DeviceChain, Mixer,
-  ThemeProvider, themes, Transport, useSelection, View,
-} from "@fantasycorp/superb";
+import { ThemeProvider, themes, View } from "@fantasycorp/superb";
+import { Arrangement, createRoot, DeviceChain, Mixer, Transport, useSelection } from "@fantasycorp/superb/daw";
 
 function App() {
   const { track } = useSelection();
@@ -353,7 +350,7 @@ fn lib_rs(ty: &str, title: &str, vendor: &str, lib: &str, template: Template) ->
 /// The React editor in `ui/`, built by `superb bundle` (and rebuilt
 /// on save by `superb dev`).
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb::ui::plugin::editor(superb::editor_js!())
+    react::editor(editor_js!())
         .size(420, 220)
         .view(host)
 }
@@ -363,7 +360,7 @@ pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
             r#"//! {title}: a synth. `superb bundle` builds VST3, Audio Unit and
 //! CLAP bundles; `superb install` puts them where DAWs look.
 
-use superb::dsp::*;
+use superb::plugin::*;
 
 /// One voice: a saw through a low-pass filter, shaped by an envelope.
 #[derive(Default)]
@@ -408,7 +405,7 @@ export_plugin!({ty}, editor = editor);
             r#"//! {title}: a note effect. `superb bundle` builds VST3, Audio Unit and
 //! CLAP bundles; `superb install` puts them where DAWs look.
 
-use superb::dsp::*;
+use superb::plugin::*;
 
 /// Plays the keys that are down one at a time, low to high, in step with the
 /// host.
@@ -471,7 +468,7 @@ export_plugin!({ty}, editor = editor);
             r#"//! {title}: an effect. `superb bundle` builds VST3, Audio Unit and
 //! CLAP bundles; `superb install` puts them where DAWs look.
 
-use superb::dsp::*;
+use superb::plugin::*;
 
 #[derive(Default)]
 pub struct {ty}Effect {{
@@ -523,7 +520,7 @@ fn dev_rs(ty: &str, lib: &str) -> String {
 //! reloading whenever `superb dev` rebuilds `ui/dist/editor.js`.
 
 fn main() {{
-    superb::ui::plugin::dev::<{lib}::{ty}>({lib}::editor);
+    superb::plugin::react::dev::<{lib}::{ty}>({lib}::editor);
 }}
 "#
     )
@@ -581,14 +578,19 @@ fn editor_tsx(template: Template) -> String {
         }
     };
     // A note effect makes no sound to meter.
-    let (names, meter) = match template {
-        Template::NoteEffect => ("Knob, ParamControl", ""),
-        _ => ("Knob, Meter", "\n          <Meter className=\"h-28\" />"),
+    let (controls, shared, meter) = match template {
+        Template::NoteEffect => ("Knob, ParamControl", "", ""),
+        _ => (
+            "Knob",
+            "Meter, ",
+            "\n          <Meter className=\"h-28\" />",
+        ),
     };
     format!(
         r#"// The plugin's editor: React, styled with Tailwind classes, drawn natively
 // inside the DAW's window. `superb dev` reloads it on save.
-import {{ createRoot, {names}, PluginError, Presets, Text, ThemeProvider, themes, usePlugin, View }} from "@fantasycorp/superb";
+import {{ {shared}Text, ThemeProvider, themes, View }} from "@fantasycorp/superb";
+import {{ createRoot, {controls}, PluginError, Presets, usePlugin }} from "@fantasycorp/superb/plugin";
 import {{ params }} from "./params.gen";
 
 function Editor() {{
@@ -687,7 +689,7 @@ mod tests {
         let toml = cargo_toml("x", &Source::Registry);
         let version = env!("CARGO_PKG_VERSION");
         assert!(toml.contains(&format!("superb = {{ version = \"{version}\"")));
-        assert!(toml.contains("\"clap-export\", \"ui\"]"));
+        assert!(toml.contains("features = [\"plugin\", \"ui\"]"));
         assert!(!toml.contains("superb-ui"));
         assert!(toml.contains("crate-type = [\"cdylib\", \"lib\"]"));
         let rs = lib_rs("Drive", "Drive", "Acme Audio", "drive", Template::Effect);

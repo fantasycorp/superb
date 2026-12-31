@@ -1,5 +1,5 @@
 //! A DAW in a window: a session with three tracks, the React demo app from
-//! packages/react, and `superb::ui::app` between them. React draws the
+//! packages/react, and `superb::daw::app` between them. React draws the
 //! session and its controls change it (a fader drag is one undo step);
 //! meters and the playhead are drawn from the audio thread every frame. In
 //! a debug build, rebuilding the app reloads the window.
@@ -8,8 +8,7 @@
 //! cargo run --features ui,bridge,devices,geometry \
 //!   --example react_window -- [/tmp/superb-react/app.js]
 
-use superb::prelude::*;
-use superb::sequence;
+use superb::daw::*;
 use superb::ui::{Bundle, Code};
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -45,7 +44,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
     transport::looping(&mut session, true)?;
 
-    let session = superb::ui::app(app).size(1100, 720).run(session)?;
+    let session = superb::daw::app(app).size(1100, 720).run(session)?;
     println!("closed with {} tracks", session.memory.track_count());
     std::fs::remove_dir_all(&session.folder).ok();
     Ok(())

@@ -14,16 +14,18 @@ import GithubSlugger from 'github-slugger';
 const ROOT = resolve(import.meta.dirname, '../..');
 const OUT = resolve(import.meta.dirname, '../content/docs');
 
-const FLOWS = ['session', 'track', 'clip', 'marker', 'transport', 'send', 'insert', 'plugin', 'midi', 'record', 'metronome', 'export', 'devices'];
-/** Every program under examples/<tier>/, by name: its source becomes a page. */
-const EXAMPLES = ['flows', 'primitives'].flatMap((tier) =>
-  readdirSync(join(ROOT, 'examples', tier))
+const FLOWS = ['session', 'track', 'clip', 'marker', 'transport', 'send', 'insert', 'plugins', 'midi', 'record', 'metronome', 'export', 'devices'];
+/** Every program under these folders, by name: its source becomes a page. */
+const EXAMPLES = ['daw/flows', 'daw/primitives', 'audio'].flatMap((group) =>
+  readdirSync(join(ROOT, 'examples', group))
     .filter((f) => f.endsWith('.rs'))
     .sort()
-    .map((f) => ({ tier, name: f.slice(0, -3), file: `examples/${tier}/${f}` })),
+    .map((f) => ({ group, name: f.slice(0, -3), file: `examples/${group}/${f}` })),
 );
-const PRIMITIVES = ['buffers', 'realtime', 'transport', 'midi', 'graph', 'dynamics', 'mixer', 'automation', 'analysis', 'undo', 'session', 'plugins', 'io'];
-const PLUGINS = ['sound', 'editor', 'ship'];
+const examplesIn = (group) => EXAMPLES.filter((e) => e.group === group).map((e) => e.name);
+const DAW_PRIMITIVES = ['mixer', 'automation', 'undo', 'session', 'plugins'];
+const AUDIO = ['buffers', 'realtime', 'transport', 'midi', 'graph', 'dynamics', 'analysis', 'io'];
+const PLUGIN = ['sound', 'editor', 'ship'];
 const REACT = ['run', 'components', 'hooks', 'styling', 'theming'];
 const GITHUB = 'https://github.com/fantasycorp/superb';
 
@@ -32,16 +34,18 @@ const PAGES = [
   ['README.md', 'index', 'Superb'],
   ['docs/quick-start.md', 'quick-start', 'Quick start'],
   ['docs/tasks.md', 'tasks', 'Find a function'],
-  ['docs/plugins/index.md', 'plugins/index', 'Plugins'],
-  ...PLUGINS.map((p) => [`docs/plugins/${p}.md`, `plugins/${p}`]),
+  ['docs/plugin/index.md', 'plugin/index', 'Make a plugin'],
+  ...PLUGIN.map((p) => [`docs/plugin/${p}.md`, `plugin/${p}`]),
   ['docs/cli.md', 'cli', 'Command line'],
-  ['docs/flows.md', 'flows/index', 'Flows'],
-  ...FLOWS.map((f) => [`docs/flows/${f}.md`, `flows/${f}`]),
-  ...FLOWS.map((f) => [`docs/flows/${f}.ref.md`, `flows/${f}.ref`]),
+  ['docs/daw/index.md', 'daw/index', 'Build a DAW'],
+  ...FLOWS.map((f) => [`docs/daw/${f}.md`, `daw/${f}`]),
+  ...FLOWS.map((f) => [`docs/daw/${f}.ref.md`, `daw/${f}.ref`]),
+  ['docs/daw/primitives/index.md', 'daw/primitives/index', 'DAW primitives'],
+  ...DAW_PRIMITIVES.map((p) => [`docs/daw/primitives/${p}.md`, `daw/primitives/${p}`]),
   ['docs/react/index.md', 'react/index', 'React UI'],
   ...REACT.map((r) => [`docs/react/${r}.md`, `react/${r}`]),
-  ['docs/primitives.md', 'primitives/index', 'Primitives'],
-  ...PRIMITIVES.map((p) => [`docs/primitives/${p}.md`, `primitives/${p}`]),
+  ['docs/audio/index.md', 'audio/index', 'Audio engine'],
+  ...AUDIO.map((p) => [`docs/audio/${p}.md`, `audio/${p}`]),
   ['docs/ARCHITECTURE.md', 'architecture', 'Architecture'],
   ['docs/TERMINOLOGY.md', 'terminology', 'Terminology'],
   ['DESIGN.md', 'remaining-work', 'Not built yet'],
@@ -53,30 +57,29 @@ const META = {
   '': {
     title: 'Superb',
     pages: [
-      '---Start---', 'index', 'quick-start', 'tasks', 'examples',
-      '---Build a DAW---', 'flows',
-      '---Make a plugin---', 'plugins', 'cli',
-      '---Draw a screen---', 'react',
-      '---The engine---', 'primitives', 'architecture', 'terminology',
+      '---Start---', 'index', 'quick-start', 'examples',
+      '---Make a plugin---', 'plugin',
+      '---Build a DAW---', 'daw', 'tasks',
+      '---Shared by both---', 'cli', 'react', 'audio', 'architecture', 'terminology',
       '---The project---', 'remaining-work', 'contributing',
     ],
   },
-  plugins: { title: 'Plugins', defaultOpen: true, pages: ['index', ...PLUGINS] },
-  react: { title: 'React UI', defaultOpen: true, pages: ['index', ...REACT] },
-  flows: {
-    title: 'Flows',
+  plugin: { title: 'Plugin', defaultOpen: true, pages: ['index', ...PLUGIN] },
+  daw: {
+    title: 'DAW',
     defaultOpen: true,
-    pages: ['index', ...FLOWS, '---Reference---', ...FLOWS.map((f) => `${f}.ref`)],
+    pages: ['index', ...FLOWS, 'primitives', '---Reference---', ...FLOWS.map((f) => `${f}.ref`)],
   },
-  primitives: { title: 'Primitives', pages: ['index', ...PRIMITIVES] },
+  'daw/primitives': { title: 'Primitives', pages: ['index', ...DAW_PRIMITIVES] },
+  react: { title: 'React UI', pages: ['index', ...REACT] },
+  audio: { title: 'Audio engine', pages: ['index', ...AUDIO] },
   examples: {
     title: 'Examples',
     pages: [
       'index',
-      '---Flows---',
-      ...EXAMPLES.filter((e) => e.tier === 'flows').map((e) => e.name),
-      '---Primitives---',
-      ...EXAMPLES.filter((e) => e.tier === 'primitives').map((e) => e.name),
+      '---DAW---', ...examplesIn('daw/flows'),
+      '---DAW primitives---', ...examplesIn('daw/primitives'),
+      '---Audio engine---', ...examplesIn('audio'),
     ],
   },
 };
@@ -164,7 +167,7 @@ for (const [src, page, title] of PAGES) {
 }
 // A page per example: the program as it is in the repository, which
 // `cargo test` builds, so what a reader (or an agent) copies compiles.
-for (const { tier, name, file } of EXAMPLES) {
+for (const { name, file } of EXAMPLES) {
   const source = readFileSync(join(ROOT, file), 'utf8').trimEnd();
   const front = [`title: ${JSON.stringify(name)}`, `description: ${JSON.stringify(`${file}, the whole program`)}`, `source: ${JSON.stringify(file)}`];
   const body = `Run it with \`cargo run --example ${name}\` (see the [examples](/docs/examples) for the features some need).\n\n\`\`\`\`rust\n${source}\n\`\`\`\`\n`; // four ticks: the sources hold fences of their own

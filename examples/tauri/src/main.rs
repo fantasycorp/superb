@@ -4,8 +4,7 @@
 //!
 //! cd examples/tauri/ui && bun run build && cd .. && cargo run
 
-use superb::prelude::*;
-use superb::sequence;
+use superb::daw::*;
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut session = session::new()?;

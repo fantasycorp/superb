@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes an app with `superb app new`, packs it with `superb bundle`, opens
+# Makes an app with `superb daw new`, packs it with `superb bundle`, opens
 # it, quits it as the Dock does, and checks that it saved its session; then
 # opens it once more on what it saved. Needs macOS, Bun, `superb setup` and
 # `superb` on the PATH (or in $SUPERB).
@@ -12,7 +12,7 @@ DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
 cd "$DIR"
 
-"$SUPERB" app new "Pack Check" --superb-path "$ROOT"
+"$SUPERB" daw new "Pack Check" --superb-path "$ROOT"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target/pack-check}"
 "$SUPERB" bundle pack-check --debug --out "$DIR/out"
 # A debug build would run ui/dist/app.js from disk: only the copy inside is left.

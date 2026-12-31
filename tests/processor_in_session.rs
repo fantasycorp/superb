@@ -1,17 +1,19 @@
-//! A processor written with `superb::dsp` used in a session as a plugin,
+//! A processor written with `superb::plugin` used in a session as a plugin,
 //! without a bundle: as an insert and as an instrument, its parameters set
-//! through the plugin flow, its state saved and opened again, and its
+//! through `daw::plugins`, its state saved and opened again, and its
 //! audio path free of heap activity.
 
-use superb::dsp::*;
-use superb::primitives::buffers::PlanarBuffer;
-use superb::primitives::graph::{BlockTime, ProcessContext};
-use superb::primitives::midi::{MidiChannel, MidiEvent, MidiEventBuffer, MidiMessage};
-use superb::primitives::plugins::PluginParamId;
-use superb::primitives::realtime::{assert_no_alloc, CountingAllocator};
-use superb::primitives::session::{Instrument, TrackKind};
-use superb::primitives::{SampleRate, TimePosition};
-use superb::{clip, insert, plugin, sequence, session, track, transport};
+#![cfg(feature = "daw")]
+
+use superb::audio::buffers::PlanarBuffer;
+use superb::audio::graph::{BlockTime, ProcessContext};
+use superb::audio::midi::{MidiChannel, MidiEvent, MidiEventBuffer, MidiMessage};
+use superb::audio::realtime::{assert_no_alloc, CountingAllocator};
+use superb::audio::{SampleRate, TimePosition};
+use superb::daw::primitives::plugins::PluginParamId;
+use superb::daw::primitives::session::{Instrument, TrackKind};
+use superb::daw::{clip, insert, plugins, sequence, session, track, transport};
+use superb::plugin::*;
 
 #[global_allocator]
 static ALLOC: CountingAllocator = CountingAllocator::system();
@@ -61,7 +63,7 @@ fn folder(name: &str) -> std::path::PathBuf {
 fn tone(
     session: &mut session::Session,
     name: &str,
-) -> superb::primitives::Result<superb::primitives::TrackId> {
+) -> superb::audio::Result<superb::daw::primitives::TrackId> {
     let vox = track::add(session, name, TrackKind::Audio)?;
     let mut buffer = PlanarBuffer::new(2, 48_000);
     buffer.fill(0.5);
@@ -71,15 +73,15 @@ fn tone(
 }
 
 #[test]
-fn an_effect_of_your_own_is_an_insert_saved_with_the_session() -> superb::primitives::Result<()> {
+fn an_effect_of_your_own_is_an_insert_saved_with_the_session() -> superb::audio::Result<()> {
     let at = folder("own-effect");
     let mut session = session::create(&at, SampleRate::HZ_48K, 64)?;
     let vox = tone(&mut session, "vox")?;
     transport::start(&mut session)?;
     let dry = session::steps::render_blocks(&mut session, 20)?.peak();
 
-    let trim = insert::add(&mut session, vox, plugin::processor::<Fx<Trim>>().into())?;
-    let cut = plugin::params(&mut session, trim)?[0].id;
+    let trim = insert::add(&mut session, vox, plugins::processor::<Fx<Trim>>().into())?;
+    let cut = plugins::params(&mut session, trim)?[0].id;
     assert_eq!(
         cut,
         PluginParamId::new(Param::db("Cut", 6.0).id("cut").host_id())
@@ -88,7 +90,7 @@ fn an_effect_of_your_own_is_an_insert_saved_with_the_session() -> superb::primit
     let six = session::steps::render_blocks(&mut session, 20)?.peak();
     assert!((six / dry - 0.501).abs() < 0.01, "{six} against {dry}");
 
-    plugin::param(&mut session, trim, cut, 20.0)?;
+    plugins::param(&mut session, trim, cut, 20.0)?;
     transport::rewind(&mut session)?;
     let twenty = session::steps::render_blocks(&mut session, 20)?.peak();
     assert!((twenty / dry - 0.1).abs() < 0.01, "{twenty} against {dry}");
@@ -96,16 +98,16 @@ fn an_effect_of_your_own_is_an_insert_saved_with_the_session() -> superb::primit
     session::save(&mut session)?;
     drop(session);
     let mut again = session::open(&at, 64)?;
-    assert_eq!(plugin::value(&mut again, trim, cut)?, 20.0);
+    assert_eq!(plugins::value(&mut again, trim, cut)?, 20.0);
     let _ = std::fs::remove_dir_all(&at);
     Ok(())
 }
 
 #[test]
-fn an_instrument_of_your_own_plays_a_tracks_notes() -> superb::primitives::Result<()> {
+fn an_instrument_of_your_own_plays_a_tracks_notes() -> superb::audio::Result<()> {
     let at = folder("own-instrument");
     let mut session = session::create(&at, SampleRate::HZ_48K, 64)?;
-    let synth = plugin::processor::<Poly<Square, 4>>();
+    let synth = plugins::processor::<Poly<Square, 4>>();
     let lead = track::add(&mut session, "lead", TrackKind::Midi)?;
     track::instrument(&mut session, lead, Instrument::Plugin(synth))?;
     clip::add(
@@ -122,10 +124,10 @@ fn an_instrument_of_your_own_plays_a_tracks_notes() -> superb::primitives::Resul
 }
 
 #[test]
-fn a_hosted_processor_processes_without_allocating() -> superb::primitives::Result<()> {
+fn a_hosted_processor_processes_without_allocating() -> superb::audio::Result<()> {
     let at = folder("own-no-alloc");
     let mut session = session::create(&at, SampleRate::HZ_48K, 64)?;
-    let reference = plugin::processor::<Poly<Square, 4>>();
+    let reference = plugins::processor::<Poly<Square, 4>>();
     let mut synth = (session.plugin_loader)(&reference)?;
     synth.activate(SampleRate::HZ_48K, 256)?;
     let cut = synth.params().first().map(|p| p.id.raw());

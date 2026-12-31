@@ -1,16 +1,16 @@
 //! Proves that `AudioGraph::process` performs no heap operations once prepared.
 
 use std::sync::Arc;
-use superb::primitives::buffers::PlanarBuffer;
+use superb::audio::buffers::PlanarBuffer;
 
-use superb::primitives::graph::nodes::{
+use superb::audio::graph::nodes::{
     ClickNode, ClickParams, DelayNode, GainNode, LiveInputNode, MonoSynthNode, PassThroughNode,
     SineNode,
 };
-use superb::primitives::graph::{AudioGraph, BlockTime, MidiPort};
-use superb::primitives::midi::{MidiChannel, MidiEvent, MidiEventBuffer, MidiMessage};
-use superb::primitives::realtime::CountingAllocator;
-use superb::primitives::{SampleRate, TimePosition};
+use superb::audio::graph::{AudioGraph, BlockTime, MidiPort};
+use superb::audio::midi::{MidiChannel, MidiEvent, MidiEventBuffer, MidiMessage};
+use superb::audio::realtime::CountingAllocator;
+use superb::audio::{SampleRate, TimePosition};
 
 #[global_allocator]
 static ALLOC: CountingAllocator = CountingAllocator::system();
@@ -70,7 +70,7 @@ fn process_is_allocation_free() {
         rolling: true,
         ..BlockTime::free_running()
     };
-    superb::primitives::realtime::assert_no_alloc(|| {
+    superb::audio::realtime::assert_no_alloc(|| {
         for i in 0..64 {
             let frames = if i % 3 == 0 { 512 } else { 480 };
             input.set_frames(frames).unwrap();

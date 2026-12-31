@@ -6,13 +6,13 @@ built with [`@fantasycorp/superb`](https://www.npmjs.com/package/@fantasycorp/su
 shows it and changes it with no other setup.
 
 ```sh
-cargo add superb --features devices
+cargo add superb --features daw,devices
 cargo add tauri-plugin-superb
 ```
 
 ```rust,ignore
-let folder = superb::session::Root::default().folder("My Show");   // ~/superb/My Show
-let session = superb::session::open(folder, 256)?;
+let folder = superb::daw::session::Root::default().folder("My Show");   // ~/superb/My Show
+let session = superb::daw::session::open(folder, 256)?;
 tauri::Builder::default()
     .plugin(tauri_plugin_superb::init(session))
     .run(tauri::generate_context!())?;
@@ -27,7 +27,8 @@ Allow it in `capabilities/default.json`:
 The page is ordinary `@fantasycorp/superb` React, built for the web:
 
 ```tsx
-import { Arrangement, createRoot, Mixer, Transport, View } from "@fantasycorp/superb";
+import { View } from "@fantasycorp/superb";
+import { Arrangement, createRoot, Mixer, Transport } from "@fantasycorp/superb/daw";
 
 createRoot().render(
   <View className="flex-1 gap-2 p-3 bg-background">

@@ -4,7 +4,7 @@
 //!
 //! superb bundle examples/plugins/drive
 
-use superb::dsp::*;
+use superb::plugin::*;
 
 #[derive(Default)]
 pub struct Drive {

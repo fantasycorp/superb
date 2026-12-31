@@ -2,11 +2,11 @@
 //! controllers and parameters coming in, the host starting, looping,
 //! stopping and resetting.
 
-use superb::dsp::{
+use superb::audio::realtime::{assert_no_alloc, CountingAllocator};
+use superb::plugin::{
     Event, HeldNotes, NoteEffect, NoteFx, NoteGate, NoteOutput, Param, Params, Processor,
     StepClock, Transport,
 };
-use superb::primitives::realtime::{assert_no_alloc, CountingAllocator};
 
 #[global_allocator]
 static ALLOC: CountingAllocator = CountingAllocator::system();

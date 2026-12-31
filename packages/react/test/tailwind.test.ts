@@ -1,24 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { createElement as h } from "react";
 import {
-  Button,
-  Meter,
-  Pressable,
-  Text,
-  ThemeProvider,
-  Transport,
-  View,
-  cn,
-  createRoot,
-  cva,
-  dispatch,
-  setSnapshot,
-  setViewport,
-  themes,
-  tw,
-  withAlpha,
-  type Op,
+  Button, Meter, Pressable, Text, ThemeProvider, View, cn, cva, dispatch, setViewport,
+  themes, tw, withAlpha, type Op,
 } from "../src";
+import { Transport, createRoot, setSnapshot } from "../src/daw";
 import { snapshot } from "./fixture";
 
 type Node = { id: number; kind: string; style: Record<string, unknown>; text?: string; props?: Record<string, unknown>; parent?: number };

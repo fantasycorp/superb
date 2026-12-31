@@ -7,12 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Superb is now plainly two things: `superb::plugin` makes a plugin and
+`superb::daw` builds a DAW. Nothing works differently, but almost every
+path has a new name.
+
+### Changed
+
+- **The crate has four modules**, each using only the ones after it: `daw`,
+  `plugin`, `ui` and `audio`. A plugin never compiles the DAW. In your
+  code:
+
+  | before | now |
+  |---|---|
+  | `superb::prelude::*` | `superb::daw::*` |
+  | `superb::dsp` | `superb::plugin` |
+  | `superb::plugin` (loading plugins) | `superb::daw::plugins` |
+  | `superb::session`, `track`, `clip` and the other flows | `superb::daw::session`, ... |
+  | `superb::sequence`, `state`, `bridge` | `superb::daw::sequence`, ... |
+  | `superb::primitives::{session, mixer, plugins, undo, automation}` | `superb::daw::primitives::...` |
+  | `superb::primitives::{TrackId, ClipId, BusId, SendId, MarkerId, InsertId}` | `superb::daw::primitives::...` |
+  | the rest of `superb::primitives` | `superb::audio` |
+  | `superb::ui::app` | `superb::daw::app` |
+  | `superb::ui::plugin` | `superb::plugin::react` |
+
+  Watch `superb::plugin`: the name stayed and the meaning changed. It was
+  loading plugins; it is now making them.
+- **No feature is on by default.** A plugin asks for `plugin` (all three
+  formats; `vst3-export`, `au-export` and `clap-export` are still there one
+  by one) and a DAW for `daw`, which hosts CLAP plugins. The `clap` feature
+  is gone: it is part of `daw`. `vst3`, `bridge` and `geometry` turn on
+  `daw` themselves.
+
+  | before | now |
+  |---|---|
+  | `superb = "0.6"` | `superb = { version = "0.7", features = ["daw"] }` |
+  | `default-features = false, features = ["vst3-export", "au-export", "clap-export"]` | `features = ["plugin"]` |
+
+- **`@fantasycorp/superb` has three entries.** What both kinds of screen
+  share stays at `@fantasycorp/superb`. A plugin's `createRoot`, `usePlugin`,
+  `useParam`, `ParamControl`, `Presets` and `PluginError` come from
+  `@fantasycorp/superb/plugin`; a DAW's `createRoot`, `Transport`,
+  `Arrangement`, `Mixer`, `DeviceChain` and session hooks from
+  `@fantasycorp/superb/daw`. `Knob` is a plain knob in the first and bound
+  to a parameter (`<Knob param>`) in `/plugin`. `@fantasycorp/superb/browser`
+  is gone: `mountBrowser` is in `/daw`.
+- `superb app new` is now `superb daw new`.
+- `daw::*` does not bring `std::env::temp_dir`, as the prelude did.
+
 ### Added
 
-- CLAP plugins open their own windows inside yours. `plugin::has_editor`,
-  `plugin::create_editor` and `track::create_instrument_editor` now work for
+- CLAP plugins open their own windows inside yours. `daw::plugins::has_editor`,
+  `daw::plugins::create_editor` and `track::create_instrument_editor` now work for
   CLAP as they do for VST3, and the plugin can ask for another size.
-- `plugin::service` gives CLAP plugins their timers and the call back they ask
+- `daw::plugins::service` gives CLAP plugins their timers and the call back they ask
   for, which many need to draw. `PluginControl::service` does it without a
   session.
 - The `plugin_window` example: an installed plugin's window inside a winit one.

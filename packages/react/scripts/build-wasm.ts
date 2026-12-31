@@ -16,7 +16,7 @@ const here = resolve(import.meta.dir, "..");
 const root = resolve(here, "../..");
 const pkg = resolve(here, "pkg");
 
-await $`cargo rustc --manifest-path ${root}/Cargo.toml -p superb --lib --crate-type cdylib --target wasm32-unknown-unknown --no-default-features --features ui-wasm --release`;
+await $`cargo rustc --manifest-path ${root}/Cargo.toml -p superb --lib --crate-type cdylib --target wasm32-unknown-unknown --features ui-wasm --release`;
 rmSync(pkg, { recursive: true, force: true });
 await $`wasm-bindgen --target web --out-dir ${pkg} ${root}/target/wasm32-unknown-unknown/release/superb.wasm`;
 

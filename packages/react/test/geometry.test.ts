@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ClipDrag, LANES, beatAt, clips, grid, hit, rows, size, xOf } from "../src/geometry";
+import { ClipDrag, LANES, beatAt, clips, grid, hit, rows, size, xOf } from "../src/daw/geometry";
 import { snapshot } from "./fixture";
 
 // The same numbers as superb::state::geometry's tests and docs (28 px a

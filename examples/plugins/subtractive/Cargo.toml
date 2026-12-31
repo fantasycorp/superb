@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
-superb = { path = "../../..", default-features = false, features = ["vst3-export", "au-export", "clap-export"] }
+superb = { path = "../../..", features = ["plugin"] }
 
 # Built on its own (`superb bundle`), never as part of the superb crate.
 [workspace]

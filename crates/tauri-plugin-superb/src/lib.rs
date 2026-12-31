@@ -5,8 +5,8 @@
 //! keeps the session and the screen in step.
 //!
 //! ```ignore
-//! let folder = superb::session::Root::default().folder("My Show");   // ~/superb/My Show
-//! let session = superb::session::open(folder, 256)?;
+//! let folder = superb::daw::session::Root::default().folder("My Show");   // ~/superb/My Show
+//! let session = superb::daw::session::open(folder, 256)?;
 //! tauri::Builder::default()
 //!     .plugin(tauri_plugin_superb::init(session))
 //!     .run(tauri::generate_context!())?;
@@ -15,7 +15,7 @@
 //! and in the app's capabilities, `"permissions": ["superb:default"]`.
 //!
 //! The page's commands (a press, a fader drag) go to the session through
-//! [`superb::bridge`], with undo; it pulls what changed, and the meters
+//! [`superb::daw::bridge`], with undo; it pulls what changed, and the meters
 //! and the playhead, on every animation frame. The Rust side reaches the
 //! session through [`SessionExt::superb`].
 
@@ -23,8 +23,8 @@
 
 use serde::Serialize;
 use std::sync::{Mutex, MutexGuard};
-use superb::bridge::{self, Bridge, Command, Event, Snapshot};
-use superb::session::Session;
+use superb::daw::bridge::{self, Bridge, Command, Event, Snapshot};
+use superb::daw::session::Session;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager, Runtime, State};
 
@@ -116,7 +116,7 @@ fn pull(superb: State<'_, Superb>) -> Result<Pulled, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use superb::prelude::*;
+    use superb::daw::*;
     use tauri::test::{mock_builder, mock_context, noop_assets};
 
     /// The page's three calls, as the IPC makes them: the snapshot, a

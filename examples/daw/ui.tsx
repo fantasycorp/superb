@@ -1,10 +1,8 @@
 // A native or browser DAW screen in @fantasycorp/superb: transport, arrangement,
 // mixer with 60 fps meters, and the selected track's devices.
 
-import {
-  Arrangement, Button, createRoot, DeviceChain, Mixer,
-  ThemeProvider, themes, Transport, useSelection, View,
-} from "@fantasycorp/superb";
+import { Button, ThemeProvider, themes, View } from "@fantasycorp/superb";
+import { Arrangement, createRoot, DeviceChain, Mixer, Transport, useSelection } from "@fantasycorp/superb/daw";
 import { useState } from "react";
 
 function Daw() {

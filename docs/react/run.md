@@ -7,7 +7,7 @@ One React file runs in a native window, a Tauri app, or a browser. Only the buil
 | [a native window](#in-a-native-window) | `superb-editor build` | your program | [`superb setup`](../cli.md#superb-setup); macOS (Linux builds, less tested) |
 | [a Tauri app](#in-a-tauri-app) | `superb-editor build --web` | the Tauri program | nothing more |
 | [a browser](#in-a-browser) | `superb-editor build --web` | wherever you connect it to | nothing more |
-| [a plugin](../plugins/editor.md) | `superb bundle` | the DAW | [`superb setup`](../cli.md#superb-setup) |
+| [a plugin](../plugin/editor.md) | `superb bundle` | the DAW | [`superb setup`](../cli.md#superb-setup) |
 
 The examples use `ui/app.tsx` from the [quick start](index.md#quick-start).
 
@@ -17,29 +17,29 @@ There is no browser inside: the screen is drawn on the GPU. Start a new
 app with one command, and open it with another:
 
 ```sh
-superb app new "My DAW"
+superb daw new "My DAW"
 cd my-daw
 superb dev
 ```
 
-[Add a screen](../quick-start.md#add-a-screen) shows what it makes. To put
+[Build a DAW](../quick-start.md#build-a-daw) shows what it makes. To put
 a screen on a program you already have:
 
 ```sh
-cargo add superb --features devices,ui,bridge
+cargo add superb --features daw,devices,ui,bridge
 cd ui
 bunx superb-editor build app.tsx --out dist/app.js
 ```
 
 ```rust,ignore
-use superb::prelude::*;
+use superb::daw::*;
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut session = session::new()?;
     track::add(&mut session, "Vox", TrackKind::Audio)?;
     devices::output(&mut session, None)?;
 
-    let mut session = superb::ui::app(superb::app_js!())   // ui/dist/app.js, built into the program
+    let mut session = app(app_js!())   // ui/dist/app.js, built into the program
         .title("My DAW")
         .size(1100, 720)
         .run(session)?;
@@ -61,7 +61,7 @@ The whole program is [`react_window`](../../examples/ui/react_window.rs).
 
 macOS only so far. On Windows and Linux, use Tauri.
 
-Name the app in `Cargo.toml` (`superb app new` fills in the name):
+Name the app in `Cargo.toml` (`superb daw new` fills in the name):
 
 ```toml
 [package.metadata.superb]
@@ -87,7 +87,7 @@ superb bundle --universal \
   --notarize acme
 ```
 
-[Signing, the first time](../plugins/ship.md#signing-on-macos-the-first-time)
+[Signing, the first time](../plugin/ship.md#signing-on-macos-the-first-time)
 is the same as for plugins.
 
 Two things to know:
@@ -97,7 +97,7 @@ Two things to know:
 * **Sessions:** `session::new()` makes one in a temporary folder. In an app
   people keep, use `session::create` or `open` on a folder from
   `session::Root`, which is `~/superb` unless you change it. An app from
-  `superb app new` does.
+  `superb daw new` does.
 
 ## In a Tauri app
 
@@ -107,14 +107,14 @@ connects the page to the session.
 In `src-tauri`:
 
 ```sh
-cargo add superb --features devices
+cargo add superb --features daw,devices
 cargo add tauri-plugin-superb
 ```
 
 `src-tauri/src/main.rs`:
 
 ```rust,ignore
-use superb::prelude::*;
+use superb::daw::*;
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut session = session::new()?;
@@ -167,7 +167,7 @@ give `createRoot` a `link`: three functions over whatever reaches your
 engine. This one uses `fetch`; a WebSocket works too.
 
 ```tsx
-import { createRoot, decodeFrame, type Link } from "@fantasycorp/superb";
+import { createRoot, decodeFrame, type Link } from "@fantasycorp/superb/daw";
 
 async function call(name: string, body: unknown = null) {
   const reply = await fetch(`/session/${name}`, { method: "POST", body: JSON.stringify(body) });
@@ -189,7 +189,7 @@ const link: Link = {
 createRoot({ link }).render(<App />);
 ```
 
-On the server, `superb::bridge` is the other half: `attach`, `snapshot`,
+On the server, `superb::daw::bridge` is the other half: `attach`, `snapshot`,
 `events`, `apply` and `frame`
 ([docs.rs](https://docs.rs/superb/latest/superb/bridge/index.html)).
 

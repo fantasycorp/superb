@@ -15,7 +15,7 @@ superb install                 # copy them where DAWs look
 ```
 
 ```sh
-superb app new "My DAW"        # an app: a DAW with a React screen
+superb daw new "My DAW"        # a DAW with a React screen
 cd my-daw
 superb dev                     # opens it, reloading the screen on save
 superb bundle                  # packs My DAW.app (macOS)
@@ -23,7 +23,7 @@ superb bundle                  # packs My DAW.app (macOS)
 
 Every command and option:
 [Command line](https://github.com/fantasycorp/superb/blob/main/docs/cli.md), or `superb --help`. How to write a
-plugin: [Plugins](https://github.com/fantasycorp/superb/blob/main/docs/plugins/index.md).
+plugin: [Make a plugin](https://github.com/fantasycorp/superb/blob/main/docs/plugin/index.md).
 
 The package is `superb-cli`. It installs two commands that do the same
 thing: `superb`, and `cargo-superb`, which Cargo runs as `cargo superb`.

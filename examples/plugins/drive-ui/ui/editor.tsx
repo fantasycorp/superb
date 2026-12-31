@@ -1,7 +1,8 @@
 // Drive UI's editor: React, styled with Tailwind classes, drawn natively in
 // the DAW's window. `superb dev examples/plugins/drive-ui` opens it
 // in a window and reloads it on every save.
-import { createRoot, Knob, Meter, PluginError, Presets, Text, ThemeProvider, themes, usePlugin, View } from "@fantasycorp/superb";
+import { Meter, Text, ThemeProvider, themes, View } from "@fantasycorp/superb";
+import { createRoot, Knob, PluginError, Presets, usePlugin } from "@fantasycorp/superb/plugin";
 import { params } from "./params.gen";
 
 function DriveEditor() {

@@ -9,7 +9,7 @@ own in [any Rust toolkit](#another-ui-toolkit).
 |---|---|
 | put a screen on a session | this page |
 | open it in a native window, Tauri or a browser | [Where a screen runs](run.md) |
-| draw a plugin's editor | [Plugins: Editor](../plugins/editor.md) |
+| draw a plugin's editor | [Make a plugin: Editor](../plugin/editor.md) |
 | look up a component and its properties | [Components](components.md) |
 | build your own controls | [Hooks](hooks.md) |
 | style with Tailwind | [Styling](styling.md) |
@@ -21,14 +21,22 @@ own in [any Rust toolkit](#another-ui-toolkit).
 bun add @fantasycorp/superb react
 ```
 
+The package has three entries:
+
+| import from | for |
+|---|---|
+| `@fantasycorp/superb` | what both share: `View`, `Text`, `Button`, `Knob`, `Meter`, themes, Tailwind |
+| `@fantasycorp/superb/daw` | a DAW's screen: `Transport`, `Arrangement`, `Mixer`, `useTracks` and the other session hooks |
+| `@fantasycorp/superb/plugin` | a plugin's editor: `Knob` bound to a parameter, `Presets`, `usePlugin` |
+
+Each of the last two has the `createRoot` for its kind of screen.
+
 `ui/app.tsx`, a whole DAW screen with a theme switch:
 
 ```tsx
 import { useState } from "react";
-import {
-  Arrangement, Button, createRoot, DeviceChain, Mixer,
-  ThemeProvider, themes, Transport, useSelection, View,
-} from "@fantasycorp/superb";
+import { Button, ThemeProvider, themes, View } from "@fantasycorp/superb";
+import { Arrangement, createRoot, DeviceChain, Mixer, Transport, useSelection } from "@fantasycorp/superb/daw";
 
 function App() {
   const [mode, setMode] = useState<"hardware" | "dark">("hardware");
@@ -85,7 +93,7 @@ flexbox, as in React Native: there is no HTML and no DOM, so use `View` and
 
 ## Another UI toolkit
 
-`superb::state` gives a Rust UI (egui, iced, Slint, a terminal) what a DAW
+`superb::daw::state` gives a Rust UI (egui, iced, Slint, a terminal) what a DAW
 screen needs, in plain data: the transport, clips in beats, each device's
 controls, meters that fall smoothly. It needs no feature and draws
-nothing. See [`state` on docs.rs](https://docs.rs/superb/latest/superb/state/index.html).
+nothing. See [`state` on docs.rs](https://docs.rs/superb/latest/superb/daw/state/index.html).

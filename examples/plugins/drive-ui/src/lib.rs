@@ -7,7 +7,7 @@
 //! `superb dev examples/plugins/drive-ui` opens the editor in a
 //! window and reloads it whenever a file in `ui/` changes.
 
-use superb::dsp::*;
+use superb::plugin::*;
 
 #[derive(Default)]
 pub struct DriveUi {
@@ -51,7 +51,7 @@ pub type DriveUiPlugin = Fx<DriveUi>;
 /// The React editor in `ui/`, built into `ui/dist/editor.js` by
 /// `superb bundle`.
 pub fn editor(host: editor::EditorHost) -> Box<dyn editor::EditorView> {
-    superb::ui::plugin::editor(superb::editor_js!())
+    react::editor(editor_js!())
         .size(420, 200)
         .view(host)
 }

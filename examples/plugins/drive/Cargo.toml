@@ -3,7 +3,7 @@ name = "drive"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "An effect written once with superb::dsp, exported as a VST3 plugin."
+description = "An effect written once with superb::plugin, exported as a VST3 plugin."
 license = "Apache-2.0 OR MIT"
 
 # A plugin is a dynamic library a host loads.
@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
-superb = { path = "../../..", default-features = false, features = ["vst3-export", "au-export", "clap-export"] }
+superb = { path = "../../..", features = ["plugin"] }
 
 # Built on its own (`superb bundle`), never as part of the superb crate.
 [workspace]

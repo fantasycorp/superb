@@ -3,8 +3,8 @@
 //! glides and the host's transport, in stereo; an effect through its side
 //! chain.
 
-use superb::dsp::*;
-use superb::primitives::realtime::{assert_no_alloc, CountingAllocator};
+use superb::audio::realtime::{assert_no_alloc, CountingAllocator};
+use superb::plugin::*;
 
 #[global_allocator]
 static ALLOC: CountingAllocator = CountingAllocator::system();

@@ -38,28 +38,33 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --all-targets --features daw -- -D warnings
+          cargo clippy --all-targets --features plugin -- -D warnings
       - name: Clippy (hardware)
-        run: cargo clippy --all-targets --features hardware -- -D warnings
+        run: cargo clippy --all-targets --features daw,hardware -- -D warnings
       - name: Clippy (plugin export and hosting)
-        run: cargo clippy --all-targets --features vst3,vst3-export,au-export,clap-export,bridge,geometry -- -D warnings
+        run: cargo clippy --all-targets --features plugin,vst3,bridge,geometry -- -D warnings
       - name: Tests
-        run: cargo test
+        run: |
+          cargo test
+          cargo test --features daw
       - name: Tests (plugin export and hosting)
-        run: cargo test --features vst3,vst3-export,au-export,clap-export,bridge,geometry
+        run: cargo test --features plugin,vst3,bridge,geometry
       - name: Examples in the docs
-        run: cargo test --doc --features hardware,files
+        run: cargo test --doc --features daw,plugin,hardware,files
       - name: superb-cli
         run: cargo test -p superb-cli
       - name: Renderer (native and wasm)
         run: |
           cargo clippy --all-targets --features ui-render,bridge -- -D warnings
-          cargo clippy --lib --target wasm32-unknown-unknown --no-default-features --features ui-wasm -- -D warnings
+          cargo clippy --lib --target wasm32-unknown-unknown --features ui-wasm -- -D warnings
       - name: Website code samples match the examples
         if: runner.os == 'Linux'
         run: python3 scripts/site_examples.py
       - name: Docs
-        run: cargo doc --no-deps
+        run: cargo doc --no-deps --features daw,plugin
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -149,14 +154,14 @@ jobs:
       - name: cargo test in a plugin with a React editor
         run: cargo test --manifest-path examples/plugins/drive-ui/Cargo.toml
       - name: Editor renders
-        run: cargo test --features ui,vst3-export,au-export,clap-export --lib ui::plugin
-      - name: App runs (superb::ui::app on the React demo)
+        run: cargo test --features ui,plugin --lib plugin::react
+      - name: App runs (superb::daw::app on the React demo)
         run: |
           (cd packages/react && bun run bundle:hermes)
-          cargo test --features ui,bridge --lib ui::app
-      # `superb app new`, packed and opened outside the workspace: it finds
+          cargo test --features ui,bridge --lib daw::app
+      # `superb daw new`, packed and opened outside the workspace: it finds
       # Hermes inside its own bundle, and quitting it saves its session.
-      - name: Pack an app
+      - name: Pack a DAW
         run: scripts/pack_app_check.sh
       - name: pluginval (VST3)
         run: |

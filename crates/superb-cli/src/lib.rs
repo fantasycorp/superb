@@ -5,7 +5,7 @@
 //! ```text
 //! superb plugin new "My Drive"                 a plugin crate with a React editor
 //!                   [--instrument | --note-effect]
-//! superb app new "My DAW"                     a DAW with a React screen
+//! superb daw new "My DAW"                     a DAW with a React screen
 //! superb bundle [DIR]                         build, bundle, sign, check a plugin or an app
 //! superb install [DIR]                        ... and copy into the plugin folders
 //! superb validate [BUNDLE...]                 load and play, then any validators on PATH
@@ -28,12 +28,12 @@ type Error = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, Error>;
 
 const HELP: &str = "\
-superb: build, bundle, sign and check Superb plugins and apps (cargo superb works too)
+superb: build, bundle, sign and check Superb plugins and DAWs (cargo superb works too)
 
 USAGE
   superb plugin new NAME [--instrument | --note-effect] [--vendor NAME]
                     [--superb-path PATH]
-  superb app new NAME [--superb-path PATH]
+  superb daw new NAME [--superb-path PATH]
   superb bundle [DIR] [OPTIONS]
   superb install [DIR] [OPTIONS]
   superb validate BUNDLE...
@@ -53,7 +53,7 @@ BUNDLE AND INSTALL OPTIONS
                        build folder, usually <DIR>/target/bundles)
   --no-check           skip loading each bundle back and playing it
 
-  In a program's crate, one that opens a window with superb::ui::app,
+  In a program's crate, one that opens a window with superb::daw::app,
   superb bundle packs an app instead (macOS): NAME.app, with everything it
   needs inside. The options are the same, without --format. Its name, id
   and icon go in Cargo.toml:
@@ -81,7 +81,7 @@ SETUP
   --from-source        build it on macOS too
   --force              do it again even if it is already there
 
-PLUGIN NEW AND APP NEW OPTIONS
+PLUGIN NEW AND DAW NEW OPTIONS
   --instrument         plugin: a synth that plays MIDI notes (default: an
                        effect)
   --note-effect        plugin: notes in, notes out: an arpeggiator to start
@@ -130,17 +130,16 @@ fn run(args: Vec<String>) -> Result<()> {
             _ => Err("superb plugin new NAME makes a plugin; see superb help".into()),
         };
     }
-    if command == "app" {
+    if command == "daw" {
         return match rest.split_first() {
-            Some((sub, rest)) if sub == "new" => new::app(&Options::parse(rest)?),
-            _ => Err("superb app new NAME makes an app; see superb help".into()),
+            Some((sub, rest)) if sub == "new" => new::daw(&Options::parse(rest)?),
+            _ => Err("superb daw new NAME makes a DAW; see superb help".into()),
         };
     }
     let opts = Options::parse(rest)?;
     match command.as_str() {
-        "new" => {
-            Err("superb plugin new NAME makes a plugin, and superb app new NAME an app".into())
-        }
+        "new" => Err("superb plugin new NAME makes a plugin, and superb daw new NAME a DAW".into()),
+        "app" => Err("superb app new is now superb daw new".into()),
         "bundle" => bundle::bundle(&opts),
         "install" => {
             let made = bundle::run(&opts)?;

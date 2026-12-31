@@ -2,47 +2,47 @@ import { source } from '@/lib/source';
 
 /**
  * Pages an agent should read, in reading order: the overview, the first
- * programs, the task index, making plugins, the command line, each flow's
- * page (a whole program) followed by its generated reference, React screens,
- * the rules, the words, the primitive contracts, what is not built, then
- * every example program in full.
+ * programs, making a plugin, building a DAW (the task index, then each
+ * flow's page followed by its generated reference), the command line and
+ * React screens both share, the rules, the words, the DAW's primitives and
+ * the audio engine, what is not built, then every example program in full.
  */
 const ORDER = [
   '',
   'quick-start',
+  'plugin',
+  'plugin/sound',
+  'plugin/editor',
+  'plugin/ship',
+  'daw',
   'tasks',
-  'plugins',
-  'plugins/sound',
-  'plugins/editor',
-  'plugins/ship',
+  'daw/session',
+  'daw/session.ref',
+  'daw/track',
+  'daw/track.ref',
+  'daw/clip',
+  'daw/clip.ref',
+  'daw/marker',
+  'daw/marker.ref',
+  'daw/transport',
+  'daw/transport.ref',
+  'daw/send',
+  'daw/send.ref',
+  'daw/insert',
+  'daw/insert.ref',
+  'daw/plugins',
+  'daw/plugins.ref',
+  'daw/midi',
+  'daw/midi.ref',
+  'daw/record',
+  'daw/record.ref',
+  'daw/metronome',
+  'daw/metronome.ref',
+  'daw/export',
+  'daw/export.ref',
+  'daw/devices',
+  'daw/devices.ref',
   'cli',
-  'flows',
-  'flows/session',
-  'flows/session.ref',
-  'flows/track',
-  'flows/track.ref',
-  'flows/clip',
-  'flows/clip.ref',
-  'flows/marker',
-  'flows/marker.ref',
-  'flows/transport',
-  'flows/transport.ref',
-  'flows/send',
-  'flows/send.ref',
-  'flows/insert',
-  'flows/insert.ref',
-  'flows/plugin',
-  'flows/plugin.ref',
-  'flows/midi',
-  'flows/midi.ref',
-  'flows/record',
-  'flows/record.ref',
-  'flows/metronome',
-  'flows/metronome.ref',
-  'flows/export',
-  'flows/export.ref',
-  'flows/devices',
-  'flows/devices.ref',
   'react',
   'react/run',
   'react/components',
@@ -51,20 +51,21 @@ const ORDER = [
   'react/theming',
   'architecture',
   'terminology',
-  'primitives',
-  'primitives/buffers',
-  'primitives/realtime',
-  'primitives/transport',
-  'primitives/midi',
-  'primitives/graph',
-  'primitives/dynamics',
-  'primitives/mixer',
-  'primitives/automation',
-  'primitives/analysis',
-  'primitives/undo',
-  'primitives/session',
-  'primitives/plugins',
-  'primitives/io',
+  'daw/primitives',
+  'daw/primitives/mixer',
+  'daw/primitives/automation',
+  'daw/primitives/undo',
+  'daw/primitives/session',
+  'daw/primitives/plugins',
+  'audio',
+  'audio/buffers',
+  'audio/realtime',
+  'audio/transport',
+  'audio/midi',
+  'audio/graph',
+  'audio/dynamics',
+  'audio/analysis',
+  'audio/io',
   'remaining-work',
   'examples',
 ];
@@ -74,7 +75,8 @@ export function agentPages() {
   const bySlug = new Map(pages.map((page) => [page.slugs.join('/'), page]));
   const listed = ORDER.flatMap((slug) => {
     const page = bySlug.get(slug);
-    return page ? [page] : [];
+    if (!page) throw new Error(`agent-pages: there is no page ${slug}`);
+    return [page];
   });
   // The example programs are found, not listed: a new file under examples/ joins by itself.
   const examples = pages

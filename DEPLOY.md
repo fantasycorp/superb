@@ -34,12 +34,12 @@ git status --short        # must print nothing
 ### 2. Run every check
 
 ```bash
-cargo test
-cargo test --doc --features hardware,files
-cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --features hardware -- -D warnings
+cargo test --features daw,plugin
+cargo test --doc --features daw,plugin,hardware,files
+cargo clippy --all-targets --features daw,hardware -- -D warnings
+cargo clippy --all-targets --features plugin -- -D warnings
 cargo fmt --all -- --check
-cargo doc --no-deps
+cargo doc --no-deps --features daw,plugin
 ```
 
 ### 3. Set the version

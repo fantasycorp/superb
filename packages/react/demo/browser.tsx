@@ -4,25 +4,11 @@
 // /tmp/superb-browser.
 
 import { useState } from "react";
+import { Button, Text, ThemeProvider, themes, View } from "../src";
 import {
-  Arrangement,
-  Button,
-  createRoot,
-  DeviceChain,
-  Mixer,
-  Text,
-  ThemeProvider,
-  themes,
-  Transport,
-  useSelection,
-  useSnapshot,
-  useTrack,
-  View,
-  type Command,
-  type Event,
-  type Link,
-  type Snapshot,
-} from "../src/index.browser";
+  Arrangement, createRoot, DeviceChain, Mixer, Transport, useSelection, useSnapshot,
+  useTrack, type Command, type Event, type Link, type Snapshot,
+} from "../src/daw/index.browser";
 
 const initialSnapshot: Snapshot = {
   revision: 1,

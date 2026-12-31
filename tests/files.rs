@@ -5,16 +5,16 @@
 
 use std::path::PathBuf;
 
-use superb::primitives::buffers::PlanarBuffer;
-use superb::primitives::graph::nodes::SineNode;
-use superb::primitives::graph::AudioGraph;
-use superb::primitives::io::files::{
+use superb::audio::buffers::PlanarBuffer;
+use superb::audio::graph::nodes::SineNode;
+use superb::audio::graph::AudioGraph;
+use superb::audio::io::files::{
     self, bounce_wav, decode, decode_at_rate, decode_bytes, decode_from, export_wav, AudioFile,
 };
-use superb::primitives::io::wav::{self, WavFormat};
-use superb::primitives::io::Engine;
-use superb::primitives::transport::Transport;
-use superb::primitives::SampleRate;
+use superb::audio::io::wav::{self, WavFormat};
+use superb::audio::io::Engine;
+use superb::audio::transport::Transport;
+use superb::audio::SampleRate;
 
 struct TempDir(PathBuf);
 

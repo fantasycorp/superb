@@ -3,5 +3,5 @@
 //! whenever `ui/dist/editor.js` is rebuilt.
 
 fn main() {
-    superb::ui::plugin::dev::<compressor::BusCompressorPlugin>(compressor::editor);
+    superb::plugin::react::dev::<compressor::BusCompressorPlugin>(compressor::editor);
 }

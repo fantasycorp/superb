@@ -1020,7 +1020,7 @@ fn dev_app(krate: &Crate) -> Result<()> {
     let name = krate.program()?;
     let ui = krate
         .ui()
-        .ok_or("superb dev needs a React screen in ui/ (superb app new NAME makes one)")?;
+        .ok_or("superb dev needs a React screen in ui/ (superb daw new NAME makes one)")?;
     let mut stamp = rust_stamp(krate.dir());
     // The screen first: `app_js!` reads it while the program compiles.
     build_app_ui(&ui)?;

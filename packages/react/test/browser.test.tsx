@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Button, mountBrowser, Text, ThemeProvider, themes, View, type WasmScreen } from "../src";
+import { Button, Text, ThemeProvider, themes, View } from "../src";
+import { mountBrowser, type WasmScreen } from "../src/daw";
 
 type Listener = (e: any) => void;
 

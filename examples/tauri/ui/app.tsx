@@ -2,7 +2,8 @@
 // finds tauri-plugin-superb, draws on a canvas filling the page, and keeps
 // it in step with the session.
 
-import { Arrangement, Button, createRoot, DeviceChain, Mixer, ThemeProvider, themes, Transport, useSelection, View } from "@fantasycorp/superb";
+import { Button, ThemeProvider, themes, View } from "@fantasycorp/superb";
+import { Arrangement, createRoot, DeviceChain, Mixer, Transport, useSelection } from "@fantasycorp/superb/daw";
 import { useState } from "react";
 
 function Daw() {
