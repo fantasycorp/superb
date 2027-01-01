@@ -1526,7 +1526,7 @@ mod macos {
                 cocoa_ui::ensure_registered();
                 let info = &mut *(out_data as *mut AudioUnitCocoaViewInfo);
                 info.bundle_location = bundle_url();
-                info.view_class = [cf_str(cocoa_ui::FACTORY_CLASS_NAME)];
+                info.view_class = [cf_str(&cocoa_ui::factory_class_name().to_string_lossy())];
                 *io_size = size_of::<AudioUnitCocoaViewInfo>() as u32;
                 NO_ERR
             }
@@ -2361,9 +2361,28 @@ mod macos {
     /// hosts any [`EditorView`] inside an AUv2 host window.
     pub(crate) mod cocoa_ui {
         use super::*;
-        use std::ffi::CStr;
+        use std::ffi::{CStr, CString};
 
-        pub const FACTORY_CLASS_NAME: &str = "SuperbAUCocoaViewFactory";
+        /// A class name of this plugin's own.
+        ///
+        /// Objective-C class names are shared by the whole process, and a
+        /// DAW can have several Superb plugins loaded. Under one name, the
+        /// second would get the first one's class and run its code. The
+        /// address of something in this binary tells them apart.
+        fn own_name(base: &str) -> CString {
+            let here = ptr::addr_of!(REGISTER) as usize;
+            CString::new(format!("{base}_{here:x}")).unwrap_or_default()
+        }
+
+        /// The class the host asks for the editor's view.
+        pub fn factory_class_name() -> CString {
+            own_name("SuperbAUCocoaViewFactory")
+        }
+
+        fn view_class_name() -> CString {
+            own_name("SuperbAUNsView")
+        }
+
         const IVAR_VIEW_PTR: &CStr = c"_superbEditorView";
 
         #[repr(C)]
@@ -2469,7 +2488,7 @@ mod macos {
             }
             let view_box = &mut *(raw_box as *mut Box<dyn EditorView>);
             let (w, h) = view_box.size();
-            let cls = objc_getClass(c"SuperbAUNsView".as_ptr());
+            let cls = objc_getClass(view_class_name().as_ptr());
             let alloc_fn: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
                 transmute(objc_msgSend as *const ());
             let init_fn: unsafe extern "C" fn(*mut c_void, *const c_void, NSRect) -> *mut c_void =
@@ -2575,9 +2594,10 @@ mod macos {
 
         pub fn ensure_registered() {
             REGISTER.call_once(|| unsafe {
-                if objc_getClass(c"SuperbAUNsView".as_ptr()).is_null() {
+                let name = view_class_name();
+                if objc_getClass(name.as_ptr()).is_null() {
                     let ns_view = objc_getClass(c"NSView".as_ptr());
-                    let cls = objc_allocateClassPair(ns_view, c"SuperbAUNsView".as_ptr(), 0);
+                    let cls = objc_allocateClassPair(ns_view, name.as_ptr(), 0);
                     if !cls.is_null() {
                         class_addIvar(
                             cls,
@@ -2613,10 +2633,10 @@ mod macos {
                         objc_registerClassPair(cls);
                     }
                 }
-                if objc_getClass(c"SuperbAUCocoaViewFactory".as_ptr()).is_null() {
+                let name = factory_class_name();
+                if objc_getClass(name.as_ptr()).is_null() {
                     let ns_obj = objc_getClass(c"NSObject".as_ptr());
-                    let cls =
-                        objc_allocateClassPair(ns_obj, c"SuperbAUCocoaViewFactory".as_ptr(), 0);
+                    let cls = objc_allocateClassPair(ns_obj, name.as_ptr(), 0);
                     if !cls.is_null() {
                         class_addMethod(
                             cls,

@@ -82,6 +82,7 @@ ui = [
     "dep:objc2",
     "dep:objc2-app-kit",
     "dep:objc2-foundation",
+    "dep:objc2-quartz-core",
     "dep:cc",
 ]
 # The same renderer on an HTML canvas in a browser (wasm32-unknown-unknown,
@@ -126,11 +127,12 @@ web-sys = { version = "0.3", optional = true, features = ["CanvasRenderingContex
 pollster = { version = "0.4", optional = true }
 png = { version = "0.18", optional = true }
 
-# Waking NSApp when a window closes (ui).
+# Waking NSApp when a window closes, and the layer a window draws into (ui).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }
-objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSEvent", "NSApplication", "NSResponder", "NSGraphicsContext", "NSMenu", "NSMenuItem", "NSWindow"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSEvent", "NSApplication", "NSResponder", "NSGraphicsContext", "NSMenu", "NSMenuItem", "NSView", "NSWindow", "objc2-quartz-core"] }
 objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString"] }
+objc2-quartz-core = { version = "0.3", optional = true, default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-core-foundation"] }
 
 # The C++ shim over Hermes's JSI (ui).
 [build-dependencies]

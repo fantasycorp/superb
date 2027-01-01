@@ -66,6 +66,9 @@ path has a new name.
 
 ### Fixed
 
+- Two different Superb plugins can have their React editors open in one DAW
+  (macOS). The second VST3 or CLAP editor used to stay empty, and the second
+  Audio Unit could crash the DAW. Rebuild your plugins to get the fix.
 - A bypassed Audio Unit instrument is silent and leaves no note hanging. A key
   or sustain pedal let go during the bypass used to sound on after it, and the
   output buffers were left as they were, with old samples in them. Bypass

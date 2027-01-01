@@ -152,6 +152,40 @@ fn button(b: MouseButton) -> u8 {
     }
 }
 
+/// A Metal layer filling the window's view, for wgpu to draw into.
+///
+/// Given the view instead, wgpu makes this layer through a library that
+/// registers an Objective-C class under a fixed name. Every plugin carries
+/// its own copy of that library and a class name can be taken once per
+/// process, so the second Superb plugin in a DAW could not open its editor.
+/// A plain `CAMetalLayer` registers nothing.
+#[cfg(target_os = "macos")]
+fn metal_layer(
+    ctx: &WindowContext,
+) -> Result<objc2::rc::Retained<objc2_quartz_core::CAMetalLayer>, HandlerError> {
+    use objc2_app_kit::NSView;
+    use objc2_quartz_core::{CAAutoresizingMask, CAMetalLayer};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = ctx.window_handle().map_err(err)?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return Err(err("the window is not an AppKit view"));
+    };
+    // SAFETY: baseview's handle is its own NSView, which outlives `ctx`, and
+    // a window is built on the main thread.
+    let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
+    view.setWantsLayer(true);
+    let root = view.layer().ok_or_else(|| err("the view has no layer"))?;
+    let layer = CAMetalLayer::new();
+    layer.setFrame(root.bounds());
+    // It follows the view's size by itself; wgpu sets how many pixels it has.
+    layer.setAutoresizingMask(
+        CAAutoresizingMask::LayerWidthSizable | CAAutoresizingMask::LayerHeightSizable,
+    );
+    root.addSublayer(&layer);
+    Ok(layer)
+}
+
 impl View {
     fn new(
         ctx: WindowContext,
@@ -172,10 +206,19 @@ impl View {
         );
         let (pw, ph) = (size.physical.width.max(1), size.physical.height.max(1));
         let mut cx = RenderContext::new();
+        #[cfg(target_os = "macos")]
+        let layer = metal_layer(&ctx)?;
+        #[cfg(target_os = "macos")]
+        let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
+            objc2::rc::Retained::as_ptr(&layer).cast_mut().cast(),
+        );
         // SAFETY: the surface is dropped with this View, before baseview
         // destroys the window the handles point at.
+        #[cfg(not(target_os = "macos"))]
         let target = unsafe { wgpu::SurfaceTargetUnsafe::from_display_and_window(&ctx, &ctx) }
             .map_err(err)?;
+        // SAFETY: as above; on macOS `layer` is a live CAMetalLayer, which
+        // the surface retains.
         let surface = unsafe { cx.instance.create_surface_unsafe(target) }.map_err(err)?;
         let surface = pollster::block_on(cx.create_render_surface(
             surface,
